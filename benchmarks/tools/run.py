@@ -645,12 +645,13 @@ def main():
             and options.interval >= 1 and 0 <= options.packs <= 50 and 1 <= scenario.get("weight", 1) <= limit
             and 1024 <= options.port and options.port + 2 * options.repeats * len(options.variants) <= 65535):
         parser.error("Repeat count, timing, pack count, weight or port outside bounds")
-    multi_pack_fixed = options.fixed_work and scenario.get("mode") == "script-dimension"
+    multi_pack_fixed = (scenario.get("mode") == "script-entity" or
+                        (options.fixed_work and scenario.get("mode") == "script-dimension"))
     if options.work_ticks is not None and (not 1 <= options.work_ticks <= 2400 or not options.packs
                                            or options.trigger_mspt or (options.packs != 1 and not multi_pack_fixed)
                                            or scenario.get("pack_modes") or scenario.get("mode") in
                                            ("scheduler-stress", "custom-entity-ai", "mixed-workload")):
-        parser.error("Use 1–2400 fixed callbacks with one bounded pack or a fixed-total dimension set, and no auto trigger")
+        parser.error("Use 1–2400 fixed callbacks with one bounded pack, a fixed-total dimension set or a Script API entity set, and no auto trigger")
     if not 0 <= options.recovery_seconds <= 60 or (options.recovery_seconds and (
             not options.packs or options.work_ticks or "A" in options.variants
             or options.interval > options.recovery_seconds)):

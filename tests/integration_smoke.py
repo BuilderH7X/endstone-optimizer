@@ -120,16 +120,21 @@ def main():
                         print(marker[0], flush=True)
                 if args.version == "0.6.0":
                     checkpoint = server.sequence
+                    requested = time.monotonic()
                     server.request("tickingarea add circle 1024 64 1024 1 eo_boundary true", "Added ticking area")
                     loaded = server.wait(r"EO_CHUNK_EVENT v1 load 64 64 owner (true|false)", checkpoint)
                     if loaded[1] != "true":
                         raise RuntimeError("Chunk load callback left the owner thread")
+                    load_ms = (time.monotonic() - requested) * 1000
                     checkpoint = server.sequence
+                    requested = time.monotonic()
                     server.request("tickingarea remove eo_boundary", "Removed ticking area")
                     unloaded = server.wait(r"EO_CHUNK_EVENT v1 unload 64 64 owner (true|false)", checkpoint, timeout=90)
                     if unloaded[1] != "true":
                         raise RuntimeError("Chunk unload callback left the owner thread")
-                    print("Chunk lifecycle v1 load/unload delivered on the owner thread", flush=True)
+                    unload_ms = (time.monotonic() - requested) * 1000
+                    print(f"Chunk lifecycle v1 on owner thread | load {load_ms:.1f} ms | unload {unload_ms:.1f} ms",
+                          flush=True)
             for pack in persistence:
                 probe = pack["channel"]
                 verb = "store" if index == 1 else "verify"
