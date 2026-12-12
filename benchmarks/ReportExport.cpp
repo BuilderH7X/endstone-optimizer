@@ -64,8 +64,8 @@ int main(int argc, char **argv) try {
     std::cout << nlohmann::json{
         {"rows", rows}, {"wall_ms", wall_ms}, {"cpu_ms", cpu_ms}, {"new_calls", calls},
         {"new_requested_bytes", requested}, {"output_bytes", std::filesystem::file_size(path)},
-        {"rss_before_bytes", before.resident_bytes.value_or(-1)},
-        {"rss_peak_bytes", after.peak_resident_bytes.value_or(-1)}
+        {"rss_before_bytes", before.resident_bytes ? nlohmann::json(*before.resident_bytes) : nullptr},
+        {"rss_peak_bytes", after.peak_resident_bytes ? nlohmann::json(*after.peak_resident_bytes) : nullptr}
     }.dump() << '\n';
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

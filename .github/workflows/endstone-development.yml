@@ -39,6 +39,17 @@ jobs:
           .builder/bin/python -m pip install cibuildwheel==4.3.0
           cd runs/endstone-development
           ../../.builder/bin/python -m cibuildwheel --only cp313-manylinux_x86_64 --output-dir ../development-wheel
+      - name: Build a matching unpatched control wheel
+        if: env.ACTOR_EXPERIMENT == 'true'
+        env:
+          SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ENDSTONE: 0.11.16+eo.actorcontrol
+          CIBW_ENVIRONMENT_PASS_LINUX: SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ENDSTONE
+        run: |
+          git clone --local --no-hardlinks runs/endstone-development runs/endstone-control
+          test "$(git -C runs/endstone-control rev-parse HEAD)" = 23cb5758bdc070888cb89ecd1541ef25c4305b5c
+          test -z "$(git -C runs/endstone-control status --porcelain)"
+          cd runs/endstone-control
+          ../../.builder/bin/python -m cibuildwheel --only cp313-manylinux_x86_64 --output-dir ../control-wheel
       - name: Build Optimizer and verify against both runtimes
         run: |
           sudo apt-get update
@@ -74,19 +85,21 @@ jobs:
               }' "$out/01-B/trial.json"
             done
           done
-      - name: Compare stock and patched actor enumeration
+      - name: Compare matched unpatched and patched actor enumeration
         if: env.ACTOR_EXPERIMENT == 'true'
         run: |
-          .builder/bin/uv venv --python 3.13 runs/stock-python
-          .builder/bin/uv pip install --python runs/stock-python/bin/python -r benchmarks/requirements.txt
+          .builder/bin/uv venv --python 3.13 runs/control-python
+          .builder/bin/uv pip install --python runs/control-python/bin/python -r benchmarks/requirements.txt
+          sha256sum runs/control-wheel/*.whl
+          .builder/bin/uv pip install --reinstall-package endstone --no-deps --python runs/control-python/bin/python runs/control-wheel/*.whl
           common=(--runtime runs/experiment-bds --plugin build/linux/endstone_optimizer.so
             --dimension-sdk-probe build/linux/endstone_dimension_sdk_probe.so --actor-scan)
           port=31900
           for pair in 1 2 3; do
-            order=(stock development)
-            if [[ "$pair" == 2 ]]; then order=(development stock); fi
+            order=(control development)
+            if [[ "$pair" == 2 ]]; then order=(development control); fi
             for version in "${order[@]}"; do
-              if [[ "$version" == development ]]; then expected=$DEVELOPMENT_VERSION; else expected=0.11.16; fi
+              if [[ "$version" == development ]]; then expected=$DEVELOPMENT_VERSION; else expected=0.11.16+eo.actorcontrol; fi
               echo "ACTOR_TRIAL $pair $version"
               "runs/$version-python/bin/python" tests/integration_smoke.py "${common[@]}" \
                 --out "runs/actors-$pair-$version" --port "$port" --expected-endstone "$expected"
