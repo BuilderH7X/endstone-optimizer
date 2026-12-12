@@ -48,7 +48,7 @@ void Pregeneration::start(endstone::Server &server, const fs::path &folder) {
     width_ = bounded(plan, "width", 1, 16);
     depth_ = bounded(plan, "depth", 1, 16);
     disk_budget_ = mib * bounded(plan, "disk_budget_mib", 16, 2048);
-    cpu_limit_ = bounded(plan, "cpu_percent_one_core", 25, 1200);
+    cpu_limit_ = bounded(plan, "cpu_percent_one_core", 25, 6400);
     mspt_limit_ = bounded(plan, "mspt_limit", 10, 48);
     const auto directory = fs::u8path(world_);
     if (directory != directory.filename() || directory.empty() || directory == "." || directory == "..")

@@ -167,4 +167,25 @@ nlohmann::json cpu_topology() {
             {"processor_groups", value(groups)}, {"numa_nodes", value(numa_nodes)},
             {"efficiency_classes", value(efficiency_classes)}, {"process_default_cpu_sets_configured", default_cpu_sets}};
 }
+nlohmann::json system_memory() {
+    nlohmann::json available = nullptr, total = nullptr;
+#ifdef _WIN32
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    if (GlobalMemoryStatusEx(&status)) {
+        available = status.ullAvailPhys;
+        total = status.ullTotalPhys;
+    }
+#elif defined(__linux__)
+    std::ifstream meminfo("/proc/meminfo");
+    std::string key, line;
+    std::uint64_t kb{};
+    while (meminfo >> key >> kb && std::getline(meminfo, line)) {
+        if (key == "MemAvailable:") available = kb * 1024;
+        if (key == "MemTotal:") total = kb * 1024;
+        if (!available.is_null() && !total.is_null()) break;
+    }
+#endif
+    return {{"available_bytes", available}, {"physical_bytes", total}, {"source", "operating_system"}};
+}
 } // namespace eo

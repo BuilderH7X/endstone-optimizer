@@ -323,6 +323,7 @@ def measure(server, process, variant, seconds, interval, trigger=None, complete=
         rows.append({"elapsed_s": now - start, "tps": tps, "mspt": mspt,
                      "cpu_time_s": cpu_seconds(process), "resident_bytes": memory.rss,
                      "private_bytes": getattr(memory, "private", None),
+                     "virtual_address_bytes": memory.vms if os.name == "posix" else None,
                      "peak_resident_bytes": getattr(memory, "peak_wset", None),
                      "read_transfer_bytes": io.read_bytes, "write_transfer_bytes": io.write_bytes,
                      "threads": process.num_threads()})

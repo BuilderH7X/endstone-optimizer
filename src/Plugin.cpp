@@ -277,7 +277,7 @@ private:
         try {
             auto &server = getServer();
             if (action == "start") {
-                if (support_ != Support::Supported && support_ != Support::Partial)
+                if (!x64 || (support_ != Support::Supported && support_ != Support::Partial))
                     return "Pregeneration requires the verified SDK and loader version.";
                 pregeneration_.start(server, getDataFolder());
                 try {
@@ -300,6 +300,8 @@ private:
     }
 
     nlohmann::json make_tuning_plan() const {
+        if (!x64 || (support_ != Support::Supported && support_ != Support::Partial))
+            return {{"schema_version", 1}, {"error", "Tuning requires the pinned BDS and Endstone version."}};
         try {
             return tuning_plan(performance_properties(read_bounded("server.properties", 1024 * 1024)),
                                topology_, config_.profile);
@@ -312,6 +314,16 @@ private:
         const auto now = std::chrono::duration<double>(Clock::now() - started_).count();
         auto result = performance_advice(samples, now, config_.interval, config_.overhead_us, topology_);
         result["profile"] = config_.profile;
+        auto memory = system_memory();
+        if (memory.at("available_bytes").is_number() && memory.at("physical_bytes").is_number() &&
+            memory.at("physical_bytes").get<double>() > 0 &&
+            memory.at("available_bytes").get<double>() <= .1 * memory.at("physical_bytes").get<double>()) {
+            result["findings"].push_back({{"observation", "low_system_memory_headroom"},
+                {"confidence", "high for available memory, unverified impact"},
+                {"recommendation", "Compare process private commit and residency with the same workload after idle recovery."}});
+            if (result.at("bottleneck") == "unknown") result["bottleneck"] = "possible_memory_pressure";
+        }
+        result["evidence"]["system_memory"] = std::move(memory);
         result["adaptive_diagnostics"] = {{"enabled", config_.adaptive}, {"throttled", budget_.throttled()},
                                           {"skipped_entity_scans", skipped_scans_}};
         if (!entity_history_.empty()) {

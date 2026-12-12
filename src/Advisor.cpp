@@ -167,7 +167,8 @@ json performance_advice(const std::vector<Sample> &samples, double now, int inte
     const bool stale = samples.empty() || now - samples.back().uptime_s > std::max(5.0, interval / 10.0);
     json evidence = {{"sample_age_seconds", samples.empty() ? json(nullptr) : json(std::max(0.0, now - samples.back().uptime_s))},
                      {"sampling_interval_ticks", interval}, {"topology", topology}, {"main_thread_cpu", nullptr},
-                     {"network_stage_timing", nullptr}, {"storage_latency", nullptr}, {"worker_activity", nullptr}};
+                     {"network_stage_timing", nullptr}, {"storage_latency", nullptr}, {"worker_activity", nullptr},
+                     {"loaded_chunks", nullptr}, {"live_script_timing", nullptr}};
     auto findings = json::array();
     if (stale) return {{"schema_version", 1}, {"state", "stale_or_unavailable"}, {"evidence", evidence},
                        {"findings", findings}, {"bottleneck", "unknown"}};
@@ -190,18 +191,21 @@ json performance_advice(const std::vector<Sample> &samples, double now, int inte
                      {"slow_samples", slow}, {"valid_samples", count}, {"observed_span_seconds", span},
                      {"optimizer_callback_mean_us", nullable(mean(callback, count))}, {"online_players", latest.players},
                      {"working_set_bytes", nullable(latest.resident_bytes)}, {"private_commit_bytes", nullable(latest.private_bytes)},
+                     {"read_transfer_bytes", nullable(latest.read_bytes)}, {"write_transfer_bytes", nullable(latest.write_bytes)},
                      {"process_cpu_percent_one_core", nullable(latest.cpu_pct_one_core)}});
     const bool enough = count >= 4 && span >= 60;
     if (enough && slow > count / 2)
         findings.push_back({{"observation", "tick_budget_pressure"}, {"confidence", "high for sampled pressure"},
                             {"recommendation", "Capture a scoped Spark/Script profile during the affected workload to identify the stage."}});
-    if (enough && callback / count >= overhead_budget)
+    const bool costly = enough && callback / count >= overhead_budget;
+    if (costly)
         findings.push_back({{"observation", "optimizer_diagnostic_cost"}, {"confidence", "high for measured callback cost"},
                             {"recommendation", "Reduce optional diagnostics and compare callback time at the same load."}});
     if (enough && start_commit && latest.private_bytes && *latest.private_bytes - *start_commit >= 256 * 1024 * 1024)
         findings.push_back({{"observation", "private_commit_growth"}, {"confidence", "medium for observed growth"},
                             {"recommendation", "Compare fixed regions against region cycling and sample private commit after workload recovery."}});
+    const auto bottleneck = costly && mspt > 0 && callback >= mspt * 100 ? "optimizer_overhead" : "unknown";
     return {{"schema_version", 1}, {"state", enough ? "observed" : "collecting"},
-            {"bottleneck", "unknown"}, {"evidence", std::move(evidence)}, {"findings", std::move(findings)}};
+            {"bottleneck", bottleneck}, {"evidence", std::move(evidence)}, {"findings", std::move(findings)}};
 }
 } // namespace eo
