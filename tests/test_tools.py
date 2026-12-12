@@ -45,3 +45,22 @@ serverWorld.getDimension("overworld");
     assert properties.read_bytes() == raw
     refused = subprocess.run([exe, "review", properties, proposal, reviewed], capture_output=True)
     assert refused.returncode and (reviewed / "server.properties.reviewed").read_bytes() == actual
+
+    sample = {"endstone": "0.11.16", "bedrock": "26.65", "api": "0.11", "os": "fixture",
+              "architecture": "x86-64", "interval_ticks": 20, "profile": "safe",
+              "tuning": {"properties": {"max-threads": 8}},
+              "advisor": {"state": "observed", "evidence": {
+                  "online_players": 0, "topology": {"os_online_logical": 12},
+                  "sampled_mspt_mean": 20, "private_commit_bytes": None,
+                  "working_set_bytes": 1024, "optimizer_callback_mean_us": 10}}}
+    baseline = root / "baseline.json"
+    current = root / "current.json"
+    baseline.write_text(json.dumps(sample))
+    sample["advisor"]["evidence"]["sampled_mspt_mean"] = 25
+    current.write_text(json.dumps(sample))
+    result = json.loads(subprocess.check_output([exe, "compare", baseline, current]))
+    assert result["metadata_match"] and result["metrics"]["sampled_mspt_mean"]["review"]
+    sample["tuning"]["properties"]["max-threads"] = 4
+    current.write_text(json.dumps(sample))
+    result = json.loads(subprocess.check_output([exe, "compare", baseline, current]))
+    assert not result["metadata_match"] and result["differences"] == ["performance_properties"]
