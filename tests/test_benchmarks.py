@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks/tools"))
-from packs import MODES, SCRIPT_API, SCRIPT_MODES, distribute, generate
+from packs import MODES, ROOT, SCRIPT_API, SCRIPT_MODES, distribute, generate
 
 
 class BenchmarkPacks(unittest.TestCase):
@@ -32,6 +32,14 @@ class BenchmarkPacks(unittest.TestCase):
                 script = target / pack["channel"] / "scripts/main.js"
                 self.assertIn("EO_PERSIST", script.read_text(encoding="utf-8"))
                 self.assertNotEqual(legacy["sha256"], pack["sha256"])
+
+    def test_phase5_fresh_and_saved_world_request_the_same_regions(self):
+        scenarios = json.loads((ROOT / "scenarios/phase5.json").read_text(encoding="utf-8"))
+        fresh = scenarios["world-chunk-ramp"]
+        saved = scenarios["world-chunk-reload"]
+        self.assertEqual(fresh["prepare"], saved["prepare"])
+        self.assertEqual(8, len(set(fresh["prepare"])))
+        self.assertTrue(saved["clear_tick_areas"] and saved["template_required"])
 
     def test_scaled_and_fixed_work(self):
         self.assertEqual(distribute(0, 8, False), [])

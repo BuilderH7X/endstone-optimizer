@@ -57,6 +57,10 @@ int main() try {
     check(!verified_binary("unknown", true), "Unknown BDS identity rejected");
     check(verified_binary("1dd638ca380b1f30156a814e7bf568932f04f977b504601817961f782609dc4e", true),
           "Pinned Windows identity");
+    check(verified_binary("ae606d06f9803b4e56b6af7ae15fdc149736fb27096221a0ec082881e897b067", false),
+          "Pinned Linux identity");
+    check(!verified_binary("ae606d06f9803b4e56b6af7ae15fdc149736fb27096221a0ec082881e897b067", true),
+          "A verified Linux digest does not identify a Windows target");
     const HookClaim owned[] = {{"test-target", "first"}};
     check(check_activation("second", true, true, true, "test-target", owned) == ActivationBlock::Conflict,
           "Reject declared target conflict");

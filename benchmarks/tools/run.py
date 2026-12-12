@@ -78,7 +78,7 @@ def properties(port, seed):
 
 def optimizer_binary(options, variant):
     if variant == "C":
-        for phase in ("phase3_plugin", "phase2_plugin", "phase1_plugin"):
+        for phase in ("baseline_plugin", "phase3_plugin", "phase2_plugin", "phase1_plugin"):
             if binary := getattr(options, phase, None):
                 return binary
     return options.plugin
@@ -124,7 +124,7 @@ def stage(options, destination, variant, scenario, port, executable):
         cfg["diagnostics"]["enabled"] = False
         cfg["telemetry"]["history_capacity"] = max(16, options.duration * 2 + 30)
         if variant == "C":
-            if not getattr(options, "phase3_plugin", None):
+            if not (getattr(options, "baseline_plugin", None) or getattr(options, "phase3_plugin", None)):
                 cfg["schema_version"] = 2 if getattr(options, "phase2_plugin", None) else 1
                 if cfg["schema_version"] == 1:
                     cfg.pop("analysis", None)
@@ -264,13 +264,16 @@ def bedrock_process(server, binary):
     raise RuntimeError("Could not identify the Bedrock process in the owned launcher tree")
 
 
-def measure(server, process, variant, seconds, interval, trigger=None, complete=None, track_chunks=False):
+def measure(server, process, variant, seconds, interval, trigger=None, complete=None,
+            track_chunks=False, before_sample=None):
     rows = []
     start = time.monotonic()
     first_cpu = cpu_seconds(process)
     initial_threads = {thread.id: thread.user_time + thread.system_time for thread in process.threads()}
     deadline = start + seconds
     while time.monotonic() < deadline:
+        if before_sample:
+            before_sample(time.monotonic() - start)
         tps = mspt = chunks = None
         if variant != "A":
             status_checkpoint = server.sequence
@@ -395,11 +398,25 @@ def trial(options, directory, variant, scenario, port):
         marks = {}
         if recording:
             server.request("eo benchmark start", r"Benchmark recording started")
-        if scenario.get("prepare_during_measurement"):
-            for command in scenario["prepare"]:
-                server.send(command)
         if options.work_ticks:
             pack_events(server, stop_commands, "stopped", batch_events)
+        region_waves = []
+
+        def cycle_regions(elapsed):
+            wave = len(region_waves)
+            if elapsed < wave * scenario["region_cycle_s"]:
+                return
+            areas = scenario["region_cycle_areas"]
+            if wave:
+                for index in range(areas):
+                    server.request(f"tickingarea remove eo_cycle_{index}", "Removed ticking area")
+            centres = []
+            for index in range(areas):
+                x, z = 1024 + wave * 128, 1024 + index * 128
+                server.request(f"tickingarea add circle {x} 64 {z} 1 eo_cycle_{index} true", "Added ticking area")
+                centres.append((x, z))
+            region_waves.append({"elapsed_s": elapsed, "centres": centres})
+
         captures = []
         triggered = None
         with ExitStack() as stack:
@@ -430,9 +447,14 @@ def trial(options, directory, variant, scenario, port):
             else:
                 complete = None
                 marks = pack_events(server, mark_commands, "marked", batch_events)
+            # Marks acknowledge the preceding batch before chunk requests enter the console queue.
+            if scenario.get("prepare_during_measurement"):
+                for command in scenario["prepare"]:
+                    server.send(command)
             rows, duration, cpu, thread_cpu = measure(server, server.bedrock, variant, options.duration, options.interval,
                                                        start_capture if options.trigger_mspt else None, complete,
-                                                       track_chunks=options.scenario.startswith("world-"))
+                                                       track_chunks=options.scenario.startswith("world-"),
+                                                       before_sample=cycle_regions if "region_cycle_s" in scenario else None)
             if complete is None:
                 ends = pack_events(server, mark_commands, "marked", batch_events)
             elif not complete():
@@ -510,6 +532,8 @@ def trial(options, directory, variant, scenario, port):
         result["world_load"] = {"first_observed_1400_chunks_s": next(
             (row["elapsed_s"] for row in chunk_rows if row["overworld_loaded_chunks"] >= 1400), None),
             "peak_sampled_overworld_chunks": max(row["overworld_loaded_chunks"] for row in chunk_rows)}
+    if region_waves:
+        result["world_region_waves"] = region_waves
     if recovery is not None:
         result["recovery_samples"] = recovery
     with (directory / "samples.csv").open("w", newline="", encoding="utf-8") as file:
@@ -550,6 +574,7 @@ def main():
     parser.add_argument("--phase1-plugin", type=Path)
     parser.add_argument("--phase2-plugin", type=Path, help="Use the published Phase 2 binary as variant C")
     parser.add_argument("--phase3-plugin", type=Path, help="Use the published Phase 3 binary as variant C")
+    parser.add_argument("--baseline-plugin", type=Path, help="Use a current-schema optimizer binary as variant C")
     parser.add_argument("--entity-analysis", action="store_true")
     parser.add_argument("--shadow-entities", action="store_true")
     parser.add_argument("--spark-plugin", type=Path)
@@ -572,7 +597,7 @@ def main():
                         help="Sample Endstone TPS/MSPT after stopping the workload and its recording")
     parser.add_argument("--seed", type=int, default=4310926)
     parser.add_argument("--bds-max-threads", type=int, help="Override stock BDS max-threads in the isolated trial")
-    parser.add_argument("--cpu-affinity", type=int, nargs="+", help="Constrain the staged Bedrock process after startup")
+    parser.add_argument("--cpu-affinity", type=int, nargs="+", help="Constrain the staged Windows Bedrock process after startup")
     parser.add_argument("--port", type=int, default=31000)
     parser.add_argument("--packs", type=int)
     parser.add_argument("--fixed-work", action="store_true", help="Split per-tick weight across active packs")
@@ -585,8 +610,8 @@ def main():
     if options.bds_max_threads is not None and not 0 <= options.bds_max_threads <= 256:
         parser.error("BDS max-threads must be 0–256")
     if options.cpu_affinity is not None and (len(set(options.cpu_affinity)) != len(options.cpu_affinity) or
-            min(options.cpu_affinity) < 0 or not hasattr(psutil.Process, "cpu_affinity")):
-        parser.error("CPU affinity requires supported, distinct, nonnegative logical CPU IDs")
+            min(options.cpu_affinity) < 0 or os.name != "nt" or not hasattr(psutil.Process, "cpu_affinity")):
+        parser.error("Process-wide affinity experiments require Windows and distinct, nonnegative logical CPU IDs")
     options.runtime = options.runtime.resolve(strict=True)
     options.out = options.out.resolve()
     if options.runtime == options.out or options.runtime in options.out.parents:
