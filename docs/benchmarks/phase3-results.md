@@ -54,6 +54,8 @@ The 1,000-actor benchmark stayed at 20 sampled TPS with 38.902 mean MSPT, 80.08%
 
 Both 12-second traces contained deliberate wait frames and allocator-adjacent or unresolved frames. `ZwDelayExecution` was the largest frame in both captures. Neither trace identified a verified AI goal, collision, or pathfinding bottleneck. The obstacle variation cannot establish route equivalence.
 
+During the 100-actor large-result workload, a 16.3-second allocation capture exposed two roots. The largest sampled self weights were 30,408,646 bytes under the profiler's allocator label and 24,641,489 bytes at an unresolved address. These are sampling weights and cannot establish retained memory or identify the query's allocation source.
+
 ## Add-on count matrix
 
 Eight-second exploratory empty-result trials used the new query pack. Fixed mode divided a requested 12 calls per tick among at most 12 active packs. Scaled mode requested one call per active pack per tick. At larger counts, per-pack console start and mark commands take longer. The observed call totals include per-pack boundary skew. Every captured result and error count was zero.
@@ -85,6 +87,10 @@ One Phase 2 and one Phase 3 run with entity diagnostics off used a 60-second war
 | Phase 3 | 5.868 | 20.0 | 13.82 | 589.7 |
 
 This control confirms the Phase 3 default path ran at comparable sampled MSPT. The separate process CPU observations and unmatched final population do not establish work equivalence or an overhead delta.
+
+## Fifteen-minute entity stability
+
+The Windows entity run measured 15 minutes after a short warm-up and stopped cleanly. It started with 250 spawned chickens and ended with 258 observed loaded actors. It sampled 3.292 MSPT, 7.77% of one logical core and a mean working set of 469.8 MiB. Observed working set ranged from 28.1–595.9 MiB, while process commit and whole-host memory pressure were not controlled. The benchmark build retained 120 recent observations and reported 501 ordered shadow matches, 0 ordering differences, and no missing or unexpected actor IDs. Other isolated research workloads ran during part of this soak. The 30-minute mixed and 60-minute stability targets remain outstanding.
 
 ## Verification scope
 

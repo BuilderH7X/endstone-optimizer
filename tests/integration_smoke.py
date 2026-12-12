@@ -132,8 +132,10 @@ def main():
                 server.request("eo profile status", "Ordinary telemetry|Spark enabled|Spark unavailable")
                 server.request("eo memory", "Process working set bytes")
                 server.request("eo spikes", "Incident [0-9]+")
-                server.request("eo report html", "Report queued:")
-                exported = server.wait(r"Report ready: (history-[\d-]+)").group(1)
+                optimization_export = args.version == "0.3.0" and index == 2
+                server.request("eo report optimization" if optimization_export else "eo report html", "Report queued:")
+                category = "optimization" if optimization_export else "history"
+                exported = server.wait(rf"Report ready: ({category}-[\d-]+)").group(1)
                 if not (cfg.parent / "reports" / exported / "index.html").is_file():
                     raise RuntimeError("Missing HTML report")
             else:
