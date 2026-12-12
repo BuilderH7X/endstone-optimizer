@@ -27,6 +27,7 @@ SCENARIOS.update(json.loads((ROOT / "scenarios/phase2.json").read_text()))
 SCENARIOS.update(json.loads((ROOT / "scenarios/phase3.json").read_text()))
 SCENARIOS.update(json.loads((ROOT / "scenarios/phase4.json").read_text()))
 OPTIMIZER = ("C", "D", "E", "F", "G")
+OPTIMIZER_FILENAME = "endstone_optimizer.dll" if os.name == "nt" else "endstone_optimizer.so"
 PINNED_BDS = {
     "nt": ("53624742", "1dd638ca380b1f30156a814e7bf568932f04f977b504601817961f782609dc4e"),
     "posix": ("53624744", "ae606d06f9803b4e56b6af7ae15fdc149736fb27096221a0ec082881e897b067"),
@@ -111,7 +112,7 @@ def stage(options, destination, variant, scenario, port, executable):
         plugins = destination / "plugins"
         plugins.mkdir()
         binary = optimizer_binary(options, variant)
-        shutil.copy2(binary, plugins / ("endstone_optimizer.dll" if os.name == "nt" else "endstone_optimizer.so"))
+        shutil.copy2(binary, plugins / OPTIMIZER_FILENAME)
         # The data directory spelling comes from Endstone's native plugin loader.
         data = plugins / "optimizer"
         data.mkdir()
@@ -307,6 +308,7 @@ def trial(options, directory, variant, scenario, port):
         probe.bind(("0.0.0.0", port))
     folder = directory / "server"
     props, packs = stage(options, folder, variant, scenario, port, executable)
+    optimizer_digest = sha256(folder / "plugins" / OPTIMIZER_FILENAME) if variant in OPTIMIZER else None
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
     if os.name != "nt":
@@ -454,7 +456,7 @@ def trial(options, directory, variant, scenario, port):
         "bedrock_sha256": runtime_digest, "startup_s": startup, **shutdown,
         "endstone": importlib.metadata.version("endstone") if variant != "A" else None,
         "optimizer": report["plugin"] if report else None,
-        "optimizer_sha256": sha256(optimizer_binary(options, variant)) if variant in OPTIMIZER else None,
+        "optimizer_sha256": optimizer_digest,
         "warmup_s": options.warmup, "requested_measurement_s": options.duration, "measurement_s": duration,
         "server_properties": props, "world_state": "template copy" if options.world_template else "new seeded world",
         "packs": packs, "plugin_names": (["optimizer"] if variant in OPTIMIZER else []) + (["spark"] if spark_enabled(variant) else []),
