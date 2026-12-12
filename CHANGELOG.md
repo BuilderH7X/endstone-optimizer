@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0
+
+- Reduced temporary report export memory by moving owned buffers, reserving row capacity and streaming complete JSON. The output schema and commands are unchanged.
+- Compared raw DEFLATE codecs offline and reviewed the pinned Endstone packet, batching and compression boundaries.
+- Added a separate bounded actor-vector reserve patch for isolated Endstone SDK testing.
+- No active Minecraft engine optimizations or Optimizer engine workers.
+
 ## 0.6.0
 
 - Verified native owner-thread chunk load and unload notifications on the pinned Windows and Linux runtimes.

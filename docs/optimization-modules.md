@@ -15,6 +15,8 @@
 
 The Phase 6 native fixture verifies stock chunk notifications. The loader-side storage experiment is separate from Optimizer's module registry. The `chunk-work` and `chunk-publishing` activation reasons apply to preparation and publication replacement. [Integration detail](research/native-runtime-integration.md)
 
+Phase 7 improves the report writer that runs on demand through the existing report lane. This operation uses Optimizer-owned data, adds no runtime switch and does not count toward active engine modules. The separate loader vector-reserve patch is outside the module registry. Packet benchmarks exercise standalone codecs. The status report gives a zero engine worker count and a null engine worker budget. There are no packet-stage counters or network listeners. [Phase 7 results](benchmarks/phase7-results.md)
+
 The JSON configuration accepts schemas 1, 2 and 3. To opt in, use schema 3 and set `entity_analysis.enabled` in `plugins/optimizer/config.json`. `interval_seconds` accepts 5–3,600, `max_entities` accepts 1–8,192 and `shadow_validation` adds real repeated SDK reads. Reload applies settings, clears observation history and resets validation fault state. Existing settings retain their original semantics.
 
 Admin commands include `/eo optimize status`, `modules`, `info <id>`, `validation`, `conflicts`, `diagnostics`; `/eo entities stats`, `types`, `dimensions`, `density`, `queries`, `hotspots`; and `/eo report optimization`. `/eo optimize enable <id>` and `disable <id>` explain the activation gate. AI, collision, pathfinding and cache commands identify unavailable counters. Existing Phase 1 and 2 commands remain available. Console commands omit the slash.
