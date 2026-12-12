@@ -6,6 +6,8 @@
 #include <string>
 #include <string_view>
 
+#include <endstone/event/chunk/chunk_load_event.h>
+#include <endstone/event/chunk/chunk_unload_event.h>
 #include <endstone/event/server/server_load_event.h>
 #include <endstone/level/dimension.h>
 #include <endstone/level/level.h>
@@ -18,6 +20,8 @@ class DimensionSdkProbe : public endstone::Plugin {
 public:
     void onEnable() override {
         registerEvent(&DimensionSdkProbe::onLoad, *this);
+        registerEvent(&DimensionSdkProbe::onChunkLoad, *this);
+        registerEvent(&DimensionSdkProbe::onChunkUnload, *this);
     }
 
     bool onCommand(endstone::CommandSender &sender, const endstone::Command &,
@@ -76,6 +80,16 @@ public:
     }
 
 private:
+    void observeChunk(endstone::ChunkEvent &event, const char *operation) {
+        const auto &chunk = event.getChunk();
+        if (chunk.getX() != 64 || chunk.getZ() != 64 ||
+            chunk.getDimension().getType() != Kind::Overworld) return;
+        getLogger().info("EO_CHUNK_EVENT v1 {} 64 64 owner {}", operation, getServer().isPrimaryThread());
+    }
+
+    void onChunkLoad(endstone::ChunkLoadEvent &event) { observeChunk(event, "load"); }
+    void onChunkUnload(endstone::ChunkUnloadEvent &event) { observeChunk(event, "unload"); }
+
     void onLoad(endstone::ServerLoadEvent &) {
         const auto *level = getServer().getLevel();
         constexpr std::array names{"overworld", "nether", "the_end"};

@@ -30,7 +30,7 @@ def main():
     parser.add_argument("--port", type=int, default=31800)
     parser.add_argument("--script-profile", action="store_true")
     parser.add_argument("--provision", action="store_true", help="Provision BDS with the pinned official Endstone launcher")
-    parser.add_argument("--version", default="0.5.0")
+    parser.add_argument("--version", default="0.6.0")
     parser.add_argument("--spark", type=Path)
     parser.add_argument("--dimension-sdk-probe", type=Path, help="Run the isolated C++ public SDK fixture")
     args = parser.parse_args()
@@ -61,7 +61,7 @@ def main():
 
     persistence = []
     dimension = None
-    if args.version in ("0.4.0", "0.5.0"):
+    if args.version in ("0.4.0", "0.5.0", "0.6.0"):
         persistence = [generate("script-properties", index, folder / "behavior_packs") for index in (1, 2)]
         dimension = generate("script-dimension", 1, folder / "behavior_packs")
         pack_list = folder / "worlds/eo-bench/world_behavior_packs.json"
@@ -82,7 +82,7 @@ def main():
     if args.version != "0.1.0":
         config = json.loads(cfg.read_text())
         config["analysis"].update(extended_resources=True, incidents=True, spike_mspt=1)
-        if args.version in ("0.3.0", "0.4.0", "0.5.0"):
+        if args.version in ("0.3.0", "0.4.0", "0.5.0", "0.6.0"):
             config["entity_analysis"].update(enabled=True, shadow_validation=True, interval_seconds=5)
         cfg.write_text(json.dumps(config), encoding="utf-8")
     for index in (1, 2):
@@ -99,7 +99,7 @@ def main():
                 if probe[0].endswith("unavailable"):
                     raise RuntimeError("The SDK dimension probe could not resolve the three vanilla dimensions")
                 print(probe[0], flush=True)
-                if args.version == "0.5.0":
+                if args.version in ("0.5.0", "0.6.0"):
                     if index == 1:
                         server.request("tickingarea add circle 8 64 8 1 eo_probe true", "Added ticking area")
                     for _ in range(20):
@@ -118,6 +118,18 @@ def main():
                         if "combined 256" not in marker[0]:
                             raise RuntimeError(f"Public chunk snapshot check failed: {marker[0]}")
                         print(marker[0], flush=True)
+                if args.version == "0.6.0":
+                    checkpoint = server.sequence
+                    server.request("tickingarea add circle 1024 64 1024 1 eo_boundary true", "Added ticking area")
+                    loaded = server.wait(r"EO_CHUNK_EVENT v1 load 64 64 owner (true|false)", checkpoint)
+                    if loaded[1] != "true":
+                        raise RuntimeError("Chunk load callback left the owner thread")
+                    checkpoint = server.sequence
+                    server.request("tickingarea remove eo_boundary", "Removed ticking area")
+                    unloaded = server.wait(r"EO_CHUNK_EVENT v1 unload 64 64 owner (true|false)", checkpoint, timeout=90)
+                    if unloaded[1] != "true":
+                        raise RuntimeError("Chunk unload callback left the owner thread")
+                    print("Chunk lifecycle v1 load/unload delivered on the owner thread", flush=True)
             for pack in persistence:
                 probe = pack["channel"]
                 verb = "store" if index == 1 else "verify"
@@ -138,7 +150,7 @@ def main():
             server.request("eo compatibility", r"Windows x86-64 \| Supported" if os.name == "nt"
                            else r"Linux x86-64 \| Partially supported")
             server.request("eo modules", "network v0.1.0: unavailable")
-            if args.version in ("0.3.0", "0.4.0", "0.5.0"):
+            if args.version in ("0.3.0", "0.4.0", "0.5.0", "0.6.0"):
                 server.request("eo optimize modules", "snapshot-grid.*research_only")
                 server.request("eo optimize info entity-query", "No verified interception")
             server.request("eo invalid", "Invalid arguments")
@@ -178,12 +190,12 @@ def main():
             server.request("eo benchmark stop", "Report queued:")
             report = server.wait(r"Report ready: (benchmark-[\d-]+)").group(1)
             document = json.loads((cfg.parent / "reports" / report / "report.json").read_text())
-            if args.version in ("0.3.0", "0.4.0", "0.5.0"):
+            if args.version in ("0.3.0", "0.4.0", "0.5.0", "0.6.0"):
                 state = document["optimization"]
                 if not document["entity_observations"] or state["active_engine_modules"] or not state["validation"]["matched"]:
                     raise RuntimeError("Missing entity observation or shadow-validation evidence")
                 server.request("eo entities stats", "Sampled loaded actors")
-            if args.version == "0.5.0":
+            if args.version in ("0.5.0", "0.6.0"):
                 parallel = document["optimization"]["parallel"]
                 topology = parallel["topology"]
                 if parallel["optimizer_workers"] or parallel["engine_worker_budget"] is not None:
@@ -198,7 +210,7 @@ def main():
                 server.request("eo profile status", "Ordinary telemetry|Spark enabled|Spark unavailable")
                 server.request("eo memory", "Process working set bytes")
                 server.request("eo spikes", "Incident [0-9]+")
-                optimization_export = args.version in ("0.3.0", "0.4.0", "0.5.0") and index == 2
+                optimization_export = args.version in ("0.3.0", "0.4.0", "0.5.0", "0.6.0") and index == 2
                 server.request("eo report optimization" if optimization_export else "eo report html", "Report queued:")
                 category = "optimization" if optimization_export else "history"
                 exported = server.wait(rf"Report ready: ({category}-[\d-]+)").group(1)
