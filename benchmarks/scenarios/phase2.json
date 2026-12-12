@@ -1,0 +1,6 @@
+{
+  "dimension-repeated": {"mode": "dimension-repeated", "weight": 16},
+  "dimension-reused": {"mode": "dimension-reused", "weight": 16},
+  "dimension-multi": {"mode": "dimension-multi", "weight": 16},
+  "entity-empty": {"mode": "entity-query", "weight": 8, "entities": 0, "ticking_area": true}
+}

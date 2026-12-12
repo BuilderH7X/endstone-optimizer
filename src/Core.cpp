@@ -1,4 +1,4 @@
-#include "optimizer/Core.hpp"
+#include "optimizer/Analysis.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -55,16 +55,19 @@ json stats_json(const Stats &s) {
 } // namespace
 
 json Config::defaults() {
-    return {{"schema_version", 1}, {"general", {{"enabled", true}, {"profile", "safe"}, {"debug", false}}},
+    return {{"schema_version", 2}, {"general", {{"enabled", true}, {"profile", "safe"}, {"debug", false}}},
         {"telemetry", {{"enabled", true}, {"sample_interval_ticks", 20}, {"history_capacity", 3600}}},
         {"diagnostics", {{"enabled", true}, {"level", "info"}, {"slow_sample_threshold_ms", 50.0},
                          {"overhead_threshold_us", 1000.0}}},
-        {"benchmark", {{"enabled", false}}}};
+        {"benchmark", {{"enabled", false}}},
+        {"analysis", {{"extended_resources", false}, {"incidents", false}, {"spike_mspt", 100.0},
+                      {"consecutive_slow", 3}, {"incident_cooldown_seconds", 30}}}};
 }
 
 Config Config::parse(const json &root) {
-    if (!root.is_object() || value(root, "schema_version", 0) != 1)
-        throw std::runtime_error("Expected configuration schema_version 1");
+    if (!root.is_object()) throw std::runtime_error("Expected configuration object");
+    const auto schema = value(root, "schema_version", 0);
+    if (schema != 1 && schema != 2) throw std::runtime_error("Expected configuration schema_version 1 or 2");
     Config c;
     const auto &general = section(root, "general");
     const auto &telemetry = section(root, "telemetry");
@@ -84,6 +87,17 @@ Config Config::parse(const json &root) {
     c.slow_mspt = value(diagnostics, "slow_sample_threshold_ms", c.slow_mspt);
     c.overhead_us = value(diagnostics, "overhead_threshold_us", c.overhead_us);
     c.benchmark = value(benchmark, "enabled", c.benchmark);
+    if (schema == 2) {
+        const auto &analysis = section(root, "analysis");
+        c.extended_resources = value(analysis, "extended_resources", c.extended_resources);
+        c.incidents = value(analysis, "incidents", c.incidents);
+        c.spike_mspt = value(analysis, "spike_mspt", c.spike_mspt);
+        c.consecutive_slow = value(analysis, "consecutive_slow", c.consecutive_slow);
+        c.incident_cooldown = value(analysis, "incident_cooldown_seconds", c.incident_cooldown);
+        range(c.spike_mspt, 1, 60000, "spike_mspt");
+        range(c.consecutive_slow, 1, 60, "consecutive_slow");
+        range(c.incident_cooldown, 1, 3600, "incident_cooldown_seconds");
+    }
     range(c.interval, 1, 1200, "sample_interval_ticks");
     range(c.capacity, 16, 36000, "history_capacity");
     range(c.slow_mspt, 1, 60000, "slow_sample_threshold_ms");
@@ -124,7 +138,7 @@ Support runtime_support(std::string_view endstone, std::string_view bedrock, std
     return windows_x64 ? Support::Supported : Support::Partial;
 }
 
-Resources resources() {
+Resources resources(bool extended) {
     Resources result;
 #ifdef _WIN32
     FILETIME start{}, end{}, kernel{}, user{};
@@ -134,14 +148,32 @@ Resources resources() {
         };
         result.cpu_time_s = seconds(kernel) + seconds(user);
     }
-    PROCESS_MEMORY_COUNTERS counters{};
-    if (GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters)))
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    const auto size = extended ? sizeof(counters) : sizeof(PROCESS_MEMORY_COUNTERS);
+    if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&counters),
+                             static_cast<DWORD>(size))) {
         result.resident_bytes = static_cast<double>(counters.WorkingSetSize);
+        if (extended) {
+            result.private_bytes = static_cast<double>(counters.PrivateUsage);
+            result.peak_resident_bytes = static_cast<double>(counters.PeakWorkingSetSize);
+        }
+    }
+    if (extended) {
+        IO_COUNTERS io{};
+        if (GetProcessIoCounters(GetCurrentProcess(), &io)) {
+            result.read_bytes = static_cast<double>(io.ReadTransferCount);
+            result.write_bytes = static_cast<double>(io.WriteTransferCount);
+        }
+    }
 #else
     timespec time{};
     if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &time) == 0)
         result.cpu_time_s = time.tv_sec + time.tv_nsec / 1e9;
-    // Read RSS in the external runner on Linux; avoid opening procfs on the game thread.
+    if (extended) {
+        rusage usage{};
+        if (getrusage(RUSAGE_SELF, &usage) == 0) result.peak_resident_bytes = usage.ru_maxrss * 1024.0;
+    }
+    // Current Linux RSS and I/O are collected by the external runner.
 #endif
     return result;
 }
@@ -153,10 +185,14 @@ bool valid_command(const std::vector<std::string> &args) {
     if (args.size() == 2) {
         if (args[0] == "benchmark") return args[1] == "start" || args[1] == "stop" || args[1] == "status";
         if (args[0] == "debug") return args[1] == "on" || args[1] == "off";
+        if (args[0] == "ticks") return args[1] == "histogram";
+        if (args[0] == "report") return args[1] == "html";
+        if (args[0] == "profile") return args[1] == "status";
+        if (args[0] == "hotspots") return args[1] == "native" || args[1] == "scripts";
         return false;
     }
     if (args.size() != 1) return false;
-    for (const auto action : {"help", "status", "version", "tps", "stats", "modules", "compatibility", "report", "reload"})
+    for (const auto action : {"help", "status", "version", "tps", "stats", "modules", "compatibility", "report", "reload", "ticks", "spikes", "memory", "addons", "threads", "hotspots"})
         if (args[0] == action) return true;
     return false;
 }
@@ -249,6 +285,9 @@ std::string write_report(Report report) {
             {"average_tps", scalar(s.average_tps)}, {"mspt", scalar(s.mspt)}, {"average_mspt", scalar(s.average_mspt)},
             {"tick_usage", scalar(s.tick_usage)}, {"average_tick_usage", scalar(s.average_tick_usage)},
             {"players", s.players}, {"cpu_time_s", scalar(s.cpu_time_s)}, {"resident_bytes", scalar(s.resident_bytes)},
+            {"cpu_pct_one_core", scalar(s.cpu_pct_one_core)}, {"cpu_pct_host", scalar(s.cpu_pct_host)},
+            {"private_bytes", scalar(s.private_bytes)}, {"peak_resident_bytes", scalar(s.peak_resident_bytes)},
+            {"read_transfer_bytes", scalar(s.read_bytes)}, {"write_transfer_bytes", scalar(s.write_bytes)},
             {"sample_us", s.sample_us}, {"statistics_us", s.statistics_us}, {"diagnostics_us", s.diagnostics_us},
             {"callback_us", s.callback_us}});
         mspt.push_back(s.mspt);
@@ -260,6 +299,7 @@ std::string write_report(Report report) {
     document["sampled_tps"] = stats_json(summarize(std::move(tps)));
     document["callback_us"] = stats_json(summarize(std::move(overhead)));
     document["individual_ticks"] = nullptr;
+    document["rolling_sampled_mspt"] = sampled_windows(report.samples);
     document["dropped_samples"] = report.dropped;
     document["history_storage_bytes"] = report.history_bytes;
     document["report_queue_depth"] = 1;
@@ -283,6 +323,7 @@ std::string write_report(Report report) {
              << "\n- Sampled TPS minimum: " << document["sampled_tps"]["min"]
              << "\n- Callback mean in microseconds: " << document["callback_us"]["mean"] << '\n';
     write("summary.md", markdown.str());
+    if (report.html) write("index.html", telemetry_html(document));
     document["report_prepare_and_first_writes_ms"] =
         std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     write("report.json", document.dump(2) + "\n");

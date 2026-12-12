@@ -3,7 +3,7 @@
 | Environment | Status |
 | --- | --- |
 | Windows x64, Endstone 0.11.16, Bedrock 26.65 | Native plugin runtime tested |
-| Linux x86-64 with the same versions | Candidate for build and runtime validation |
+| Linux x86-64 with the same versions | CI build. Runtime verification requires the optional isolated smoke job. |
 | Other reported versions | Outside the validated scope. Public telemetry may remain available if the SDK loader accepts the plugin. |
 
 - Endstone tag `v0.11.16` resolves to commit `23cb5758bdc070888cb89ecd1541ef25c4305b5c`. SDK archive SHA-256 is `8441b2aafd289111a4002b50f49472adbc67250785f374bf3903eaa980295b3c`. SDK API/ABI line is **0.11**. [Endstone release](https://github.com/EndstoneMC/endstone/releases/tag/v0.11.16)

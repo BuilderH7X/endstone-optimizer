@@ -1,0 +1,9 @@
+# Script API cost investigation
+
+Use stable `@minecraft/server` 2.11.0 on the pinned runtime and the official `script profiler start` and `script profiler stop` commands. The tested exporter emits CPU profile nodes, samples and time deltas. A node may point at `main.js` even when its function label describes a native binding. Node hit counts are not native invocation counts. Delta weighting can include sampling gaps. [Microsoft profiling guidance](https://learn.microsoft.com/en-us/minecraft/creator/documents/scripting/script-performance?view=minecraft-bedrock-stable) · [Stable World API](https://learn.microsoft.com/en-us/minecraft/creator/scriptapi/minecraft/server/world?view=minecraft-bedrock-stable)
+
+The Phase 1 arithmetic pack accidentally called `World.getDimension` per operation. The new dimension scenarios deliberately compare repeated lookup, a previously obtained reference scoped to an explicit workload, and iteration across three dimensions. The repeated and reused cases check the same dimension ID and increment identical operation counters. The cross-dimension case has different semantics and is an independent workload. [Phase 1 observations](../benchmarks/phase1-baseline.md) · [Phase 2 observations](../benchmarks/phase2-results.md)
+
+Lookup dispatch, wrapper construction, validation and underlying native access are candidate contributors. The script profiler's binding label cannot resolve those layers by itself. `Dimension.getEntities`, `getPlayers`, `getBlock`, components, dynamic properties, operations issued through commands and callback scheduling all require controlled comparisons with matched output. The pack matrix exercises entity, block and callback paths. It supplies no blanket ranking of unmeasured API calls.
+
+An add-on-local dimension reference is valid only for its documented lifetime and use. This result does not justify a process-wide BDS cache, cached dynamic entity queries, or altered Script API semantics.

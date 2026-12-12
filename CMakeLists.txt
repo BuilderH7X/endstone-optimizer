@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.29)
-project(EndstoneOptimizer VERSION 0.1.0 LANGUAGES CXX)
+project(EndstoneOptimizer VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -21,7 +21,7 @@ set(JSON_BuildTests OFF CACHE INTERNAL "")
 FetchContent_MakeAvailable(endstone json)
 find_package(Threads REQUIRED)
 
-add_library(optimizer_core OBJECT src/Core.cpp)
+add_library(optimizer_core OBJECT src/Core.cpp src/Analysis.cpp)
 target_include_directories(optimizer_core PUBLIC include)
 target_link_libraries(optimizer_core PUBLIC nlohmann_json::nlohmann_json Threads::Threads)
 set_target_properties(optimizer_core PROPERTIES POSITION_INDEPENDENT_CODE ON
@@ -47,5 +47,7 @@ if(BUILD_TESTING)
     if(Python3_FOUND)
         add_test(NAME optimizer-benchmark-tools COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_benchmarks.py")
+        add_test(NAME optimizer-analysis COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_analysis.py")
     endif()
 endif()

@@ -1,4 +1,4 @@
-#include "optimizer/Core.hpp"
+#include "optimizer/Analysis.hpp"
 
 #include <cmath>
 #include <filesystem>
@@ -28,6 +28,36 @@ int main() try {
     auto config = Config::load(config_file);
     check(config.telemetry && config.enabled && !config.benchmark && config.interval == 20, "Safe defaults");
     auto doc = Config::defaults();
+    check(doc["schema_version"] == 2 && !config.extended_resources && !config.incidents, "Version 2 defaults");
+    auto legacy = doc;
+    legacy["schema_version"] = 1;
+    legacy["telemetry"]["sample_interval_ticks"] = 18;
+    legacy["analysis"]["extended_resources"] = true;
+    check(Config::parse(legacy).interval == 18 && !Config::parse(legacy).extended_resources, "Version 1 migration");
+    auto advanced = doc;
+    advanced["analysis"]["incidents"] = true;
+    check(Config::parse(advanced).incidents, "Incident configuration");
+    advanced["analysis"]["consecutive_slow"] = 0;
+    rejects([&] { Config::parse(advanced); });
+    Sample first, second, missing;
+    first.mspt = 50;
+    first.uptime_s = 1;
+    second.mspt = 100;
+    second.uptime_s = 5;
+    missing.uptime_s = 6;
+    const auto window = sampled_windows({first, second, missing})[0];
+    check(window["count"] == 2 && window["mean"] == 75 && window["p50"] == 75 &&
+          window["population_stddev"] == 25 && window["p999"].is_null(), "Sampled window statistics");
+    check(window["histogram"][7] == 1 && window["counts_over_threshold"][2] == 1, "Sampled histogram thresholds");
+    IncidentDetector detector(90, 40, 2, 10);
+    check(!detector.observe(first), "One slow sample");
+    check(detector.observe(second) && detector.last()->id == 1, "Spike recorded");
+    missing.uptime_s = 8;
+    check(!detector.observe(missing), "Missing sample resets streak");
+    second.uptime_s = 14;
+    check(!detector.observe(second), "Incident cooldown");
+    second.uptime_s = 15;
+    check(detector.observe(second) && detector.records().size() == 2, "Incident after cooldown");
     doc["future_setting"] = "preserved";
     doc["compatibility"]["experimental_hooks"] = true;
     doc["telemetry"]["sample_interval_ticks"] = 1;

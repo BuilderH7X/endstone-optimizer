@@ -1,5 +1,13 @@
 name: Linux x86-64
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      runtime_smoke:
+        description: Run official Bedrock runtime smoke test
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -19,6 +27,14 @@ jobs:
           cmake --preset linux-clang
           cmake --build build/linux
           ctest --test-dir build/linux --output-on-failure
+      - name: Optional Linux Endstone runtime smoke
+        if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke
+        run: |
+          python3 -m venv .phase2-runtime
+          .phase2-runtime/bin/python -m pip install -r benchmarks/requirements.txt
+          .phase2-runtime/bin/python tests/integration_smoke.py --provision \
+            --runtime runs/linux-bds --plugin build/linux/endstone_optimizer.so \
+            --out runs/linux-test --port 31890
       - name: Package
         run: |
           mkdir dist

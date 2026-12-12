@@ -15,14 +15,19 @@ import sys
 import threading
 import time
 from collections import deque
+from contextlib import ExitStack
 from pathlib import Path
 
 import psutil
 from packs import ROOT, distribute, generate
+from capture import capture, spark_enabled, script_enabled, stage_spark
 
 SCENARIOS = json.loads((ROOT / "scenarios/phase1.json").read_text())
+SCENARIOS.update(json.loads((ROOT / "scenarios/phase2.json").read_text()))
+OPTIMIZER = ("C", "D", "E", "F", "G")
 STATUS = re.compile(r"Current TPS: ([\d.]+) .*? MSPT: ([\d.]+)ms")
 MARKER = re.compile(r"EO_BENCH (\w+) (started|marked|stopped|expired) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)")
+DIMENSION = re.compile(r'- Dimension "([^"]+)": (\d+) loaded chunks, (\d+) entities')
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|§.")
 
 
@@ -86,10 +91,12 @@ def stage(options, destination, variant, scenario, port, executable):
         write_json(destination / "config/default/permissions.json", {"allowed_modules": ["@minecraft/server"]})
         write_json(world / "world_behavior_packs.json",
                    [{key: pack[key] for key in ("pack_id", "version")} for pack in packs])
-    if variant == "C":
+    if variant in OPTIMIZER:
         plugins = destination / "plugins"
         plugins.mkdir()
-        shutil.copy2(options.plugin, plugins / options.plugin.name)
+        binary = getattr(options, "phase1_plugin", None) if variant == "C" else None
+        binary = binary or options.plugin
+        shutil.copy2(binary, plugins / ("endstone_optimizer.dll" if os.name == "nt" else "endstone_optimizer.so"))
         # The data directory spelling comes from Endstone's native plugin loader.
         data = plugins / "optimizer"
         data.mkdir()
@@ -97,7 +104,16 @@ def stage(options, destination, variant, scenario, port, executable):
         cfg["benchmark"]["enabled"] = True
         cfg["diagnostics"]["enabled"] = False
         cfg["telemetry"]["history_capacity"] = max(16, options.duration * 2 + 30)
+        if variant == "C":
+            cfg["schema_version"] = 1
+            cfg.pop("analysis", None)
+        else:
+            cfg["analysis"]["extended_resources"] = options.extended
+            cfg["analysis"]["incidents"] = options.incidents
+            cfg["telemetry"]["enabled"] = not options.monitoring_off
         write_json(data / "config.json", cfg)
+    if spark_enabled(variant):
+        stage_spark(options.spark_plugin, destination)
     if variant != "A":
         metrics = destination / "plugins/bstats"
         metrics.mkdir(parents=True, exist_ok=True)
@@ -176,12 +192,19 @@ class Server:
                 "shutdown_s": time.monotonic() - started, "exit_code": self.process.returncode}
 
 
-def pack_event(server, channel, command, phase):
+def pack_pattern(channel, phase):
     matcher = MARKER.pattern.replace("(\\w+)", f"({re.escape(channel)})").replace(
         "(started|marked|stopped|expired)", f"({phase})")
-    match = server.request(f"scriptevent eobench:{channel} {command}", matcher)
+    return matcher
+
+
+def pack_counters(match):
     return dict(zip(("calls", "results", "failures", "checksum", "live_entities", "pending"),
                     map(int, match.groups()[2:])))
+
+
+def pack_event(server, channel, command, phase):
+    return pack_counters(server.request(f"scriptevent eobench:{channel} {command}", pack_pattern(channel, phase)))
 
 
 def cpu_seconds(process):
@@ -201,10 +224,11 @@ def bedrock_process(server, binary):
     raise RuntimeError("Could not identify the Bedrock process in the owned launcher tree")
 
 
-def measure(server, process, variant, seconds, interval):
+def measure(server, process, variant, seconds, interval, trigger=None, complete=None):
     rows = []
     start = time.monotonic()
     first_cpu = cpu_seconds(process)
+    initial_threads = {thread.id: thread.user_time + thread.system_time for thread in process.threads()}
     deadline = start + seconds
     while time.monotonic() < deadline:
         tps = mspt = None
@@ -212,11 +236,29 @@ def measure(server, process, variant, seconds, interval):
             status = server.request("status", STATUS)
             tps, mspt = map(float, status.groups())
         now = time.monotonic()
+        memory = process.memory_info()
+        io = process.io_counters()
         rows.append({"elapsed_s": now - start, "tps": tps, "mspt": mspt,
-                     "cpu_time_s": cpu_seconds(process), "resident_bytes": process.memory_info().rss})
-        time.sleep(max(0, min(deadline, start + len(rows) * interval) - time.monotonic()))
+                     "cpu_time_s": cpu_seconds(process), "resident_bytes": memory.rss,
+                     "private_bytes": getattr(memory, "private", None),
+                     "peak_resident_bytes": getattr(memory, "peak_wset", None),
+                     "read_transfer_bytes": io.read_bytes, "write_transfer_bytes": io.write_bytes,
+                     "threads": process.num_threads()})
+        if trigger:
+            trigger(mspt, now - start)
+        due = min(deadline, start + len(rows) * interval)
+        if complete:
+            while time.monotonic() < due and not complete():
+                time.sleep(min(.1, max(0, due - time.monotonic())))
+            if complete():
+                break
+        else:
+            time.sleep(max(0, due - time.monotonic()))
     duration = time.monotonic() - start
-    return rows, duration, 100 * (cpu_seconds(process) - first_cpu) / duration
+    thread_cpu = sorted(({"tid": thread.id, "cpu_s_delta": thread.user_time + thread.system_time - initial_threads[thread.id]}
+                         for thread in process.threads() if thread.id in initial_threads),
+                        key=lambda row: -row["cpu_s_delta"])[:32]
+    return rows, duration, 100 * (cpu_seconds(process) - first_cpu) / duration, thread_cpu
 
 
 def trial(options, directory, variant, scenario, port):
@@ -239,9 +281,12 @@ def trial(options, directory, variant, scenario, port):
         server.wait(r"Server started\.", timeout=120)
         startup = time.monotonic() - t0
         server.bedrock = bedrock_process(server, folder / executable)
-        if variant == "C":
+        recording = variant in OPTIMIZER and (variant == "C" or not options.monitoring_off)
+        if variant in OPTIMIZER:
             server.wait(r"\[CORE-001\] Endstone Optimizer enabled")
-            server.request("eo status", r"Safe profile \| active modules 0 \| telemetry active")
+            server.request("eo status", r"Safe profile \| active modules 0 \| telemetry " + ("active" if recording else "disabled"))
+        if spark_enabled(variant):
+            server.wait(r"Enabling spark v0\.6\.3\b")
         if not scenario.get("prepare_during_measurement"):
             for command in scenario.get("prepare", []):
                 server.send(command)
@@ -264,21 +309,63 @@ def trial(options, directory, variant, scenario, port):
         for pack, weight in active:
             pack_event(server, pack["channel"], f"start {weight} 12000", "started")
         time.sleep(options.warmup)
-        marks = {pack["channel"]: pack_event(server, pack["channel"], "mark", "marked") for pack, _ in active}
-        if variant == "C":
+        marks = {}
+        if recording:
             server.request("eo benchmark start", r"Benchmark recording started")
         if scenario.get("prepare_during_measurement"):
             for command in scenario["prepare"]:
                 server.send(command)
-        rows, duration, cpu = measure(server, server.bedrock, variant, options.duration, options.interval)
+        if options.work_ticks:
+            for pack, _ in active:
+                pack_event(server, pack["channel"], "stop", "stopped")
+        captures = []
+        triggered = None
+        with ExitStack() as stack:
+            def start_capture(mspt, elapsed):
+                nonlocal captures, triggered
+                if triggered is None and mspt is not None and mspt >= options.trigger_mspt:
+                    triggered = {"source": "sampled_mspt", "elapsed_s": elapsed, "mspt": mspt,
+                                 "capture": "post_trigger", "retrospective": False}
+                    captures = stack.enter_context(capture(server, folder, directory, variant, options))
+            if not options.trigger_mspt:
+                captures = stack.enter_context(capture(server, folder, directory, variant, options))
+            ends = {}
+            if options.work_ticks:
+                checkpoint = server.sequence
+                patterns = {pack["channel"]: re.compile(pack_pattern(pack["channel"], "expired")) for pack, _ in active}
+                for pack, weight in active:
+                    marks[pack["channel"]] = pack_event(server, pack["channel"],
+                                                       f"start {weight} {options.work_ticks}", "started")
+
+                def complete():
+                    with server.condition:
+                        for index, line in server.records:
+                            if index <= checkpoint:
+                                continue
+                            for channel, pattern in patterns.items():
+                                if channel not in ends and (match := pattern.search(line)):
+                                    ends[channel] = pack_counters(match)
+                    return len(ends) == len(patterns)
+            else:
+                complete = None
+                marks = {pack["channel"]: pack_event(server, pack["channel"], "mark", "marked") for pack, _ in active}
+            rows, duration, cpu, thread_cpu = measure(server, server.bedrock, variant, options.duration, options.interval,
+                                                       start_capture if options.trigger_mspt else None, complete)
+            if complete is None:
+                ends = {pack["channel"]: pack_event(server, pack["channel"], "mark", "marked") for pack, _ in active}
+            elif not complete():
+                raise RuntimeError("Fixed-work trial timed out before every pack completed")
         totals = {}
         for pack, _ in active:
             channel = pack["channel"]
-            stopped = pack_event(server, channel, "stop", "stopped")
-            totals[channel] = {key: stopped[key] - marks[channel][key] for key in ("calls", "results", "failures")}
-            totals[channel].update({key: stopped[key] for key in ("checksum", "live_entities", "pending")})
+            if not options.work_ticks:
+                pack_event(server, channel, "stop", "stopped")
+            measured = ends[channel]
+            totals[channel] = {key: measured[key] - marks[channel][key] for key in ("calls", "results", "failures")}
+            totals[channel].update({key: measured[key] for key in ("checksum", "live_entities", "pending")})
+            totals[channel]["live_entities_at_start"] = marks[channel]["live_entities"]
         report = None
-        if variant == "C":
+        if recording:
             server.request("eo benchmark stop", "Report queued:")
             identifier = server.wait(r"Report ready: (benchmark-[\d-]+)").group(1)
             report = next((folder / "plugins").glob(f"*/reports/{identifier}/report.json"))
@@ -292,18 +379,36 @@ def trial(options, directory, variant, scenario, port):
         raise RuntimeError(f"Workload recorded failures: {totals}")
     tps = [row["tps"] for row in rows if row["tps"] is not None]
     mspt = [row["mspt"] for row in rows if row["mspt"] is not None]
+    observed_dimensions = {}
+    if variant != "A":
+        with server.condition:
+            for _, line in server.records:
+                matched = DIMENSION.search(line)
+                if matched:
+                    observed_dimensions[matched[1]] = {"loaded_chunks": int(matched[2]), "entities": int(matched[3])}
     result = {
         "variant": variant, "scenario": options.scenario, "bedrock": runtime, "build_id": build,
         "bedrock_sha256": sha256(folder / executable), "startup_s": startup, **shutdown,
         "endstone": importlib.metadata.version("endstone") if variant != "A" else None,
         "optimizer": report["plugin"] if report else None,
-        "optimizer_sha256": sha256(options.plugin) if variant == "C" else None,
+        "optimizer_sha256": sha256((options.phase1_plugin if variant == "C" else None) or options.plugin) if variant in OPTIMIZER else None,
         "warmup_s": options.warmup, "requested_measurement_s": options.duration, "measurement_s": duration,
         "server_properties": props, "world_state": "template copy" if options.world_template else "new seeded world",
-        "packs": packs, "plugin_names": ["optimizer"] if variant == "C" else [],
-        "profiling": "coarse console status and external process sampling; native profiler off",
+        "packs": packs, "plugin_names": (["optimizer"] if variant in OPTIMIZER else []) + (["spark"] if spark_enabled(variant) else []),
+        "profiling": "coarse console status and external process sampling",
+        "profiling_config": {"spark": spark_enabled(variant), "script": script_enabled(variant),
+            "spark_interval": options.spark_interval if spark_enabled(variant) else None,
+            "allocation_sampling": options.allocations if spark_enabled(variant) else None,
+            "worker_threads": options.workers if spark_enabled(variant) else None,
+            "slow_tick_ms": options.slow_tick_ms if spark_enabled(variant) else None},
+        "profiles": captures, "profile_trigger": triggered, "thread_cpu": thread_cpu,
+        "measurement_type": "fixed_work" if options.work_ticks else "fixed_duration_throughput",
+        "work_ticks_per_pack": options.work_ticks,
+        "resident_bytes_final": rows[-1]["resident_bytes"], "resident_bytes_peak_sample": max(row["resident_bytes"] for row in rows),
         "pack_count_mode": "fixed script calls/tick" if options.fixed_work else "scaled script calls/tick",
-        "workload": totals, "player_count": 0, "entity_count": None, "cpu_percent_one_core": cpu,
+        "workload": totals, "player_count": 0,
+        "entity_count": sum(row["entities"] for row in observed_dimensions.values()) if observed_dimensions else None,
+        "final_sampled_dimensions": observed_dimensions, "cpu_percent_one_core": cpu,
         "resident_bytes_mean": statistics.mean(row["resident_bytes"] for row in rows),
         "sampled_tps_mean": statistics.mean(tps) if tps else None, "sampled_tps_min": min(tps) if tps else None,
         "sampled_mspt_mean": statistics.mean(mspt) if mspt else None,
@@ -346,8 +451,19 @@ def main():
     parser.add_argument("--runtime", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--plugin", type=Path)
+    parser.add_argument("--phase1-plugin", type=Path)
+    parser.add_argument("--spark-plugin", type=Path)
+    parser.add_argument("--spark-interval", type=int, choices=(1, 2, 4, 10), default=4)
+    parser.add_argument("--allocation-interval", type=int, default=524287)
+    parser.add_argument("--allocations", action="store_true")
+    parser.add_argument("--workers", action="store_true")
+    parser.add_argument("--slow-tick-ms", type=int)
+    parser.add_argument("--extended", action="store_true")
+    parser.add_argument("--incidents", action="store_true")
+    parser.add_argument("--monitoring-off", action="store_true")
+    parser.add_argument("--trigger-mspt", type=float, help="Start at most one post-trigger local capture per trial")
     parser.add_argument("--scenario", choices=SCENARIOS, default="idle")
-    parser.add_argument("--variants", nargs="+", choices=("A", "B", "C"), default=["B", "C"])
+    parser.add_argument("--variants", nargs="+", choices=("A", "B", "C", "D", "E", "F", "G"), default=["B", "C"])
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--warmup", type=float, default=60)
     parser.add_argument("--duration", type=int, default=120)
@@ -355,9 +471,10 @@ def main():
     parser.add_argument("--seed", type=int, default=4310926)
     parser.add_argument("--port", type=int, default=31000)
     parser.add_argument("--packs", type=int)
-    parser.add_argument("--fixed-work", action="store_true")
+    parser.add_argument("--fixed-work", action="store_true", help="Split per-tick weight across active packs")
+    parser.add_argument("--work-ticks", type=int, help="Use a fixed number of executed callbacks per active pack")
     parser.add_argument("--weight", type=int)
-    parser.add_argument("--entities", type=int, choices=(100, 250, 500, 1000))
+    parser.add_argument("--entities", type=int, choices=(0, 50, 100, 250, 500, 1000))
     parser.add_argument("--compiler", default="unrecorded")
     parser.add_argument("--world-template", type=Path)
     options = parser.parse_args()
@@ -365,8 +482,22 @@ def main():
     options.out = options.out.resolve()
     if options.runtime == options.out or options.runtime in options.out.parents:
         parser.error("Output must be outside the upstream runtime directory")
-    if "C" in options.variants and (not options.plugin or not options.plugin.is_file()):
-        parser.error("C requires the compiled optimizer plugin")
+    for variant in options.variants:
+        binary = (options.phase1_plugin if variant == "C" else None) or options.plugin
+        if variant in OPTIMIZER and (not binary or not binary.is_file()):
+            parser.error(f"{variant} requires the compiled optimizer plugin")
+        if spark_enabled(variant) and (not options.spark_plugin or not options.spark_plugin.is_file()):
+            parser.error(f"{variant} requires a separate Spark plugin")
+    if not 4096 <= options.allocation_interval <= 1_000_000_000 or (
+            options.slow_tick_ms is not None and not 1 <= options.slow_tick_ms <= 1000):
+        parser.error("Invalid profiling interval or slow-tick threshold")
+    if options.trigger_mspt is not None and (not 0 < options.trigger_mspt <= 1000 or
+                                              not all(spark_enabled(v) or script_enabled(v) for v in options.variants)):
+        parser.error("Incident trigger requires a profiler variant and a positive finite threshold")
+    if options.duration > 300 and any(spark_enabled(v) or script_enabled(v) for v in options.variants):
+        parser.error("Profile capture trials are capped at 300 seconds")
+    if options.allocations and (options.workers or options.slow_tick_ms):
+        parser.error("Allocation capture cannot combine with thread or slow-tick filters")
     scenario = SCENARIOS[options.scenario].copy()
     options.packs = options.packs if options.packs is not None else int("mode" in scenario)
     if options.weight is not None:
@@ -374,10 +505,15 @@ def main():
     if options.entities is not None:
         scenario["entities"] = options.entities
     limit = 250 if scenario.get("mode") == "custom-entity-ai" else 64
-    if not (1 <= options.repeats <= 20 and 0 <= options.warmup <= 180 and 1 <= options.duration <= 300
+    if not (1 <= options.repeats <= 20 and 0 <= options.warmup <= 180 and 1 <= options.duration <= 900
             and options.interval >= 1 and 0 <= options.packs <= 50 and 1 <= scenario.get("weight", 1) <= limit
             and 1024 <= options.port and options.port + 2 * options.repeats * len(options.variants) <= 65535):
         parser.error("Repeat count, timing, pack count, weight or port outside bounds")
+    if options.work_ticks is not None and (not 1 <= options.work_ticks <= 2400 or not options.packs
+                                           or options.trigger_mspt or options.packs != 1
+                                           or scenario.get("mode") in ("scheduler-stress", "custom-entity-ai",
+                                                                      "mixed-workload")):
+        parser.error("Fixed-work timing requires one synchronous pack, 1–2400 callbacks and no auto trigger")
     if options.packs and not scenario.get("mode"):
         parser.error("This scenario has no scripted pack")
     if scenario.get("template_required") and not options.world_template:
@@ -404,12 +540,16 @@ def main():
             group[variant] = entry
             print(f"Trial {repeat} {variant} finished | sampled MSPT {entry['sampled_mspt_mean']} | "
                   f"CPU one-core % {entry['cpu_percent_one_core']:.2f}", flush=True)
-        if "B" in group and "C" in group:
-            first, second = group["B"], group["C"]
+        baseline = options.variants[0]
+        for variant in options.variants[1:]:
+            first, second = group[baseline], group[variant]
             differences = {key: second[key] - first[key] for key in
                            ("sampled_mspt_mean", "cpu_percent_one_core", "resident_bytes_mean")
                            if first[key] is not None and second[key] is not None}
-            comparisons.append({"repeat": repeat, "equivalent_work": equivalent(first, second), "C_minus_B": differences})
+            comparisons.append({"repeat": repeat, "baseline": baseline, "variant": variant,
+                "measurement_type": first["measurement_type"], "equivalent_work": equivalent(first, second),
+                "differences": differences, "completed_calls_per_s": [
+                    sum(p["calls"] for p in row["workload"].values()) / row["measurement_s"] for row in (first, second)]})
     groups = summary(results)
     write_json(options.out / "results.json", {"environment": environment, "trials": results,
                                               "summary": groups, "comparisons": comparisons})

@@ -7,7 +7,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODES = ("entity-query", "script-computation", "custom-entity-ai",
-         "block-query", "scheduler-stress", "mixed-workload")
+         "block-query", "scheduler-stress", "mixed-workload",
+         "dimension-repeated", "dimension-reused", "dimension-multi")
 NAMESPACE = uuid.UUID("182825c6-6ab1-499a-8e2d-84cf9d787370")
 SCRIPT_API = "2.11.0"
 

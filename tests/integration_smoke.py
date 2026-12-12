@@ -10,7 +10,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "benchmarks/tools"))
-from run import Server, pack_event, stage
+from run import Server, pack_event, sha256, stage
 
 
 def start(folder, directory, index):
@@ -26,30 +26,58 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--port", type=int, default=31800)
     parser.add_argument("--script-profile", action="store_true")
+    parser.add_argument("--provision", action="store_true", help="Provision BDS with the pinned official Endstone launcher")
+    parser.add_argument("--version", default="0.2.0")
     parser.add_argument("--spark", type=Path)
     args = parser.parse_args()
-    args.runtime = args.runtime.resolve(strict=True)
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=False)
+    args.runtime = args.runtime.resolve(strict=not args.provision)
+    binary = "bedrock_server.exe" if os.name == "nt" else "bedrock_server"
+    if args.provision and not (args.runtime / binary).is_file():
+        args.runtime.mkdir(parents=True, exist_ok=False)
+        upstream = start(args.runtime, args.out, "provision")
+        try:
+            upstream.wait(r"Version: 1\.26\.65\.1\b", timeout=180)
+            upstream.wait(r"Server started\.", timeout=150)
+        finally:
+            upstream.close()
+    digest = sha256(args.runtime / binary)
+    if os.name == "nt" and digest != "1dd638ca380b1f30156a814e7bf568932f04f977b504601817961f782609dc4e":
+        raise RuntimeError("Unverified Windows BDS executable")
+    print(f"Test BDS SHA-256 {digest}", flush=True)
     folder = args.out / "server"
     _, packs = stage(SimpleNamespace(runtime=args.runtime, plugin=args.plugin.resolve(strict=True),
-                     seed=4310926, world_template=None, packs=1, duration=10), folder, "C",
-                     {"mode": "script-computation"}, args.port, "bedrock_server.exe")
+                     seed=4310926, world_template=None, packs=1, duration=10,
+                     extended=True, incidents=True, monitoring_off=False), folder,
+                     "D" if args.version == "0.2.0" else "C",
+                     {"mode": "script-computation"}, args.port,
+                     "bedrock_server.exe" if os.name == "nt" else "bedrock_server")
 
     if args.spark:
         spark = folder / "plugins/spark"
         spark.mkdir()
-        shutil.copy2(args.spark.resolve(strict=True), spark.parent / "endstone_spark.dll")
+        shutil.copy2(args.spark.resolve(strict=True), spark.parent /
+                     ("endstone_spark.dll" if os.name == "nt" else "endstone_spark.so"))
         (spark / "config.toml").write_text("backgroundProfiler = false\nallocationRateMetrics = false\n")
     cfg = folder / "plugins/optimizer/config.json"
     channel = packs[0]["channel"]
+    if args.version == "0.2.0":
+        config = json.loads(cfg.read_text())
+        config["analysis"].update(extended_resources=True, incidents=True, spike_mspt=1)
+        cfg.write_text(json.dumps(config), encoding="utf-8")
     for index in (1, 2):
         server = start(folder, args.out, index)
         try:
+            build = server.wait(r"Build ID: (\d+)", timeout=120).group(1)
             server.wait(r"\[CORE-001\] Endstone Optimizer enabled", timeout=120)
+            if os.name == "nt" and build != "53624742":
+                raise RuntimeError("Unexpected Windows BDS build")
+            print(f"Test BDS build {build}", flush=True)
             server.request("eo help", "/eo help")
-            server.request("eo version", "Endstone Optimizer v0.1.0")
-            server.request("eo compatibility", r"Windows x86-64 \| Supported")
+            server.request("eo version", "Endstone Optimizer v" + args.version)
+            server.request("eo compatibility", r"Windows x86-64 \| Supported" if os.name == "nt"
+                           else r"Linux x86-64 \| Partially supported")
             server.request("eo modules", "network v0.1.0: unavailable")
             server.request("eo invalid", "Invalid arguments")
             server.request("eo debug on", "Verbose diagnostics enabled")
@@ -81,7 +109,17 @@ def main():
             document = json.loads((cfg.parent / "reports" / report / "report.json").read_text())
             if not document["samples"] or document["individual_ticks"] is not None:
                 raise RuntimeError("Unexpected native report contents")
-            server.request("eo report", "Report queued:")
+            if args.version == "0.2.0":
+                server.request("eo ticks", "Completed-tick series unavailable")
+                server.request("eo profile status", "Ordinary telemetry|Spark enabled|Spark unavailable")
+                server.request("eo memory", "Process working set bytes")
+                server.request("eo spikes", "Incident [0-9]+")
+                server.request("eo report html", "Report queued:")
+                exported = server.wait(r"Report ready: (history-[\d-]+)").group(1)
+                if not (cfg.parent / "reports" / exported / "index.html").is_file():
+                    raise RuntimeError("Missing HTML report")
+            else:
+                server.request("eo report", "Report queued:")
         finally:
             result = server.close()
         if not result["graceful_shutdown"]:

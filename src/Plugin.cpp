@@ -1,9 +1,11 @@
-#include "optimizer/Core.hpp"
+#include "optimizer/Analysis.hpp"
 
 #include <endstone/plugin/plugin.h>
+#include <endstone/plugin/plugin_manager.h>
 #include <endstone/scheduler/scheduler.h>
 #include <endstone/scheduler/task.h>
 #include <format>
+#include <thread>
 
 namespace {
 using namespace eo;
@@ -79,16 +81,17 @@ public:
             return true;
         }
         const auto action = args.empty() ? std::string_view("help") : std::string_view(args[0]);
-        const bool admin = action == "benchmark" || action == "debug" || action == "report" || action == "reload";
+        const bool admin = action == "benchmark" || action == "debug" || action == "report" || action == "reload" ||
+                           action == "profile" || action == "spikes" || action == "addons" || action == "hotspots";
         if (!allowed(admin, sender.hasPermission(admin_permission))) {
             send("You do not have permission to run this action.");
             return true;
         }
         finish_report(false);
         if (action == "help") {
-            send("/eo help | status | version | tps | stats | modules | compatibility");
+            send("/eo help | status | version | tps | stats | modules | compatibility | ticks [histogram] | memory");
             if (sender.hasPermission(admin_permission))
-                send("/eo benchmark start|stop|status | report | debug on|off | reload");
+                send("/eo benchmark start|stop|status | report [html] | debug on|off | reload | profile status | spikes | hotspots | addons");
         } else if (action == "compatibility") {
             send(compatibility());
             send("Exact binary identity unavailable through the SDK. Native hook eligibility disabled.");
@@ -119,8 +122,32 @@ public:
             } else {
                 send(queue_reload());
             }
+        } else if (action == "ticks") {
+            send("Completed-tick series unavailable from the pinned Endstone API.");
+            if (args.size() == 2)
+                send("Use /eo report html for rolling sampled MSPT windows or report.json for sampled histograms.");
+            show_performance(sender);
+        } else if (action == "spikes") {
+            if (const auto *incident = incidents_.last())
+                send(std::format("Incident {} | {} | {} ms | cause unknown", incident->id, incident->trigger,
+                                 display(incident->observation.mspt)));
+            else send(config_.incidents ? "No sampled incidents in the current session." : "Incident detection disabled.");
+        } else if (action == "memory") {
+            const auto *s = history_.last();
+            send(std::format("Process working set bytes {} | private commit bytes {} | peak RSS bytes {}",
+                 display(s ? s->resident_bytes : std::nullopt), display(s ? s->private_bytes : std::nullopt),
+                 display(s ? s->peak_resident_bytes : std::nullopt)));
+        } else if (action == "threads") {
+            send("Use a locally captured Spark profile with the offline analyzer for observed thread stacks.");
+        } else if (action == "profile") {
+            const auto *spark = getServer().getPluginManager().getPlugin("spark");
+            send(spark && spark->isEnabled() ? "Spark enabled. Use a local-only Spark capture or the benchmark harness."
+                                             : "Spark unavailable. Ordinary telemetry remains available.");
+            send("The official script profiler and offline analyzer are documented in docs/profiling.md.");
+        } else if (action == "hotspots" || action == "addons") {
+            send("Import local profiles and inventory with benchmarks/tools/analyze.py. See docs/profiling.md.");
         } else if (action == "report") {
-            send(queue_report(history_, "history"));
+            send(queue_report(history_, "history", args.size() == 2));
         } else if (args[1] == "status") {
             send(benchmark_status());
         } else if (args[1] == "start") {
@@ -192,6 +219,7 @@ private:
         if (task_) task_->cancel();
         task_ = std::move(replacement);
         history_ = std::move(next);
+        incidents_ = IncidentDetector(config.spike_mspt, config.slow_mspt, config.consecutive_slow, config.incident_cooldown);
     }
 
     std::string compatibility() const {
@@ -223,14 +251,28 @@ private:
         s.tick_usage = reading(server.getCurrentTickUsage());
         s.average_tick_usage = reading(server.getAverageTickUsage());
         s.players = server.getOnlinePlayers().size();
-        const auto resource = resources();
+        const auto resource = resources(config_.extended_resources);
         s.cpu_time_s = resource.cpu_time_s;
         s.resident_bytes = resource.resident_bytes;
+        if (config_.extended_resources) {
+            s.private_bytes = resource.private_bytes;
+            s.peak_resident_bytes = resource.peak_resident_bytes;
+            s.read_bytes = resource.read_bytes;
+            s.write_bytes = resource.write_bytes;
+            const auto *previous = history_.last();
+            if (previous && previous->cpu_time_s && s.cpu_time_s && s.uptime_s > previous->uptime_s) {
+                s.cpu_pct_one_core = reading(100 * (*s.cpu_time_s - *previous->cpu_time_s) / (s.uptime_s - previous->uptime_s));
+                static const auto cores = std::thread::hardware_concurrency();
+                if (s.cpu_pct_one_core && cores) s.cpu_pct_host = *s.cpu_pct_one_core / cores;
+            }
+        }
         s.sample_us = elapsed_us(begin);
         const auto statistics = Clock::now();
         auto &saved = history_.push(s);
         const auto diagnostics = Clock::now();
         saved.statistics_us = elapsed_us(statistics);
+        if (config_.incidents && incidents_.observe(saved))
+            warn("SPIKES-001", "Sampled MSPT incident retained; consult the report timeline", begin);
         if (!s.mspt) warn("TELEMETRY-004", "Invalid MSPT sample", begin);
         if (s.mspt && *s.mspt >= config_.slow_mspt)
             warn("TELEMETRY-006", "Sample above the MSPT threshold", begin);
@@ -259,7 +301,7 @@ private:
                            display(s->callback_us), s->uptime_s));
     }
 
-    std::string queue_report(const History &history, const char *kind) {
+    std::string queue_report(const History &history, const char *kind, bool html = false) {
         if (worker_.busy()) return "Report worker busy. Retry after export finishes.";
         if (!history.size()) return "No samples to report.";
         const auto id = std::format("{}-{}-{}", kind, stamp_, ++reports_);
@@ -267,8 +309,9 @@ private:
             worker_.submit({getDataFolder() / "reports" / id,
                 {{"schema_version", 1}, {"kind", kind}, {"plugin", OPTIMIZER_VERSION}, {"endstone", endstone_},
                  {"bedrock", bedrock_}, {"api", api_}, {"os", os_name}, {"architecture", architecture},
-                 {"interval_ticks", config_.interval}, {"profile", "safe"}, {"native_hooks", false}},
-                 history.copy(), history.dropped(), history.storage_bytes()});
+                 {"interval_ticks", config_.interval}, {"profile", "safe"}, {"native_hooks", false},
+                 {"analysis_schema_version", 2}, {"incidents", incidents_.records()}},
+                 history.copy(), history.dropped(), history.storage_bytes(), html});
         } catch (const std::exception &) {
             getLogger().error("[BENCHMARK-005] Could not schedule report export");
             return "Could not schedule report export.";
@@ -293,6 +336,7 @@ private:
     unsigned reports_{};
     RateLimit limiter_;
     History history_{16};
+    IncidentDetector incidents_;
     Benchmark benchmark_;
     ReportWorker worker_;
     std::shared_ptr<endstone::Task> task_, reload_task_;
@@ -302,7 +346,7 @@ private:
 
 ENDSTONE_PLUGIN("optimizer", OPTIMIZER_VERSION, Optimizer)
 {
-    description = "Native Bedrock telemetry and performance benchmarking foundation";
+    description = "Native Bedrock telemetry, incident detection and performance analysis";
     authors = {"BuilderH7X"};
     prefix = "EndstoneOptimizer";
     website = "https://github.com/BuilderH7X/endstone-optimizer";

@@ -12,7 +12,7 @@ class BenchmarkPacks(unittest.TestCase):
     def test_unique_and_reproducible(self):
         with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
             metadata = [generate(mode, i, Path(first)) for mode in MODES for i in range(1, 51)]
-            self.assertEqual(len({pack["pack_id"] for pack in metadata}), 300)
+            self.assertEqual(len({pack["pack_id"] for pack in metadata}), len(MODES) * 50)
             self.assertEqual(metadata[0], generate(MODES[0], 1, Path(second)))
             self.assertEqual(SCRIPT_API, "2.11.0")
             for pack in metadata:

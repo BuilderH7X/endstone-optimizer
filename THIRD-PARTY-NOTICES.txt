@@ -9,4 +9,5 @@ https://github.com/martinmoene/expected-lite/blob/182165b584dad130afaf4bcd25b862
 
 Optional benchmark runtime tools: Endstone (Apache-2.0) and psutil (BSD-3-Clause).
 The Minecraft Bedrock Dedicated Server is distributed by Mojang/Microsoft.
-Spark, LeviOptimize and BedPerf are research references. Their code is not included.
+Spark 0.6.3 (GPL-3.0) is an optional independently installed profiler. The analyzer uses its published format and does not include Spark source or binaries.
+LeviOptimize and BedPerf are research references. Their code is not included.

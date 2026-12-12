@@ -29,6 +29,11 @@ struct Config {
     double slow_mspt = 50;
     double overhead_us = 1000;
     std::string level = "info";
+    bool extended_resources = false;
+    bool incidents = false;
+    double spike_mspt = 100;
+    int consecutive_slow = 3;
+    int incident_cooldown = 30;
 
     static Config parse(const nlohmann::json &document);
     static Config load(const std::filesystem::path &file);
@@ -60,10 +65,13 @@ struct Sample {
     Number tps, average_tps, mspt, average_mspt, tick_usage, average_tick_usage;
     std::size_t players{};
     Number cpu_time_s, resident_bytes;
+    Number cpu_pct_one_core, cpu_pct_host, private_bytes, peak_resident_bytes, read_bytes, write_bytes;
     double sample_us{}, statistics_us{}, diagnostics_us{}, callback_us{};
 };
-struct Resources { Number cpu_time_s, resident_bytes; };
-Resources resources();
+struct Resources {
+    Number cpu_time_s, resident_bytes, private_bytes, peak_resident_bytes, read_bytes, write_bytes;
+};
+Resources resources(bool extended = false);
 Number reading(double value);
 bool allowed(bool admin_action, bool operator_permission);
 bool valid_command(const std::vector<std::string> &args);
@@ -112,6 +120,7 @@ struct Report {
     std::vector<Sample> samples;
     std::uint64_t dropped{};
     std::size_t history_bytes{};
+    bool html{};
 };
 std::string write_report(Report report);
 

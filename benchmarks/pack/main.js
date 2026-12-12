@@ -12,12 +12,15 @@ let weight = 1;
 let sequence = 0;
 let pending = 0;
 let session = 0;
+let dimensionReference;
+const dimensionIds = ["overworld", "nether", "the_end"];
 const owned = [];
 
 function cleanup() {
     running = false;
     session++;
     pending = 0;
+    dimensionReference = undefined;
     if (task !== undefined) system.clearRun(task);
     task = undefined;
     for (const entity of owned.splice(0)) {
@@ -31,6 +34,16 @@ function emit(phase) {
 
 function perform() {
     switch (mode) {
+    case "dimension-repeated":
+    case "dimension-reused":
+    case "dimension-multi": {
+        const dimension = mode === "dimension-reused" ? dimensionReference :
+            world.getDimension(mode === "dimension-multi" ? dimensionIds[sequence++ % 3] : "overworld");
+        const result = dimension.id;
+        if (result) results++;
+        checksum = (Math.imul(checksum, 31) + result.length) >>> 0;
+        break;
+    }
     case "entity-query": {
         const dimension = world.getDimension("overworld");
         const index = sequence++ % 4;
@@ -103,6 +116,7 @@ system.afterEvents.scriptEventReceive.subscribe(({ id, message, sourceType }) =>
         const limit = mode === "custom-entity-ai" ? 250 : 64;
         if (!Number.isInteger(requestedWeight) || requestedWeight < 1 || requestedWeight > limit ||
             !Number.isInteger(duration) || duration < 1 || duration > 12000) return;
+        if (mode === "dimension-reused") dimensionReference = world.getDimension("overworld");
         weight = requestedWeight;
         remaining = duration;
         calls = results = failures = checksum = sequence = 0;
