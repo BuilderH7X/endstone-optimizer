@@ -9,7 +9,11 @@ on:
         type: boolean
         default: false
       endurance:
-        description: Run 15, 30 and 60 minute isolated runtime stress and reopen checks
+        description: Run isolated runtime stress and saved-world reopening
+        type: boolean
+        default: false
+      endurance_quick:
+        description: Use 1, 2 and 3 minute cases to verify the endurance fixture
         type: boolean
         default: false
 permissions:
@@ -48,7 +52,9 @@ jobs:
       - name: Optional Endstone endurance and saved-world reopening
         if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke && inputs.endurance
         run: |
-          .phase2-runtime/bin/python tests/runtime_endurance.py runs/linux-bds build/linux/endstone_optimizer.so
+          args=()
+          if [[ '${{ inputs.endurance_quick }}' == 'true' ]]; then args=(--quick); fi
+          .phase2-runtime/bin/python tests/runtime_endurance.py runs/linux-bds build/linux/endstone_optimizer.so "${args[@]}"
       - name: Package
         run: |
           mkdir dist
