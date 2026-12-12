@@ -386,6 +386,9 @@ def trial(options, directory, variant, scenario, port):
                 server.send(command)
         if scenario.get("ticking_area"):
             try:
+                if options.world_template:
+                    server.request("tickingarea remove eo_bench",
+                                   r"Removed ticking area|No ticking areas named eo_bench exist")
                 server.request("tickingarea add circle 0 64 0 2 eo_bench true", "Added ticking area")
                 wait_for_spawn_fixture(server)
             except RuntimeError as error:
