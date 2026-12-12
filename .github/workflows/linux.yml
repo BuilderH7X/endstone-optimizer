@@ -32,9 +32,14 @@ jobs:
         run: |
           python3 -m venv .phase2-runtime
           .phase2-runtime/bin/python -m pip install -r benchmarks/requirements.txt
+          mkdir -p runs/tools
+          curl --fail --location --silent --show-error --output runs/tools/endstone_spark.so \
+            https://github.com/EndstoneMC/spark/releases/download/v0.6.3/endstone_spark.so
+          echo "eff0bb68c9d24bec9e3abb5e99b0ec15e3d7cf4c8a9ef968fc37c6c0be8942b7  runs/tools/endstone_spark.so" | sha256sum -c
+          chmod 0644 runs/tools/endstone_spark.so
           .phase2-runtime/bin/python tests/integration_smoke.py --provision \
             --runtime runs/linux-bds --plugin build/linux/endstone_optimizer.so \
-            --out runs/linux-test --port 31890
+            --out runs/linux-test --port 31890 --spark runs/tools/endstone_spark.so --script-profile
       - name: Package
         run: |
           mkdir dist

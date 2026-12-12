@@ -10,6 +10,8 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "benchmarks/tools"))
+from capture import safe_export
+from profiles import parse
 from run import PINNED_BDS, Server, pack_event, sha256, stage
 
 
@@ -70,6 +72,7 @@ def main():
             config["entity_analysis"].update(enabled=True, shadow_validation=True, interval_seconds=5)
         cfg.write_text(json.dumps(config), encoding="utf-8")
     for index in (1, 2):
+        launched = time.time()
         server = start(folder, args.out, index)
         try:
             build = server.wait(r"Build ID: (\d+)", timeout=120).group(1)
@@ -97,12 +100,22 @@ def main():
             pack_event(server, channel, "start 32 300", "started")
             server.request("eo benchmark start", "Benchmark recording started")
             if args.spark and index == 1:
-                server.send("spark profiler start --interval 4 --save-to-file")
+                server.request("spark profiler start --interval 4 --save-to-file", "Profiler is now running")
             if args.script_profile:
-                server.send("script profiler start")
+                server.request("script profiler start", "Profiler started")
             time.sleep(5 if args.script_profile or args.spark else 2)
             if args.script_profile:
-                server.send("script profiler stop")
+                saved_profile = server.request("script profiler stop", r"Profile saved to '([^'\r\n]+\.cpuprofile)'")
+                source = Path(saved_profile[1])
+                if not source.is_absolute():
+                    source = folder / source
+                approved = [folder / "logs/profiles"]
+                if os.name == "nt" and os.environ.get("APPDATA"):
+                    approved.append(Path(os.environ["APPDATA"]) / "Minecraft Bedrock Server/logs/profiles")
+                profile = parse(safe_export(source, approved, ".cpuprofile", launched))
+                if not profile["sample_count"]:
+                    raise RuntimeError("Empty script profiler output")
+                print(f"Parsed {profile['sample_count']} script CPU samples", flush=True)
             if args.spark and index == 1:
                 server.send("spark profiler stop --save-to-file")
             server.request("eo tps", r"Sampled TPS \d+\.\d+ .* MSPT \d+\.\d+")
@@ -135,8 +148,11 @@ def main():
             result = server.close()
         if not result["graceful_shutdown"]:
             raise RuntimeError("Unclean server shutdown")
-        if args.spark and index == 1 and not any(spark.glob("profiles/*.sparkprofile")):
-            raise RuntimeError("Spark local profile was not created")
+        if args.spark and index == 1:
+            profiles = list(spark.glob("profiles/*.sparkprofile"))
+            if not profiles or parse(profiles[0])["kind"] != "native":
+                raise RuntimeError("Spark local execution profile was not parsed")
+            print("Parsed local Spark native execution stacks", flush=True)
         print(f"Same-world startup {index} passed | {stopped['results']} workload operations", flush=True)
 
 
