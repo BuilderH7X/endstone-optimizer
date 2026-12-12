@@ -79,7 +79,22 @@ jobs:
           }
           $allocation = (Get-ChildItem runs/allocation-evidence/01-E/profiles -Filter '*.sparkprofile').FullName
           if (!$allocation) { throw 'No allocation profile was collected' }
-          & $python -c "import json,sys;sys.path.insert(0,'benchmarks/tools');from profiles import parse;data=parse(__import__('pathlib').Path(sys.argv[1]));print(json.dumps({key:data.get(key) for key in ('kind','sample_weight_unit','sample_count','total_weight')}));assert data['kind']=='allocation'" $allocation
+          $summarize = @'
+          import json
+          from pathlib import Path
+          import sys
+
+          sys.path.insert(0, "benchmarks/tools")
+          from profiles import parse
+
+          data = parse(Path(sys.argv[1]))
+          assert data["kind"] == "allocation"
+          print(json.dumps({"kind": data["kind"], "unit": data["unit"],
+                            "thread_count": len(data["threads"]),
+                            "sampled_weight": sum(t["root_weight"] for t in data["threads"]),
+                            "sample_count": data["sample_count"]}))
+          '@
+          & $python -c $summarize $allocation
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Package
         run: |
