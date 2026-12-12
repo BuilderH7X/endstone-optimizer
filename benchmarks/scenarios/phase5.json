@@ -1,0 +1,46 @@
+{
+  "world-chunk-ramp": {
+    "prepare": [
+      "tickingarea add circle 256 64 256 2 eo_ramp_1 true",
+      "tickingarea add circle 512 64 256 2 eo_ramp_2 true",
+      "tickingarea add circle 768 64 256 2 eo_ramp_3 true",
+      "tickingarea add circle 1024 64 256 2 eo_ramp_4 true",
+      "tickingarea add circle 256 64 512 2 eo_ramp_5 true",
+      "tickingarea add circle 512 64 512 2 eo_ramp_6 true",
+      "tickingarea add circle 768 64 512 2 eo_ramp_7 true",
+      "tickingarea add circle 1024 64 512 2 eo_ramp_8 true"
+    ],
+    "prepare_during_measurement": true
+  },
+  "world-chunk-reload": {
+    "prepare": [
+      "tickingarea add circle 256 64 256 2 eo_ramp_1 true",
+      "tickingarea add circle 512 64 256 2 eo_ramp_2 true",
+      "tickingarea add circle 768 64 256 2 eo_ramp_3 true",
+      "tickingarea add circle 1024 64 256 2 eo_ramp_4 true",
+      "tickingarea add circle 256 64 512 2 eo_ramp_5 true",
+      "tickingarea add circle 512 64 512 2 eo_ramp_6 true",
+      "tickingarea add circle 768 64 512 2 eo_ramp_7 true",
+      "tickingarea add circle 1024 64 512 2 eo_ramp_8 true"
+    ],
+    "prepare_during_measurement": true,
+    "template_required": true,
+    "clear_tick_areas": true
+  },
+  "world-mixed-ramp": {
+    "mode": "script-mixed",
+    "ticking_area": true,
+    "weight": 12,
+    "prepare": [
+      "tickingarea add circle 256 64 256 2 eo_ramp_1 true",
+      "tickingarea add circle 512 64 256 2 eo_ramp_2 true",
+      "tickingarea add circle 768 64 256 2 eo_ramp_3 true",
+      "tickingarea add circle 1024 64 256 2 eo_ramp_4 true",
+      "tickingarea add circle 256 64 512 2 eo_ramp_5 true",
+      "tickingarea add circle 512 64 512 2 eo_ramp_6 true",
+      "tickingarea add circle 768 64 512 2 eo_ramp_7 true",
+      "tickingarea add circle 1024 64 512 2 eo_ramp_8 true"
+    ],
+    "prepare_during_measurement": true
+  }
+}

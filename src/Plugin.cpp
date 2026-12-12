@@ -1,5 +1,6 @@
 #include "optimizer/Analysis.hpp"
 #include "optimizer/EntityAnalysis.hpp"
+#include "optimizer/Topology.hpp"
 
 #include <endstone/level/dimension.h>
 #include <endstone/plugin/plugin.h>
@@ -49,6 +50,11 @@ public:
         bedrock_ = server.getMinecraftVersion();
         api_ = getDescription().getAPIVersion();
         support_ = runtime_support(endstone_, bedrock_, api_, windows_x64);
+        try {
+            topology_ = cpu_topology();
+        } catch (const std::exception &) {
+            getLogger().warning("[RUNTIME-002] CPU topology unavailable");
+        }
         started_ = Clock::now();
         stamp_ = std::chrono::system_clock::now().time_since_epoch().count();
         getLogger().info("========================================");
@@ -222,6 +228,8 @@ private:
         result["configuration"]["snapshot_limit"] = config_.entity_limit;
         result["configuration"]["interval_seconds"] = config_.entity_interval_seconds;
         result["optimized_engine_operations"] = nullptr;
+        result["parallel"] = {{"schema_version", 1}, {"topology", topology_}, {"optimizer_workers", 0},
+                              {"engine_worker_budget", nullptr}};
         result["entity_snapshots_overwritten"] = entity_history_dropped_;
         return result;
     }
@@ -481,6 +489,7 @@ private:
     }
 
     Config config_;
+    nlohmann::json topology_;
     Support support_ = Support::Unknown;
     std::string endstone_, bedrock_, api_;
     Clock::time_point started_{};

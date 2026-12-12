@@ -1,5 +1,6 @@
 #include "optimizer/Analysis.hpp"
 #include "optimizer/EntityAnalysis.hpp"
+#include "optimizer/Topology.hpp"
 
 #include <cmath>
 #include <filesystem>
@@ -20,6 +21,13 @@ template<class Function> void rejects(Function function) {
 
 int main() try {
     using namespace eo;
+    const auto topology = cpu_topology();
+    check(topology["schema_version"] == 1 && topology["os_online_logical"].get<unsigned>() > 0,
+          "OS topology returns a positive online CPU count");
+    const auto logical = topology["startup_affinity_logical"];
+    const auto physical = topology["startup_affinity_physical"];
+    check(physical.is_null() || (logical.is_number_unsigned() && physical.get<unsigned>() <= logical.get<unsigned()),
+          "Affinity physical cores fit within logical CPUs");
     const auto temp = std::filesystem::temp_directory_path() /
         ("optimizer-test-" + std::to_string(Clock::now().time_since_epoch().count()));
     struct Cleanup {

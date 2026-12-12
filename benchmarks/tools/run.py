@@ -26,6 +26,7 @@ SCENARIOS = json.loads((ROOT / "scenarios/phase1.json").read_text())
 SCENARIOS.update(json.loads((ROOT / "scenarios/phase2.json").read_text()))
 SCENARIOS.update(json.loads((ROOT / "scenarios/phase3.json").read_text()))
 SCENARIOS.update(json.loads((ROOT / "scenarios/phase4.json").read_text()))
+SCENARIOS.update(json.loads((ROOT / "scenarios/phase5.json").read_text()))
 OPTIMIZER = ("C", "D", "E", "F", "G")
 OPTIMIZER_FILENAME = "endstone_optimizer.dll" if os.name == "nt" else "endstone_optimizer.so"
 PINNED_BDS = {
@@ -89,6 +90,8 @@ def stage(options, destination, variant, scenario, port, executable):
     shutil.copytree(options.runtime, destination, ignore=lambda folder, names:
                     [] if Path(folder) != options.runtime else [name for name in names if name not in upstream])
     props = properties(port, options.seed)
+    if (max_threads := getattr(options, "bds_max_threads", None)) is not None:
+        props["max-threads"] = max_threads
     (destination / "server.properties").write_text(
         "".join(f"{key}={value}\n" for key, value in props.items()), encoding="utf-8")
     write_json(destination / "allowlist.json", [])
@@ -325,12 +328,23 @@ def trial(options, directory, variant, scenario, port):
         server.wait(r"Server started\.", timeout=120)
         startup = time.monotonic() - t0
         server.bedrock = bedrock_process(server, folder / executable)
+        affinity = None
+        if options.cpu_affinity is not None:
+            allowed = server.bedrock.cpu_affinity()
+            if not set(options.cpu_affinity).issubset(allowed):
+                raise RuntimeError(f"Requested CPU affinity is outside the process allowance {allowed}")
+            server.bedrock.cpu_affinity(options.cpu_affinity)
+            affinity = sorted(server.bedrock.cpu_affinity())
+            if affinity != sorted(options.cpu_affinity):
+                raise RuntimeError("OS did not apply the requested CPU affinity")
         recording = variant in OPTIMIZER and (variant == "C" or not options.monitoring_off)
         if variant in OPTIMIZER:
             server.wait(r"\[CORE-001\] Endstone Optimizer enabled")
             server.request("eo status", r"Safe profile \| active modules 0 \| telemetry " + ("active" if recording else "disabled"))
         if spark_enabled(variant):
             server.wait(r"Enabling spark v0\.6\.3\b")
+        if scenario.get("clear_tick_areas"):
+            server.send("tickingarea remove_all")
         if not scenario.get("prepare_during_measurement"):
             for command in scenario.get("prepare", []):
                 server.send(command)
@@ -454,6 +468,7 @@ def trial(options, directory, variant, scenario, port):
     result = {
         "variant": variant, "scenario": options.scenario, "bedrock": runtime, "build_id": build,
         "bedrock_sha256": runtime_digest, "startup_s": startup, **shutdown,
+        "applied_cpu_affinity": affinity,
         "endstone": importlib.metadata.version("endstone") if variant != "A" else None,
         "optimizer": report["plugin"] if report else None,
         "optimizer_sha256": optimizer_digest,
@@ -544,6 +559,8 @@ def main():
     parser.add_argument("--recovery-seconds", type=int, default=0,
                         help="Sample Endstone TPS/MSPT after stopping the workload and its recording")
     parser.add_argument("--seed", type=int, default=4310926)
+    parser.add_argument("--bds-max-threads", type=int, help="Override stock BDS max-threads in the isolated trial")
+    parser.add_argument("--cpu-affinity", type=int, nargs="+", help="Constrain the staged Bedrock process after startup")
     parser.add_argument("--port", type=int, default=31000)
     parser.add_argument("--packs", type=int)
     parser.add_argument("--fixed-work", action="store_true", help="Split per-tick weight across active packs")
@@ -553,6 +570,11 @@ def main():
     parser.add_argument("--compiler", default="unrecorded")
     parser.add_argument("--world-template", type=Path)
     options = parser.parse_args()
+    if options.bds_max_threads is not None and not 0 <= options.bds_max_threads <= 256:
+        parser.error("BDS max-threads must be 0–256")
+    if options.cpu_affinity is not None and (len(set(options.cpu_affinity)) != len(options.cpu_affinity) or
+            min(options.cpu_affinity) < 0 or not hasattr(psutil.Process, "cpu_affinity")):
+        parser.error("CPU affinity requires supported, distinct, nonnegative logical CPU IDs")
     options.runtime = options.runtime.resolve(strict=True)
     options.out = options.out.resolve()
     if options.runtime == options.out or options.runtime in options.out.parents:

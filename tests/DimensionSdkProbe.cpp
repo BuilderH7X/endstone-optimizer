@@ -1,4 +1,10 @@
+#include <algorithm>
 #include <array>
+#include <chrono>
+#include <future>
+#include <span>
+#include <string>
+#include <string_view>
 
 #include <endstone/event/server/server_load_event.h>
 #include <endstone/level/dimension.h>
@@ -12,6 +18,61 @@ class DimensionSdkProbe : public endstone::Plugin {
 public:
     void onEnable() override {
         registerEvent(&DimensionSdkProbe::onLoad, *this);
+    }
+
+    bool onCommand(endstone::CommandSender &sender, const endstone::Command &,
+                   const std::vector<std::string> &args) override {
+        if (args.size() != 1 || (args[0] != "stone" && args[0] != "glass")) return false;
+        try {
+            const auto *level = getServer().getLevel();
+            auto *dimension = level ? level->getDimension("overworld") : nullptr;
+            if (!dimension) return false;
+            using Clock = std::chrono::steady_clock;
+            const auto capture_start = Clock::now();
+            {
+                const auto chunks = dimension->getLoadedChunks();
+                if (!std::ranges::any_of(chunks, [](const auto &chunk) {
+                        return chunk->getX() == 0 && chunk->getZ() == 0;
+                    })) {
+                    sender.sendMessage("EO_CHUNK_SDK not_ready");
+                    return true;
+                }
+            }
+            std::array<std::string, 256> snapshot;
+            for (int x = 0; x < 16; ++x) {
+                for (int z = 0; z < 16; ++z) {
+                    const auto block = dimension->getBlockAt(x, 105, z);
+                    if (!block) return false;
+                    snapshot[x * 16 + z] = block->getType();
+                }
+            }
+            const auto capture_end = Clock::now();
+            const auto expected = "minecraft:" + args[0];
+            const auto count = [&expected](std::span<const std::string> blocks) {
+                return std::ranges::count(blocks, expected);
+            };
+            const auto serial = count(snapshot);
+            const auto serial_end = Clock::now();
+
+            const std::span<const std::string> blocks(snapshot);
+            const auto start = Clock::now();
+            // Threads see only copied strings. The command remains on the owner thread.
+            auto first = std::async(std::launch::async, count, blocks.first(86));
+            auto second = std::async(std::launch::async, count, blocks.subspan(86, 85));
+            const auto local = count(blocks.last(85));
+            const auto combined = local + first.get() + second.get();
+            const auto end = Clock::now();
+            const auto us = [](auto elapsed) {
+                return std::chrono::duration<double, std::micro>(elapsed).count();
+            };
+            sender.sendMessage("EO_CHUNK_SDK {} serial {} combined {} capture_us {:.2f} serial_us {:.2f} dispatch_join_us {:.2f}",
+                               args[0], serial, combined, us(capture_end - capture_start), us(serial_end - capture_end),
+                               us(end - start));
+            return true;
+        } catch (const std::exception &) {
+            sender.sendMessage("EO_CHUNK_SDK failed");
+            return true;
+        }
     }
 
 private:
@@ -46,5 +107,8 @@ private:
 
 ENDSTONE_PLUGIN("dimension_sdk_probe", "0.1.0", DimensionSdkProbe)
 {
-    description = "Isolated test of public SDK dimension lookups";
+    description = "Isolated test of public SDK dimension and chunk access";
+    command("eochunkprobe").description("Check a seeded test chunk").usages("/eochunkprobe <material: string>")
+        .permissions("eochunkprobe.run");
+    permission("eochunkprobe.run").default_(endstone::PermissionDefault::Operator);
 }
