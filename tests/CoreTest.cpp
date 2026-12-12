@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <random>
 #include <stdexcept>
@@ -168,7 +169,13 @@ int main() try {
     check(worker.submit({temp / "sample", {{"schema_version", 1}}, history.copy(), history.dropped(),
                          history.storage_bytes()}), "Queue report");
     check(!worker.submit({}) && worker.drain() == "sample" && !worker.busy(), "Drain report worker");
-    const auto result = nlohmann::json::parse(std::ifstream(temp / "sample/report.json"));
+    std::ifstream exported(temp / "sample/report.json", std::ios::binary);
+    const std::string bytes(std::istreambuf_iterator<char>{exported}, {});
+    const auto result = nlohmann::json::parse(bytes);
+    check(bytes == result.dump(2) + "\n", "Report keeps exact JSON encoding");
+    rejects([&] { write_report({temp / "invalid", {{"text", std::string(1, char(0xff))}}, {}}); });
+    check(!std::filesystem::exists(temp / "invalid/report.json") &&
+          !std::filesystem::exists(temp / "invalid/report.json.tmp"), "Failed serialization stays unpublished");
     check(result["samples"].size() == 2 && result["samples"][0]["tps"].is_null() &&
           result["individual_ticks"].is_null() && result["dropped_samples"] == 1, "Report schema");
     check(std::filesystem::exists(temp / "sample/samples.csv") &&

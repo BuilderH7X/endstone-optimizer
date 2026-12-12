@@ -1,0 +1,41 @@
+name: Phase 7 component benchmarks
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/phase7-verification]
+permissions:
+  contents: read
+jobs:
+  report-export:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build both native report implementations
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 libc++-18-dev libc++abi-18-dev
+          cmake --preset linux-clang
+          mkdir -p runs/phase7-export
+          git show 05cdc2e5264b857f798b40e45d986aabd74c1689:src/Core.cpp > runs/phase7-export/Core.cpp
+          args=(-O3 -DNDEBUG -std=c++20 -stdlib=libc++ -pthread -Iinclude -Ibuild/linux/_deps/json-src/include
+            benchmarks/ReportExport.cpp src/Analysis.cpp)
+          clang++-18 "${args[@]}" runs/phase7-export/Core.cpp -o runs/phase7-export/baseline
+          clang++-18 "${args[@]}" src/Core.cpp -o runs/phase7-export/candidate
+      - name: Measure and check complete export parity
+        working-directory: runs/phase7-export
+        run: |
+          for rows in 0 1 3600 36000; do
+            for pair in {1..5}; do
+              order=(baseline candidate)
+              if (( pair % 2 == 0 )); then order=(candidate baseline); fi
+              for variant in "${order[@]}"; do
+                printf '%s %s ' "$variant" "$pair"
+                "./$variant" "$rows/$pair/$variant" "$rows"
+              done
+              python3 ../../benchmarks/tools/report-parity.py "$rows/$pair/baseline" "$rows/$pair/candidate"
+              rm -r -- "$rows/$pair"
+            done
+          done

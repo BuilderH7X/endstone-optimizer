@@ -287,9 +287,13 @@ std::string write_report(Report report) {
     csv << "timestamp_ms,optimizer_uptime_s,tps,average_tps,mspt,average_mspt,tick_usage,average_tick_usage,players,"
            "cpu_time_s,resident_bytes,sample_us,statistics_us,diagnostics_us,callback_us\n";
     csv << std::setprecision(12);
-    auto document = report.metadata;
+    auto document = std::move(report.metadata);
     auto rows = json::array();
+    rows.get_ref<json::array_t &>().reserve(report.samples.size());
     std::vector<Number> mspt, tps, overhead;
+    mspt.reserve(report.samples.size());
+    tps.reserve(report.samples.size());
+    overhead.reserve(report.samples.size());
     for (const auto &s : report.samples) {
         csv << s.timestamp_ms << ',' << s.uptime_s;
         for (auto item : {s.tps, s.average_tps, s.mspt, s.average_mspt, s.tick_usage, s.average_tick_usage}) {
@@ -336,7 +340,7 @@ std::string write_report(Report report) {
     std::filesystem::create_directories(report.directory.parent_path());
     if (!std::filesystem::create_directory(report.directory))
         throw std::runtime_error("Report directory already exists");
-    write("samples.csv", csv.str());
+    write("samples.csv", std::move(csv).str());
     std::ostringstream markdown;
     markdown << "# Endstone Optimizer report\n\nSampled server telemetry. Individual tick metrics are unavailable.\n\n"
              << "- Samples: " << report.samples.size() << "\n- Dropped samples: " << report.dropped
@@ -347,7 +351,19 @@ std::string write_report(Report report) {
     if (report.html) write("index.html", telemetry_html(document));
     document["report_prepare_and_first_writes_ms"] =
         std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-    write("report.json", document.dump(2) + "\n");
+    // Publish the completed JSON only after serialization and the file close succeed.
+    const auto pending = report.directory / "report.json.tmp";
+    try {
+        std::ofstream out(pending, std::ios::binary);
+        out.exceptions(std::ios::failbit | std::ios::badbit);
+        out << std::setw(2) << document << '\n';
+        out.close();
+        std::filesystem::rename(pending, report.directory / "report.json");
+    } catch (...) {
+        std::error_code ignored;
+        std::filesystem::remove(pending, ignored);
+        throw;
+    }
     return report.directory.filename().string();
 }
 
