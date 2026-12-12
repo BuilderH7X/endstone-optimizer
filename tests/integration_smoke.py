@@ -198,7 +198,8 @@ def main():
                 server.request("eo hardware", "startup_affinity_logical")
                 server.request("eo advisor status", "Profile safe")
                 server.request("eo advisor analyze", "Advisor (collecting|observed|stale_or_unavailable)")
-                server.request("eo tune recommend", "No supported configuration proposal")
+                server.request("eo tune recommend", "No supported configuration proposal" if
+                               args.expected_endstone == "0.11.16" else "Tuning requires the pinned BDS")
             server.request("eo version", "Endstone Optimizer v" + args.version)
             platform_name = "Windows" if os.name == "nt" else "Linux"
             support = "Supported" if os.name == "nt" else "Partially supported"
@@ -263,7 +264,7 @@ def main():
                     raise RuntimeError(f"Cannot verify topology output: {topology}")
                 print(f"Verified startup topology {topology}", flush=True)
             if args.version == "0.8.0":
-                if index == 1:
+                if index == 1 and args.expected_endstone == "0.11.16":
                     plan = cfg.parent / "pregeneration.json"
                     plan.write_text(json.dumps({"world": "eo-bench", "seed": 4310927, "dimension": "overworld",
                         "chunk_x": 80, "chunk_z": 80, "width": 1, "depth": 1, "disk_budget_mib": 64,
@@ -282,7 +283,9 @@ def main():
                 server.request("eo advisor export", "Report queued:")
                 advisor_id = server.wait(r"Report ready: (advisor-[\d-]+)").group(1)
                 advisor_doc = json.loads((cfg.parent / "reports" / advisor_id / "report.json").read_text())
-                if (advisor_doc["advisor"]["schema_version"] != 1 or advisor_doc["tuning"]["profile"] != "safe"
+                valid_tuning = (advisor_doc["tuning"].get("profile") == "safe" if args.expected_endstone == "0.11.16"
+                                else "error" in advisor_doc["tuning"])
+                if (advisor_doc["advisor"]["schema_version"] != 1 or not valid_tuning
                         or not advisor_doc["advisor"]["evidence"]["system_memory"]["physical_bytes"]):
                     raise RuntimeError("Advisor report schema or safe tuning failed")
             if not document["samples"] or document["individual_ticks"] is not None:

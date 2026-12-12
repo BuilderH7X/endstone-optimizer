@@ -161,6 +161,7 @@ void inspect_source(const fs::path &path, const std::string &relative, json &sug
         suggestions.push_back({{"file", relative}, {"line", first_line}, {"excerpt", excerpt},
             {"observation", broad_query ? "unfiltered_entity_query" : rule.observation}, {"sites_in_file", count},
             {"confidence", "static_hint"}, {"suggestion", rule.suggestion},
+            {"tradeoff", "Caching, batching and event changes can alter state visibility, callbacks or result ordering."},
             {"verification", "Confirm binding and control flow. Compare the same behavior and completed work in isolation."}});
     }
 }
@@ -272,13 +273,23 @@ json inspect_pack(const fs::path &pack) {
             if (findings.size() >= 256) break;
         }
     }
+    auto dependencies = manifest.value("dependencies", json::array());
+    if (!dependencies.is_array()) throw std::runtime_error("Expected manifest dependencies array");
+    auto compatibility = json::array();
+    for (const auto &dependency : dependencies) {
+        if (dependency.value("module_name", std::string{}) == "@minecraft/server" &&
+            dependency.value("version", json(nullptr)) != "2.11.0") {
+            compatibility.push_back("Review the declared @minecraft/server version against the tested stable 2.11.0 baseline.");
+        }
+    }
     std::size_t entity_definitions = 0;
     for (const auto &file : files) {
         const auto relative = file.lexically_relative(pack);
         if (*relative.begin() == "entities" && file.extension() == ".json") ++entity_definitions;
     }
     return {{"schema_version", 1}, {"pack_id", header.at("uuid")}, {"pack_version", header.at("version")},
-            {"dependencies", manifest.value("dependencies", json::array())}, {"script_entries", entries},
+            {"dependencies", std::move(dependencies)}, {"script_entries", entries},
+            {"compatibility_notes", std::move(compatibility)},
             {"entity_definition_files", entity_definitions}, {"source_findings", findings}, {"limitations", limitations},
             {"profile_evidence", nullptr}};
 }
