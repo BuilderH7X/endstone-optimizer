@@ -18,7 +18,7 @@ jobs:
       - name: Apply one patch to a pinned upstream checkout
         run: |
           git clone --branch v0.11.16 --depth 1 https://github.com/EndstoneMC/endstone.git runs/endstone-development
-          test "$(git -C runs/endstone-development rev-parse HEAD)" = 23cb5758bdc070888cb89acd1541ef25c4305b5c
+          test "$(git -C runs/endstone-development rev-parse HEAD)" = 23cb5758bdc070888cb89ecd1541ef25c4305b5c
           git -C runs/endstone-development apply --check "$PWD/docs/research/patches/endstone-0.11.16-chunk-event-stack.patch"
           git -C runs/endstone-development apply "$PWD/docs/research/patches/endstone-0.11.16-chunk-event-stack.patch"
       - name: Build upstream development wheel
