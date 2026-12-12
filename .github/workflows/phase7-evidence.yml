@@ -46,3 +46,23 @@ jobs:
             -Iinclude -Ibuild/linux/_deps/json-src/include \
             benchmarks/ReportExport.cpp src/Core.cpp src/Analysis.cpp -o runs/phase7-export/sanitized
           runs/phase7-export/sanitized runs/phase7-export/sanitized-report 36000
+  compression-fixture:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify libdeflate and compare raw DEFLATE offline
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = 'https://github.com/ebiggers/libdeflate/releases/download/v1.25/libdeflate-1.25-windows-x86_64-bin.zip'
+          Invoke-WebRequest $source -OutFile libdeflate.zip
+          if ((Get-FileHash libdeflate.zip).Hash -ne '87f9276ca331fa6944478061f46c7e26fc02c78e4aebf7318970bc58745bc38f') {
+              throw 'Unverified compression fixture library'
+          }
+          Expand-Archive libdeflate.zip -DestinationPath runs/deflate-fixture
+          python benchmarks/tools/compression_fixture.py runs/deflate-fixture/libdeflate.dll
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
