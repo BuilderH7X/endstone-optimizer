@@ -1,0 +1,44 @@
+name: Endstone development runtime experiment
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/phase6-development]
+permissions:
+  contents: read
+
+jobs:
+  chunk-event-adapter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Apply one patch to a pinned upstream checkout
+        run: |
+          git clone --branch v0.11.16 --depth 1 https://github.com/EndstoneMC/endstone.git runs/endstone-development
+          test "$(git -C runs/endstone-development rev-parse HEAD)" = 23cb5758bdc070888cb89acd1541ef25c4305b5c
+          git -C runs/endstone-development apply --check "$PWD/docs/research/patches/endstone-0.11.16-chunk-event-stack.patch"
+          git -C runs/endstone-development apply "$PWD/docs/research/patches/endstone-0.11.16-chunk-event-stack.patch"
+      - name: Build upstream development wheel
+        run: |
+          python3 -m venv .builder
+          .builder/bin/python -m pip install cibuildwheel==4.3.0
+          cd runs/endstone-development
+          ../../.builder/bin/python -m cibuildwheel --only cp313-manylinux_x86_64 --output-dir ../development-wheel
+      - name: Build Optimizer and verify against both runtimes
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 libc++-18-dev libc++abi-18-dev
+          cmake --preset linux-clang
+          cmake --build build/linux
+          ctest --test-dir build/linux --output-on-failure
+          .builder/bin/python -m pip install uv
+          .builder/bin/uv venv --python 3.13 runs/development-python
+          .builder/bin/uv pip install --python runs/development-python/bin/python -r benchmarks/requirements.txt
+          common=(--runtime runs/experiment-bds --plugin build/linux/endstone_optimizer.so
+            --dimension-sdk-probe build/linux/endstone_dimension_sdk_probe.so)
+          runs/development-python/bin/python tests/integration_smoke.py --provision "${common[@]}" --out runs/stock-test --port 31890
+          .builder/bin/uv pip install --reinstall-package endstone --no-deps --python runs/development-python/bin/python runs/development-wheel/*.whl
+          runs/development-python/bin/python tests/integration_smoke.py "${common[@]}" --out runs/development-test --port 31892
