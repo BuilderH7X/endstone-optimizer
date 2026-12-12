@@ -337,15 +337,6 @@ def trial(options, directory, variant, scenario, port):
         server.wait(r"Server started\.", timeout=120)
         startup = time.monotonic() - t0
         server.bedrock = bedrock_process(server, folder / executable)
-        affinity = None
-        if options.cpu_affinity is not None:
-            allowed = server.bedrock.cpu_affinity()
-            if not set(options.cpu_affinity).issubset(allowed):
-                raise RuntimeError(f"Requested CPU affinity is outside the process allowance {allowed}")
-            server.bedrock.cpu_affinity(options.cpu_affinity)
-            affinity = sorted(server.bedrock.cpu_affinity())
-            if affinity != sorted(options.cpu_affinity):
-                raise RuntimeError("OS did not apply the requested CPU affinity")
         recording = variant in OPTIMIZER and (variant == "C" or not options.monitoring_off)
         if variant in OPTIMIZER:
             server.wait(r"\[CORE-001\] Endstone Optimizer enabled")
@@ -373,7 +364,8 @@ def trial(options, directory, variant, scenario, port):
                 if scenario.get("distributed"):
                     dx, dz = ((32, 0), (-32, 0), (0, 32), (0, -32))[number % 4]
                     x, z = x + dx, z + dz
-                for attempt in range(3):
+                # The first summon can race world preload on slower hosts.
+                for attempt in range(40 if number == 0 else 3):
                     response = server.request(f"summon chicken {x} 150 {z}",
                                               r"Object successfully summoned|Unable to summon object")
                     if response[0] == "Object successfully summoned":
@@ -381,6 +373,15 @@ def trial(options, directory, variant, scenario, port):
                     time.sleep(.25)
                 else:
                     raise RuntimeError(f"Unable to prepare entity {number + 1}")
+        affinity = None
+        if options.cpu_affinity is not None:
+            allowed = server.bedrock.cpu_affinity()
+            if not set(options.cpu_affinity).issubset(allowed):
+                raise RuntimeError(f"Requested CPU affinity is outside the process allowance {allowed}")
+            server.bedrock.cpu_affinity(options.cpu_affinity)
+            affinity = sorted(server.bedrock.cpu_affinity())
+            if affinity != sorted(options.cpu_affinity):
+                raise RuntimeError("OS did not apply the requested CPU affinity")
         active = list(zip(packs, distribute(len(packs), scenario.get("weight", 1), options.fixed_work)))
         # Batch markers to keep the per-pack measurement windows aligned.
         batch_events = scenario.get("mode") in SCRIPT_MODES and len(active) > 1
@@ -597,7 +598,7 @@ def main():
                         help="Sample Endstone TPS/MSPT after stopping the workload and its recording")
     parser.add_argument("--seed", type=int, default=4310926)
     parser.add_argument("--bds-max-threads", type=int, help="Override stock BDS max-threads in the isolated trial")
-    parser.add_argument("--cpu-affinity", type=int, nargs="+", help="Constrain the staged Windows Bedrock process after startup")
+    parser.add_argument("--cpu-affinity", type=int, nargs="+", help="Constrain the staged Windows Bedrock process after fixture setup")
     parser.add_argument("--port", type=int, default=31000)
     parser.add_argument("--packs", type=int)
     parser.add_argument("--fixed-work", action="store_true", help="Split per-tick weight across active packs")

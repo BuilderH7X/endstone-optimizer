@@ -2,6 +2,11 @@ name: Endstone development runtime experiment
 
 on:
   workflow_dispatch:
+    inputs:
+      benchmark:
+        description: Run three alternating chunk-load trials per runtime
+        type: boolean
+        default: false
   push:
     branches: [codex/phase6-development]
 permissions:
@@ -10,7 +15,7 @@ permissions:
 jobs:
   chunk-event-adapter:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -46,3 +51,22 @@ jobs:
           sha256sum runs/development-wheel/*.whl
           .builder/bin/uv pip install --reinstall-package endstone --no-deps --python runs/development-python/bin/python runs/development-wheel/*.whl
           runs/development-python/bin/python tests/integration_smoke.py "${common[@]}" --out runs/development-test --port 31892 --expected-endstone 0.11.16+eo.chunkstack
+      - name: Compare stock and patched chunk readiness
+        if: inputs.benchmark || github.event_name == 'push'
+        run: |
+          .builder/bin/uv venv --python 3.13 runs/stock-python
+          .builder/bin/uv pip install --python runs/stock-python/bin/python -r benchmarks/requirements.txt
+          args=(--runtime runs/experiment-bds --scenario world-chunk-ramp --variants B
+            --repeats 1 --warmup 60 --duration 120 --interval 1 --port 31900)
+          for pair in 1 2 3; do
+            order=(stock development)
+            if [[ "$pair" == 2 ]]; then order=(development stock); fi
+            for version in "${order[@]}"; do
+              out="runs/dev-bench-$pair-$version"
+              "runs/$version-python/bin/python" benchmarks/tools/run.py "${args[@]}" --out "$out"
+              jq -c --arg variant "$version" --arg pair "$pair" '{
+                variant: $variant, pair: $pair, endstone, measurement_s, sampled_mspt_mean, sampled_tps_min,
+                cpu_percent_one_core, resident_bytes_peak_sample, world_load, graceful_shutdown
+              }' "$out/01-B/trial.json"
+            done
+          done
