@@ -7,10 +7,13 @@
 #include <stdexcept>
 
 namespace {
-// This single-threaded component fixture counts calls to ordinary C++ new only.
 std::size_t calls, requested;
 bool measuring;
+}
 
+#ifndef EO_REPORT_SANITIZE
+namespace {
+// This single-threaded component fixture counts calls to ordinary C++ new only.
 void *allocate(std::size_t size) {
     if (auto *memory = std::malloc(size ? size : 1)) {
         if (measuring) {
@@ -29,6 +32,7 @@ void operator delete(void *memory) noexcept { std::free(memory); }
 void operator delete[](void *memory) noexcept { std::free(memory); }
 void operator delete(void *memory, std::size_t) noexcept { std::free(memory); }
 void operator delete[](void *memory, std::size_t) noexcept { std::free(memory); }
+#endif
 
 int main(int argc, char **argv) try {
     if (argc != 3) throw std::runtime_error("usage: report-export fresh-directory row-count");
