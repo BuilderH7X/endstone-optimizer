@@ -46,6 +46,13 @@ jobs:
             -Iinclude -Ibuild/linux/_deps/json-src/include \
             benchmarks/ReportExport.cpp src/Core.cpp src/Analysis.cpp -o runs/phase7-export/sanitized
           runs/phase7-export/sanitized runs/phase7-export/sanitized-report 36000
+      - name: Sanitize native advisor and pack inspection
+        run: |
+          clang++-18 -O1 -g -std=c++20 -stdlib=libc++ -pthread \
+            -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
+            -Iinclude -Ibuild/linux/_deps/json-src/include \
+            src/ToolsMain.cpp src/PackTools.cpp src/Advisor.cpp src/Topology.cpp -o runs/phase7-export/tools-sanitized
+          python3 tests/test_tools.py runs/phase7-export/tools-sanitized
   compression-fixture:
     runs-on: windows-2022
     defaults:

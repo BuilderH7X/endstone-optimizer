@@ -308,6 +308,7 @@ json optimize_packs(const fs::path &bds, const fs::path &input, const fs::path &
         packs.push_back(entry.path().filename());
     }
     if (packs.empty()) throw std::runtime_error("No input packs");
+    std::ranges::sort(packs);
     const auto before = inventory(input);
     for (const auto &file : files) {
         const auto target = staged / file.lexically_relative(input);
@@ -326,9 +327,18 @@ json optimize_packs(const fs::path &bds, const fs::path &input, const fs::path &
     bake(executable, root, configuration);
     const auto after = inventory(output);
     if (inventory(input) != before) throw std::runtime_error("Original pack files changed during processing");
+    std::vector<fs::path> outputs;
+    for (const auto &entry : fs::directory_iterator(output)) {
+        if (!entry.is_directory()) throw std::runtime_error("Unexpected file in the baked pack root");
+        outputs.push_back(entry.path().filename());
+    }
+    std::ranges::sort(outputs);
+    if (outputs != packs) throw std::runtime_error("Output pack names differ from the selected packs");
     for (const auto &pack : packs) {
         auto original = json::parse(read_bounded(staged / pack / "manifest.json", 1024 * 1024));
         auto optimized = json::parse(read_bounded(output / pack / "manifest.json", 1024 * 1024));
+        if (!optimized.at("header").at("pack_optimization_version").is_string())
+            throw std::runtime_error("Missing archive version metadata");
         optimized.at("header").erase("pack_optimization_version");
         const auto archives = output / pack / "__brarchive";
         if (original != optimized || !fs::is_directory(archives) || pack_files(archives).empty())

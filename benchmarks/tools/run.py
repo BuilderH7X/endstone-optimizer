@@ -114,7 +114,7 @@ def stage(options, destination, variant, scenario, port, executable):
                 name = pack["channel"]
                 (destination / "behavior_packs" / name).rename(source / name)
             workspace = destination.parent / "pack-optimization"
-            subprocess.run([options.official_pack_tool, options.runtime / executable, source, workspace],
+            subprocess.run([options.official_pack_tool, "optimize-packs", options.runtime / executable, source, workspace],
                            check=True, timeout=200)
             evidence = json.loads((workspace / "result.json").read_text(encoding="utf-8"))
             if not evidence["original_unchanged"]:

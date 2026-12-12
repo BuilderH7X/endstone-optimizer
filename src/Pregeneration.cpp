@@ -100,15 +100,16 @@ void Pregeneration::finish(endstone::Server &server, std::string_view state) {
 
 void Pregeneration::pause(endstone::Server &server) {
     if (!running_) return;
-    paused_ = true;
     clear_area(server);
+    paused_ = true;
     state_ = "paused";
 }
 
 void Pregeneration::resume() {
-    if (!running_) return;
+    if (!running_ || !paused_) return;
     paused_ = false;
     recovered_ = 0;
+    last_cpu_.reset();
     state_ = "waiting_for_headroom";
 }
 
@@ -125,8 +126,9 @@ void Pregeneration::tick(endstone::Server &server) {
         return;
     }
     const auto measured = resources().cpu_time_s;
-    if (measured && last_cpu_ && *measured >= *last_cpu_)
-        cpu_ = 100.0 * (*measured - *last_cpu_) / std::chrono::duration<double>(now - last_sample_).count();
+    const auto gap = std::chrono::duration<double>(now - last_sample_).count();
+    if (measured && last_cpu_ && *measured >= *last_cpu_ && gap > 0 && gap <= 5)
+        cpu_ = 100.0 * (*measured - *last_cpu_) / gap;
     else
         cpu_.reset();
     last_cpu_ = measured;

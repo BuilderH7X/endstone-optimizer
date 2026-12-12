@@ -265,9 +265,11 @@ def main():
             if args.version == "0.8.0":
                 if index == 1:
                     plan = cfg.parent / "pregeneration.json"
-                    plan.write_text(json.dumps({"world": "eo-bench", "seed": 4310926, "dimension": "overworld",
+                    plan.write_text(json.dumps({"world": "eo-bench", "seed": 4310927, "dimension": "overworld",
                         "chunk_x": 80, "chunk_z": 80, "width": 1, "depth": 1, "disk_budget_mib": 64,
                         "cpu_percent_one_core": 500, "mspt_limit": 45}), encoding="utf-8")
+                    server.request("eo pregenerate start confirm", "world name or seed differs")
+                    plan.write_text(plan.read_text(encoding="utf-8").replace("4310927", "4310926"), encoding="utf-8")
                     server.request("eo pregenerate start confirm", "waiting_for_headroom")
                     server.request("eo pregenerate pause", '"state":"paused"')
                     server.request("eo pregenerate resume", "waiting_for_headroom")
@@ -280,7 +282,8 @@ def main():
                 server.request("eo advisor export", "Report queued:")
                 advisor_id = server.wait(r"Report ready: (advisor-[\d-]+)").group(1)
                 advisor_doc = json.loads((cfg.parent / "reports" / advisor_id / "report.json").read_text())
-                if advisor_doc["advisor"]["schema_version"] != 1 or advisor_doc["tuning"]["profile"] != "safe":
+                if (advisor_doc["advisor"]["schema_version"] != 1 or advisor_doc["tuning"]["profile"] != "safe"
+                        or not advisor_doc["advisor"]["evidence"]["system_memory"]["physical_bytes"]):
                     raise RuntimeError("Advisor report schema or safe tuning failed")
             if not document["samples"] or document["individual_ticks"] is not None:
                 raise RuntimeError("Unexpected native report contents")

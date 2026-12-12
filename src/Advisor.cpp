@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 
 namespace eo {
@@ -105,9 +106,9 @@ json tuning_plan(const Properties &properties, const json &topology, std::string
     const auto logical = topology.is_object() ? topology.value("startup_affinity_logical", json(nullptr)) : json(nullptr);
     const auto threads = properties.find("max-threads");
     if (profile != "safe" && threads != properties.end() && threads->second > 0 && logical.is_number_integer() &&
-        logical <= 64 && logical >= 4 && threads->second * 2 < logical.get<int>()) {
+        logical <= std::numeric_limits<int>::max() && logical >= 4 && threads->second * 2 < logical.get<int>()) {
         add("max-threads", threads->second, 0, "chunk generation on a dedicated host",
-            "A low explicit cap can constrain existing BDS workers. Compare the current value against BDS automatic.",
+            "In the six-physical-core Windows reference, caps of 1–2 reached the chunk milestone in about 18–20 s and automatic in about 5–6 s. Compare on this host.",
             "Automatic can compete with other workloads. Confirm throughput and tick latency under representative load.");
     }
     if (profile == "extreme") {
