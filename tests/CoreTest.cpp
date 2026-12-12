@@ -148,6 +148,21 @@ int main() try {
     rejects([&] { performance_properties("max-threads=2\nmax-threads=4\n"); });
     check(performance_advice({}, 10, 20, 1000, {})["state"] == "stale_or_unavailable", "Missing advice evidence");
 
+    std::vector<Sample> rising;
+    for (int i = 0; i <= 120; ++i) {
+        Sample observation;
+        observation.uptime_s = i;
+        observation.mspt = i < 60 ? 20 : 25;
+        observation.tps = 20;
+        rising.push_back(observation);
+    }
+    const auto signal = performance_advice(rising, 120, 20, 1000, {});
+    check(signal.at("findings").at(0).at("observation") == "sampled_mspt_increase",
+          "Advisor flags an observed increase across populated windows");
+    rising.back().players = 1;
+    check(performance_advice(rising, 120, 20, 1000, {}).at("findings").empty(),
+          "Player count change excludes the short trend comparison");
+
     IncidentDetector detector(90, 40, 2, 10);
     check(!detector.observe(first), "One slow sample");
     check(detector.observe(second) && detector.last()->id == 1, "Spike recorded");

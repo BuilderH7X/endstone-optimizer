@@ -175,7 +175,9 @@ json performance_advice(const std::vector<Sample> &samples, double now, int inte
                        {"findings", findings}, {"bottleneck", "unknown"}};
     const auto &latest = samples.back();
     double mspt = 0, tps = 0, callback = 0, oldest = latest.uptime_s;
-    std::size_t count = 0, tps_count = 0, slow = 0;
+    std::size_t count = 0, tps_count = 0, slow = 0, earlier_count = 0, recent_count = 0;
+    double earlier_mspt = 0, recent_mspt = 0;
+    bool stable_player_count = true;
     Number start_commit;
     for (const auto &s : samples) {
         if (s.uptime_s < latest.uptime_s - 120 || !s.mspt) continue;
@@ -184,6 +186,14 @@ json performance_advice(const std::vector<Sample> &samples, double now, int inte
         callback += s.callback_us;
         ++count;
         slow += *s.mspt >= 48;
+        stable_player_count &= s.players == latest.players;
+        if (s.uptime_s < latest.uptime_s - 60) {
+            earlier_mspt += *s.mspt;
+            ++earlier_count;
+        } else {
+            recent_mspt += *s.mspt;
+            ++recent_count;
+        }
         if (s.tps) { tps += *s.tps; ++tps_count; }
         if (!start_commit) start_commit = s.private_bytes;
     }
@@ -205,6 +215,15 @@ json performance_advice(const std::vector<Sample> &samples, double now, int inte
     if (enough && start_commit && latest.private_bytes && *latest.private_bytes - *start_commit >= 256 * 1024 * 1024)
         findings.push_back({{"observation", "private_commit_growth"}, {"confidence", "medium for observed growth"},
                             {"recommendation", "Compare fixed regions against region cycling and sample private commit after workload recovery."}});
+    if (enough && span >= 90 && earlier_count >= 4 && recent_count >= 4 && stable_player_count) {
+        const auto before = earlier_mspt / earlier_count;
+        const auto after = recent_mspt / recent_count;
+        evidence["sampled_mspt_trend"] = {{"earlier_mean", before}, {"recent_mean", after},
+                                          {"earlier_count", earlier_count}, {"recent_count", recent_count}};
+        if (after - before >= 2 && after > before * 1.15)
+            findings.push_back({{"observation", "sampled_mspt_increase"}, {"confidence", "observational"},
+                                {"recommendation", "Compare the recent period with a baseline from equivalent work. Player count alone does not establish matching work."}});
+    }
     const auto bottleneck = costly && mspt > 0 && callback >= mspt * 100 ? "optimizer_overhead" : "unknown";
     return {{"schema_version", 1}, {"state", enough ? "observed" : "collecting"},
             {"bottleneck", bottleneck}, {"evidence", std::move(evidence)}, {"findings", std::move(findings)}};
