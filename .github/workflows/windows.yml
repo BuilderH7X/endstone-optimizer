@@ -1,5 +1,13 @@
 name: Windows x64
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      runtime_smoke:
+        description: Run official Bedrock runtime smoke test
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -26,6 +34,23 @@ jobs:
           cmake --build build/windows
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ctest --test-dir build/windows --output-on-failure
+      - name: Optional Windows Endstone runtime smoke
+        if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m venv .phase5-runtime
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $python = '.phase5-runtime/Scripts/python.exe'
+          & $python -m pip install -r benchmarks/requirements.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path runs/tools -Force | Out-Null
+          $spark = 'runs/tools/endstone_spark.dll'
+          Invoke-WebRequest https://github.com/EndstoneMC/spark/releases/download/v0.6.3/endstone_spark.dll -OutFile $spark
+          if ((Get-FileHash $spark).Hash -ne 'fe56cedf3fc50abc68c165b4e94d9f55c1d0348b3adf5807de32b66006050e2d') {
+              throw 'Unverified Spark DLL'
+          }
+          & $python tests/integration_smoke.py --provision --runtime runs/windows-bds --plugin build/windows/endstone_optimizer.dll --out runs/windows-test --port 31890 --spark $spark --script-profile --dimension-sdk-probe build/windows/endstone_dimension_sdk_probe.dll
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Package
         run: |
           New-Item -ItemType Directory dist | Out-Null

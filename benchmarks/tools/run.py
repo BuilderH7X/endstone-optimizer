@@ -264,17 +264,21 @@ def bedrock_process(server, binary):
     raise RuntimeError("Could not identify the Bedrock process in the owned launcher tree")
 
 
-def measure(server, process, variant, seconds, interval, trigger=None, complete=None):
+def measure(server, process, variant, seconds, interval, trigger=None, complete=None, track_chunks=False):
     rows = []
     start = time.monotonic()
     first_cpu = cpu_seconds(process)
     initial_threads = {thread.id: thread.user_time + thread.system_time for thread in process.threads()}
     deadline = start + seconds
     while time.monotonic() < deadline:
-        tps = mspt = None
+        tps = mspt = chunks = None
         if variant != "A":
+            status_checkpoint = server.sequence
             status = server.request("status", STATUS)
             tps, mspt = map(float, status.groups())
+            if track_chunks:
+                match = server.wait(r'- Dimension "Overworld": (\d+) loaded chunks', status_checkpoint)
+                chunks = int(match[1])
         now = time.monotonic()
         memory = process.memory_info()
         io = process.io_counters()
@@ -284,6 +288,8 @@ def measure(server, process, variant, seconds, interval, trigger=None, complete=
                      "peak_resident_bytes": getattr(memory, "peak_wset", None),
                      "read_transfer_bytes": io.read_bytes, "write_transfer_bytes": io.write_bytes,
                      "threads": process.num_threads()})
+        if track_chunks:
+            rows[-1]["overworld_loaded_chunks"] = chunks
         if trigger:
             trigger(mspt, now - start)
         due = min(deadline, start + len(rows) * interval)
@@ -425,7 +431,8 @@ def trial(options, directory, variant, scenario, port):
                 complete = None
                 marks = pack_events(server, mark_commands, "marked", batch_events)
             rows, duration, cpu, thread_cpu = measure(server, server.bedrock, variant, options.duration, options.interval,
-                                                       start_capture if options.trigger_mspt else None, complete)
+                                                       start_capture if options.trigger_mspt else None, complete,
+                                                       track_chunks=options.scenario.startswith("world-"))
             if complete is None:
                 ends = pack_events(server, mark_commands, "marked", batch_events)
             elif not complete():
@@ -498,6 +505,11 @@ def trial(options, directory, variant, scenario, port):
         "entity_observations": report.get("entity_observations") if report else None,
         "optimization": report.get("optimization") if report else None,
     }
+    chunk_rows = [row for row in rows if row.get("overworld_loaded_chunks") is not None]
+    if chunk_rows:
+        result["world_load"] = {"first_observed_1400_chunks_s": next(
+            (row["elapsed_s"] for row in chunk_rows if row["overworld_loaded_chunks"] >= 1400), None),
+            "peak_sampled_overworld_chunks": max(row["overworld_loaded_chunks"] for row in chunk_rows)}
     if recovery is not None:
         result["recovery_samples"] = recovery
     with (directory / "samples.csv").open("w", newline="", encoding="utf-8") as file:

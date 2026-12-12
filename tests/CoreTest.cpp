@@ -26,7 +26,7 @@ int main() try {
           "OS topology returns a positive online CPU count");
     const auto logical = topology["startup_affinity_logical"];
     const auto physical = topology["startup_affinity_physical"];
-    check(physical.is_null() || (logical.is_number_unsigned() && physical.get<unsigned>() <= logical.get<unsigned()),
+    check(physical.is_null() || (logical.is_number_unsigned() && physical.get<unsigned>() <= logical.get<unsigned>()),
           "Affinity physical cores fit within logical CPUs");
     const auto temp = std::filesystem::temp_directory_path() /
         ("optimizer-test-" + std::to_string(Clock::now().time_since_epoch().count()));
