@@ -11,4 +11,6 @@ python benchmarks/tools/analyze.py --profile path/to/capture.sparkprofile --prof
 
 Commands remain admin-guarded where they reveal incident, profile or inventory information. `/eo profile status` checks Spark availability. `/eo hotspots native`, `/eo hotspots scripts`, `/eo addons`, and `/eo threads` direct administrators to offline analysis. Provider orchestration uses the owned benchmark console because the stock native SDK does not expose reliable provider acknowledgements or session ownership. For deployment integration, complete the provider steps directly on your private console.
 
+For matched fixed-work experiments, pass `--work-ticks 240` with one synchronous pack and a sufficient deadline. The runner stops on the workload completion marker, checks completed operations, and retains the checksum. `--fixed-work` continues to divide per-tick load across packs in throughput experiments.
+
 For connected-player verification, use a matching legitimate Bedrock client, provision a private test world and explicitly allowlist the account. Test a regular player and an operator separately, then repeat movement across generated and pregenerated terrain. Keep online authentication enabled.

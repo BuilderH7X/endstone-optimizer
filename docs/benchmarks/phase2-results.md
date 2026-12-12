@@ -40,4 +40,6 @@ The repeated dimension lookup and reused-reference cases each executed **7,680 o
 - Twenty packs at a fixed total weight completed 12,482 operations and sampled 11.036 MSPT. Twenty packs at the higher total weight completed 15,744 operations and sampled 12.224 MSPT. A separate 50-pack mixed run sampled 13.498 MSPT and used a mean 1,086.2 MiB working set. These short runs cover execution and bounded setup. They cannot isolate installed pack count from workload.
 - Native integration restarted the same Windows world twice. Both profiler types exported locally. An explicit low-threshold fixture captured 8.725 and 7.933 MSPT incidents at 20 sampled TPS. Incident cause was unknown. Offline reports rendered native, script and allocation flame graphs from real inputs. The script exporter used basename-only paths, so the analyzer left those samples unattributed.
 
+A post-trigger smoke crossed a deliberately low threshold at **7.41 sampled MSPT**, started one native capture and exported it locally. The profile begins after detection. Two staged arithmetic load probes sampled **21.334 MSPT** at three active packs and **32.070 MSPT** at five. This did not establish 50–100 MSPT operating points.
+
 Linux and player verification are tracked in [compatibility](../compatibility.md). Phase 1 data remains in the [original baseline](phase1-baseline.md).

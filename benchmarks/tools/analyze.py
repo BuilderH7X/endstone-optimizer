@@ -12,11 +12,17 @@ from profiles import data, json_file, parse
 
 
 def inventory(root, world=None, advisory=False):
-    root = root.resolve(strict=True)
+    supplied_root = root.absolute()
+    root = supplied_root.resolve(strict=True)
     active = set()
     if world:
-        actual = world.resolve(strict=True)
-        if not actual.is_relative_to(root) or actual != world.absolute():
+        requested = world.absolute()
+        anchor = supplied_root if requested.is_relative_to(supplied_root) else root
+        if not requested.is_relative_to(anchor):
+            raise ValueError("World must be inside the server root")
+        expected = root / requested.relative_to(anchor)
+        actual = expected.resolve(strict=True)
+        if actual != expected:
             raise ValueError("World must be inside the server root without links")
         for name in ("world_behavior_packs.json", "world_resource_packs.json"):
             source = actual / name
