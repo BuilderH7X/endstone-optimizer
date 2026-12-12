@@ -113,6 +113,7 @@ def main():
                 server.wait(rf"EO_BENCH {probe} expired 180 180 0 32580 0 0")
                 print("Dimension identity and exception contract passed (180 checks)", flush=True)
                 server.request("eo optimize info script-dimension", "No verified Script API dimension resolver")
+                server.request("eo optimize enable script-dimension", "Engine activation unavailable: no verified implementation")
             server.request("eo help", "/eo help")
             server.request("eo version", "Endstone Optimizer v" + args.version)
             server.request("eo compatibility", r"Windows x86-64 \| Supported" if os.name == "nt"
@@ -128,6 +129,11 @@ def main():
                 original = cfg.read_text(encoding="utf-8")
                 cfg.write_text('{"schema_version":1,"telemetry":{"sample_interval_ticks":0}}', encoding="utf-8")
                 server.request("eo reload", "Configuration rejected")
+                if dimension:
+                    for schema in (1, 2):
+                        cfg.write_text(json.dumps({"schema_version": schema}), encoding="utf-8")
+                        server.request("eo reload", "Configuration reloaded")
+                        server.request("eo status", r"active modules 0")
                 cfg.write_text(original, encoding="utf-8")
                 server.request("eo reload", "Configuration reloaded")
             pack_event(server, channel, "start 32 300", "started")

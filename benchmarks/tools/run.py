@@ -227,6 +227,22 @@ def pack_event(server, channel, command, phase):
     return pack_counters(server.request(f"scriptevent eobench:{channel} {command}", pack_pattern(channel, phase)))
 
 
+def pack_events(server, commands, phase, batch):
+    if not batch:
+        return {channel: pack_event(server, channel, command, phase) for channel, command in commands}
+    counters = {}
+    # Bedrock dropped commands when more than 15 were queued together in the Windows test.
+    batch_size = 10
+    for offset in range(0, len(commands), batch_size):
+        group = commands[offset:offset + batch_size]
+        checkpoint = server.sequence
+        for channel, command in group:
+            server.send(f"scriptevent eobench:{channel} {command}")
+        for channel, _ in group:
+            counters[channel] = pack_counters(server.wait(pack_pattern(channel, phase), checkpoint))
+    return counters
+
+
 def cpu_seconds(process):
     ticks = process.cpu_times()
     return ticks.user + ticks.system
@@ -341,12 +357,18 @@ def trial(options, directory, variant, scenario, port):
                 else:
                     raise RuntimeError(f"Unable to prepare entity {number + 1}")
         active = list(zip(packs, distribute(len(packs), scenario.get("weight", 1), options.fixed_work)))
-        # Cap the original workloads as before. Phase 4 exercises support hour-long trials.
+        # Batch markers to keep the per-pack measurement windows aligned.
+        batch_events = scenario.get("mode") in SCRIPT_MODES and len(active) > 1
+        channels = [pack["channel"] for pack, _ in active]
+        start_commands = []
         for index, (pack, weight) in enumerate(active):
             if scenario.get("pack_modes") and not options.fixed_work:
                 weight = max(1, weight - index % 3)
             is_phase4 = any(pack["channel"].startswith(mode.replace("-", "_") + "_") for mode in SCRIPT_MODES)
-            pack_event(server, pack["channel"], f"start {weight} {76000 if is_phase4 else 12000}", "started")
+            start_commands.append((pack["channel"], f"start {weight} {76000 if is_phase4 else 12000}"))
+        pack_events(server, start_commands, "started", batch_events)
+        stop_commands = [(channel, "stop") for channel in channels]
+        mark_commands = [(channel, "mark") for channel in channels]
         time.sleep(options.warmup)
         marks = {}
         if recording:
@@ -355,8 +377,7 @@ def trial(options, directory, variant, scenario, port):
             for command in scenario["prepare"]:
                 server.send(command)
         if options.work_ticks:
-            for pack, _ in active:
-                pack_event(server, pack["channel"], "stop", "stopped")
+            pack_events(server, stop_commands, "stopped", batch_events)
         captures = []
         triggered = None
         with ExitStack() as stack:
@@ -372,9 +393,8 @@ def trial(options, directory, variant, scenario, port):
             if options.work_ticks:
                 checkpoint = server.sequence
                 patterns = {pack["channel"]: re.compile(pack_pattern(pack["channel"], "expired")) for pack, _ in active}
-                for pack, weight in active:
-                    marks[pack["channel"]] = pack_event(server, pack["channel"],
-                                                       f"start {weight} {options.work_ticks}", "started")
+                commands = [(pack["channel"], f"start {weight} {options.work_ticks}") for pack, weight in active]
+                marks = pack_events(server, commands, "started", batch_events)
 
                 def complete():
                     with server.condition:
@@ -387,18 +407,17 @@ def trial(options, directory, variant, scenario, port):
                     return len(ends) == len(patterns)
             else:
                 complete = None
-                marks = {pack["channel"]: pack_event(server, pack["channel"], "mark", "marked") for pack, _ in active}
+                marks = pack_events(server, mark_commands, "marked", batch_events)
             rows, duration, cpu, thread_cpu = measure(server, server.bedrock, variant, options.duration, options.interval,
                                                        start_capture if options.trigger_mspt else None, complete)
             if complete is None:
-                ends = {pack["channel"]: pack_event(server, pack["channel"], "mark", "marked") for pack, _ in active}
+                ends = pack_events(server, mark_commands, "marked", batch_events)
             elif not complete():
                 raise RuntimeError("Fixed-work trial timed out before every pack completed")
         totals = {}
-        for pack, _ in active:
-            channel = pack["channel"]
-            if not options.work_ticks:
-                pack_event(server, channel, "stop", "stopped")
+        if not options.work_ticks:
+            pack_events(server, stop_commands, "stopped", batch_events)
+        for channel in channels:
             measured = ends[channel]
             totals[channel] = {key: measured[key] - marks[channel][key] for key in ("calls", "results", "failures")}
             totals[channel].update({key: measured[key] for key in ("checksum", "live_entities", "pending")})
