@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- Verified the public native chunk and block boundary on stock Windows and Linux BDS, including a controlled block mutation and same-world save/restart.
+- Added native startup CPU topology to the versioned local optimization report. Production creates zero engine workers.
+- Added stock thread-setting and Windows process-affinity controls, fresh and pregenerated chunk workloads, and sustained region cycling in the existing benchmark driver.
+- Documented candidate scheduler and ownership gates. Chunk preparation and publishing remain unavailable for engine replacement.
+
 ## 0.4.0
 
 - Original Script API contract, fixed-work and multi-pack workloads for stock Bedrock 1.26.65.1.

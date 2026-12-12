@@ -1,0 +1,5 @@
+# Chunk publishing
+
+A candidate staging interface could prepare owned encoded or compressible data independently after the engine selects the recipient and source revision. It must preserve protocol version, dimension, resource-pack and visibility state, chunk ordering, and validation. Reuse is valid only when the engine confirms the representation key and revision match. The stock API has no such supported publish callback or immutable packet preparation lease.
+
+LeviOptimize demonstrates that publishing and scheduling can be changed through its own version-specific LeviLamina integration. The loader and GPL-3.0-or-later project are architectural research references. This release imports no code from either. Publication under movement, dimension travel, multiple recipients and custom add-ons needs a matching authorized client. Headless ticking areas exercise chunk loading and generation. [LeviOptimize](https://github.com/LiteLDev/LeviOptimize) · [Correctness](../benchmarks/phase5-correctness.md)
