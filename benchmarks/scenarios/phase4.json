@@ -1,0 +1,50 @@
+{
+  "script-dimension": {
+    "mode": "script-dimension",
+    "weight": 6
+  },
+  "script-entity": {
+    "mode": "script-entity",
+    "weight": 6,
+    "ticking_area": true,
+    "entities": 25
+  },
+  "script-block": {
+    "mode": "script-block",
+    "weight": 6,
+    "ticking_area": true
+  },
+  "script-properties": {
+    "mode": "script-properties",
+    "weight": 6
+  },
+  "script-items": {
+    "mode": "script-items",
+    "weight": 6
+  },
+  "script-callback": {
+    "mode": "script-callback",
+    "weight": 6
+  },
+  "script-mixed": {
+    "mode": "script-mixed",
+    "weight": 12,
+    "ticking_area": true
+  },
+  "script-portfolio": {
+    "mode": "script-mixed",
+    "weight": 6,
+    "ticking_area": true,
+    "entities": 25,
+    "pack_modes": [
+      "script-mixed",
+      "script-dimension",
+      "script-entity",
+      "script-block",
+      "script-properties",
+      "script-items",
+      "script-callback",
+      "custom-entity-ai"
+    ]
+  }
+}

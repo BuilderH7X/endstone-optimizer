@@ -119,6 +119,10 @@ nlohmann::json module_status(bool entity_enabled, bool shadow, const EntityValid
             {{"id", "snapshot-grid"}, {"version", "0.3.0"}, {"state", "research_only"},
              {"reason", "Immutable point query; no Bedrock query or lifecycle integration"}},
             {{"id", "entity-query"}, {"state", "unavailable"}, {"reason", "No verified interception or result semantics"}},
+            {{"id", "script-dimension"}, {"state", "unavailable"},
+             {"reason", "No verified Script API dimension resolver extension point"}},
+            {{"id", "script-result-conversion"}, {"state", "unavailable"},
+             {"reason", "No verified Script API wrapper lifetime or conversion contract"}},
             {{"id", "collision"}, {"state", "unavailable"}, {"reason", "No verified collision observation or replacement"}},
             {{"id", "ai"}, {"state", "unavailable"}, {"reason", "No verified native goal hotspot or public replacement API"}},
             {{"id", "pathfinding"}, {"state", "unavailable"}, {"reason", "No verified navigation replacement contract"}}

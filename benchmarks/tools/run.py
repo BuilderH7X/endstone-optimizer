@@ -19,12 +19,13 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import psutil
-from packs import ROOT, distribute, generate
+from packs import ROOT, SCRIPT_MODES, distribute, generate
 from capture import capture, spark_enabled, script_enabled, stage_spark
 
 SCENARIOS = json.loads((ROOT / "scenarios/phase1.json").read_text())
 SCENARIOS.update(json.loads((ROOT / "scenarios/phase2.json").read_text()))
 SCENARIOS.update(json.loads((ROOT / "scenarios/phase3.json").read_text()))
+SCENARIOS.update(json.loads((ROOT / "scenarios/phase4.json").read_text()))
 OPTIMIZER = ("C", "D", "E", "F", "G")
 PINNED_BDS = {
     "nt": ("53624742", "1dd638ca380b1f30156a814e7bf568932f04f977b504601817961f782609dc4e"),
@@ -73,6 +74,14 @@ def properties(port, seed):
             "allow-cheats": "true", "content-log-console-output-enabled": "true"}
 
 
+def optimizer_binary(options, variant):
+    if variant == "C":
+        for phase in ("phase3_plugin", "phase2_plugin", "phase1_plugin"):
+            if binary := getattr(options, phase, None):
+                return binary
+    return options.plugin
+
+
 def stage(options, destination, variant, scenario, port, executable):
     upstream = {"behavior_packs", "data", "definitions", "resource_packs", "world_templates",
                 "version.txt", "profanity_filter.wlist", executable}
@@ -90,8 +99,10 @@ def stage(options, destination, variant, scenario, port, executable):
         world.mkdir(parents=True)
     packs = []
     if scenario.get("mode"):
+        modes = scenario.get("pack_modes", [scenario["mode"]])
         for index in range(1, options.packs + 1):
-            packs.append(generate(scenario["mode"], index, destination / "behavior_packs"))
+            mode = modes[(index - 1) % len(modes)]
+            packs.append(generate(mode, index, destination / "behavior_packs"))
         (destination / "config/default").mkdir(parents=True)
         write_json(destination / "config/default/permissions.json", {"allowed_modules": ["@minecraft/server"]})
         write_json(world / "world_behavior_packs.json",
@@ -99,8 +110,7 @@ def stage(options, destination, variant, scenario, port, executable):
     if variant in OPTIMIZER:
         plugins = destination / "plugins"
         plugins.mkdir()
-        binary = (getattr(options, "phase2_plugin", None) or getattr(options, "phase1_plugin", None)) if variant == "C" else None
-        binary = binary or options.plugin
+        binary = optimizer_binary(options, variant)
         shutil.copy2(binary, plugins / ("endstone_optimizer.dll" if os.name == "nt" else "endstone_optimizer.so"))
         # The data directory spelling comes from Endstone's native plugin loader.
         data = plugins / "optimizer"
@@ -110,10 +120,11 @@ def stage(options, destination, variant, scenario, port, executable):
         cfg["diagnostics"]["enabled"] = False
         cfg["telemetry"]["history_capacity"] = max(16, options.duration * 2 + 30)
         if variant == "C":
-            cfg["schema_version"] = 2 if getattr(options, "phase2_plugin", None) else 1
-            if cfg["schema_version"] == 1:
-                cfg.pop("analysis", None)
-            cfg.pop("entity_analysis", None)
+            if not getattr(options, "phase3_plugin", None):
+                cfg["schema_version"] = 2 if getattr(options, "phase2_plugin", None) else 1
+                if cfg["schema_version"] == 1:
+                    cfg.pop("analysis", None)
+                cfg.pop("entity_analysis", None)
         else:
             cfg["analysis"]["extended_resources"] = options.extended
             cfg["analysis"]["incidents"] = options.incidents
@@ -330,8 +341,12 @@ def trial(options, directory, variant, scenario, port):
                 else:
                     raise RuntimeError(f"Unable to prepare entity {number + 1}")
         active = list(zip(packs, distribute(len(packs), scenario.get("weight", 1), options.fixed_work)))
-        for pack, weight in active:
-            pack_event(server, pack["channel"], f"start {weight} 12000", "started")
+        # Cap the original workloads as before. Phase 4 exercises support hour-long trials.
+        for index, (pack, weight) in enumerate(active):
+            if scenario.get("pack_modes") and not options.fixed_work:
+                weight = max(1, weight - index % 3)
+            is_phase4 = any(pack["channel"].startswith(mode.replace("-", "_") + "_") for mode in SCRIPT_MODES)
+            pack_event(server, pack["channel"], f"start {weight} {76000 if is_phase4 else 12000}", "started")
         time.sleep(options.warmup)
         marks = {}
         if recording:
@@ -395,6 +410,11 @@ def trial(options, directory, variant, scenario, port):
             report = next((folder / "plugins").glob(f"*/reports/{identifier}/report.json"))
             shutil.copytree(report.parent, directory / "optimizer")
             report = json.loads(report.read_text())
+        recovery = None
+        if options.recovery_seconds:
+            recovery_rows, _, _, _ = measure(server, server.bedrock, variant, options.recovery_seconds, options.interval)
+            recovery = [{"elapsed_s": row["elapsed_s"], "tps": row["tps"], "mspt": row["mspt"]}
+                        for row in recovery_rows]
     finally:
         shutdown = server.close()
     if not shutdown["graceful_shutdown"]:
@@ -415,7 +435,7 @@ def trial(options, directory, variant, scenario, port):
         "bedrock_sha256": runtime_digest, "startup_s": startup, **shutdown,
         "endstone": importlib.metadata.version("endstone") if variant != "A" else None,
         "optimizer": report["plugin"] if report else None,
-        "optimizer_sha256": sha256(((options.phase2_plugin or options.phase1_plugin) if variant == "C" else None) or options.plugin) if variant in OPTIMIZER else None,
+        "optimizer_sha256": sha256(optimizer_binary(options, variant)) if variant in OPTIMIZER else None,
         "warmup_s": options.warmup, "requested_measurement_s": options.duration, "measurement_s": duration,
         "server_properties": props, "world_state": "template copy" if options.world_template else "new seeded world",
         "packs": packs, "plugin_names": (["optimizer"] if variant in OPTIMIZER else []) + (["spark"] if spark_enabled(variant) else []),
@@ -442,6 +462,8 @@ def trial(options, directory, variant, scenario, port):
         "entity_observations": report.get("entity_observations") if report else None,
         "optimization": report.get("optimization") if report else None,
     }
+    if recovery is not None:
+        result["recovery_samples"] = recovery
     with (directory / "samples.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=rows[0].keys())
         writer.writeheader()
@@ -479,6 +501,7 @@ def main():
     parser.add_argument("--plugin", type=Path)
     parser.add_argument("--phase1-plugin", type=Path)
     parser.add_argument("--phase2-plugin", type=Path, help="Use the published Phase 2 binary as variant C")
+    parser.add_argument("--phase3-plugin", type=Path, help="Use the published Phase 3 binary as variant C")
     parser.add_argument("--entity-analysis", action="store_true")
     parser.add_argument("--shadow-entities", action="store_true")
     parser.add_argument("--spark-plugin", type=Path)
@@ -497,6 +520,8 @@ def main():
     parser.add_argument("--warmup", type=float, default=60)
     parser.add_argument("--duration", type=int, default=120)
     parser.add_argument("--interval", type=float, default=5)
+    parser.add_argument("--recovery-seconds", type=int, default=0,
+                        help="Sample Endstone TPS/MSPT after stopping the workload and its recording")
     parser.add_argument("--seed", type=int, default=4310926)
     parser.add_argument("--port", type=int, default=31000)
     parser.add_argument("--packs", type=int)
@@ -512,7 +537,7 @@ def main():
     if options.runtime == options.out or options.runtime in options.out.parents:
         parser.error("Output must be outside the upstream runtime directory")
     for variant in options.variants:
-        binary = ((options.phase2_plugin or options.phase1_plugin) if variant == "C" else None) or options.plugin
+        binary = optimizer_binary(options, variant)
         if variant in OPTIMIZER and (not binary or not binary.is_file()):
             parser.error(f"{variant} requires the compiled optimizer plugin")
         if spark_enabled(variant) and (not options.spark_plugin or not options.spark_plugin.is_file()):
@@ -540,11 +565,16 @@ def main():
             and options.interval >= 1 and 0 <= options.packs <= 50 and 1 <= scenario.get("weight", 1) <= limit
             and 1024 <= options.port and options.port + 2 * options.repeats * len(options.variants) <= 65535):
         parser.error("Repeat count, timing, pack count, weight or port outside bounds")
+    multi_pack_fixed = options.fixed_work and scenario.get("mode") == "script-dimension"
     if options.work_ticks is not None and (not 1 <= options.work_ticks <= 2400 or not options.packs
-                                           or options.trigger_mspt or options.packs != 1
-                                           or scenario.get("mode") in ("scheduler-stress", "custom-entity-ai",
-                                                                      "mixed-workload")):
-        parser.error("Fixed-work timing requires one synchronous pack, 1–2400 callbacks and no auto trigger")
+                                           or options.trigger_mspt or (options.packs != 1 and not multi_pack_fixed)
+                                           or scenario.get("pack_modes") or scenario.get("mode") in
+                                           ("scheduler-stress", "custom-entity-ai", "mixed-workload")):
+        parser.error("Use 1–2400 fixed callbacks with one bounded pack or a fixed-total dimension set, and no auto trigger")
+    if not 0 <= options.recovery_seconds <= 60 or (options.recovery_seconds and (
+            not options.packs or options.work_ticks or "A" in options.variants
+            or options.interval > options.recovery_seconds)):
+        parser.error("Recovery requires an Endstone throughput workload and 1–60 seconds of post-stop sampling")
     if options.packs and not scenario.get("mode"):
         parser.error("This scenario has no scripted pack")
     if scenario.get("template_required") and not options.world_template:

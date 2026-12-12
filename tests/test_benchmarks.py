@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks/tools"))
-from packs import MODES, SCRIPT_API, distribute, generate
+from packs import MODES, SCRIPT_API, SCRIPT_MODES, distribute, generate
 
 
 class BenchmarkPacks(unittest.TestCase):
@@ -21,6 +21,17 @@ class BenchmarkPacks(unittest.TestCase):
                 self.assertTrue((folder / manifest["modules"][1]["entry"]).exists())
             with self.assertRaises(ValueError):
                 generate(MODES[0], 51, Path(first))
+
+    def test_phase4_packs_preserve_legacy_workload_bytes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder)
+            legacy = generate("dimension-repeated", 1, target)
+            self.assertEqual(legacy["sha256"], "e38c1702af8badd7b71c0a779e33a0d27f36db86f66a885438dec6d447a0f536")
+            for mode in SCRIPT_MODES:
+                pack = generate(mode, 1, target)
+                script = target / pack["channel"] / "scripts/main.js"
+                self.assertIn("EO_PERSIST", script.read_text(encoding="utf-8"))
+                self.assertNotEqual(legacy["sha256"], pack["sha256"])
 
     def test_scaled_and_fixed_work(self):
         self.assertEqual(distribute(0, 8, False), [])

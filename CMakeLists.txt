@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.29)
-project(EndstoneOptimizer VERSION 0.3.0 LANGUAGES CXX)
+project(EndstoneOptimizer VERSION 0.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,6 +40,7 @@ target_compile_definitions(optimizer PRIVATE OPTIMIZER_VERSION="${PROJECT_VERSIO
 
 include(CTest)
 if(BUILD_TESTING)
+    endstone_add_plugin(dimension_sdk_probe tests/DimensionSdkProbe.cpp)
     add_executable(optimizer_tests tests/CoreTest.cpp)
     target_link_libraries(optimizer_tests PRIVATE optimizer_core)
     add_test(NAME optimizer-core COMMAND optimizer_tests)

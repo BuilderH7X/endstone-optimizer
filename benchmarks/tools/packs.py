@@ -11,6 +11,9 @@ MODES = ("entity-query", "script-computation", "custom-entity-ai",
          "dimension-repeated", "dimension-reused", "dimension-multi",
          "query-empty-result", "query-radius", "query-box", "query-moving-centre", "query-large-result",
          "entity-lifecycle")
+SCRIPT_MODES = ("script-dimension", "script-entity", "script-block", "script-properties",
+                "script-items", "script-callback", "script-mixed")
+MODES += SCRIPT_MODES
 NAMESPACE = uuid.UUID("182825c6-6ab1-499a-8e2d-84cf9d787370")
 SCRIPT_API = "2.11.0"
 
@@ -34,12 +37,15 @@ def generate(mode, index, destination):
     folder = destination / channel
     scripts = folder / "scripts"
     scripts.mkdir(parents=True, exist_ok=False)
+    entry = "lifecycle.js" if mode == "entity-lifecycle" else "main.js"
+    if mode in SCRIPT_MODES:
+        entry = "script_api.js"
     files = {
         "manifest.json": json.dumps(manifest, indent=2),
         "scripts/config.js": f"export const mode = {json.dumps(mode)};\n"
                              f"export const channel = {json.dumps(channel)};\n"
                              f"export const entityType = {json.dumps(entity)};",
-        "scripts/main.js": (ROOT / "pack" / ("lifecycle.js" if mode == "entity-lifecycle" else "main.js")).read_text(encoding="utf-8"),
+        "scripts/main.js": (ROOT / "pack" / entry).read_text(encoding="utf-8"),
     }
     if mode in ("custom-entity-ai", "mixed-workload", "entity-lifecycle"):
         components = {

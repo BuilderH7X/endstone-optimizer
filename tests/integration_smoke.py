@@ -1,4 +1,4 @@
-"""Optional native integration fixture for a provisioned Windows Bedrock 26.65 server."""
+"""Optional native integration fixture for a provisioned Bedrock 26.65 server."""
 import argparse
 import json
 import os
@@ -11,6 +11,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "benchmarks/tools"))
 from capture import local_script_profile
+from packs import generate
 from profiles import parse
 from run import PINNED_BDS, Server, pack_event, sha256, stage
 
@@ -29,8 +30,9 @@ def main():
     parser.add_argument("--port", type=int, default=31800)
     parser.add_argument("--script-profile", action="store_true")
     parser.add_argument("--provision", action="store_true", help="Provision BDS with the pinned official Endstone launcher")
-    parser.add_argument("--version", default="0.3.0")
+    parser.add_argument("--version", default="0.4.0")
     parser.add_argument("--spark", type=Path)
+    parser.add_argument("--dimension-sdk-probe", type=Path, help="Run the isolated C++ public SDK fixture")
     args = parser.parse_args()
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=False)
@@ -57,6 +59,18 @@ def main():
                      {"mode": "script-computation"}, args.port,
                      "bedrock_server.exe" if os.name == "nt" else "bedrock_server")
 
+    persistence = []
+    dimension = None
+    if args.version == "0.4.0":
+        persistence = [generate("script-properties", index, folder / "behavior_packs") for index in (1, 2)]
+        dimension = generate("script-dimension", 1, folder / "behavior_packs")
+        pack_list = folder / "worlds/eo-bench/world_behavior_packs.json"
+        pack_list.write_text(json.dumps([{key: pack[key] for key in ("pack_id", "version")}
+                                         for pack in packs + persistence + [dimension]]), encoding="utf-8")
+
+    if args.dimension_sdk_probe:
+        shutil.copy2(args.dimension_sdk_probe.resolve(strict=True), folder / "plugins" /
+                     ("endstone_dimension_sdk_probe.dll" if os.name == "nt" else "endstone_dimension_sdk_probe.so"))
     if args.spark:
         spark = folder / "plugins/spark"
         spark.mkdir()
@@ -68,7 +82,7 @@ def main():
     if args.version != "0.1.0":
         config = json.loads(cfg.read_text())
         config["analysis"].update(extended_resources=True, incidents=True, spike_mspt=1)
-        if args.version == "0.3.0":
+        if args.version in ("0.3.0", "0.4.0"):
             config["entity_analysis"].update(enabled=True, shadow_validation=True, interval_seconds=5)
         cfg.write_text(json.dumps(config), encoding="utf-8")
     for index in (1, 2):
@@ -80,12 +94,31 @@ def main():
             if build != expected_build:
                 raise RuntimeError("Unexpected BDS build")
             print(f"Test BDS build {build}", flush=True)
+            if args.dimension_sdk_probe:
+                probe = server.wait(r"EO_DIMENSION_SDK (?:lookups 12000 mismatches 0|unavailable)")
+                if probe[0].endswith("unavailable"):
+                    raise RuntimeError("The SDK dimension probe could not resolve the three vanilla dimensions")
+                print(probe[0], flush=True)
+            for pack in persistence:
+                probe = pack["channel"]
+                verb = "store" if index == 1 else "verify"
+                marker = server.request(f"scriptevent eobench:{probe} {verb}",
+                                        rf"EO_PERSIST {probe} {verb} (passed|failed)")
+                if marker[1] != "passed":
+                    raise RuntimeError(f"Pack-scoped persistence failed for {probe}")
+                print(f"Pack-scoped persistence {probe} {verb} passed", flush=True)
+            if dimension:
+                probe = dimension["channel"]
+                pack_event(server, probe, "start 6 30", "started")
+                server.wait(rf"EO_BENCH {probe} expired 180 180 0 32580 0 0")
+                print("Dimension identity and exception contract passed (180 checks)", flush=True)
+                server.request("eo optimize info script-dimension", "No verified Script API dimension resolver")
             server.request("eo help", "/eo help")
             server.request("eo version", "Endstone Optimizer v" + args.version)
             server.request("eo compatibility", r"Windows x86-64 \| Supported" if os.name == "nt"
                            else r"Linux x86-64 \| Partially supported")
             server.request("eo modules", "network v0.1.0: unavailable")
-            if args.version == "0.3.0":
+            if args.version in ("0.3.0", "0.4.0"):
                 server.request("eo optimize modules", "snapshot-grid.*research_only")
                 server.request("eo optimize info entity-query", "No verified interception")
             server.request("eo invalid", "Invalid arguments")
@@ -120,7 +153,7 @@ def main():
             server.request("eo benchmark stop", "Report queued:")
             report = server.wait(r"Report ready: (benchmark-[\d-]+)").group(1)
             document = json.loads((cfg.parent / "reports" / report / "report.json").read_text())
-            if args.version == "0.3.0":
+            if args.version in ("0.3.0", "0.4.0"):
                 state = document["optimization"]
                 if not document["entity_observations"] or state["active_engine_modules"] or not state["validation"]["matched"]:
                     raise RuntimeError("Missing entity observation or shadow-validation evidence")
@@ -132,7 +165,7 @@ def main():
                 server.request("eo profile status", "Ordinary telemetry|Spark enabled|Spark unavailable")
                 server.request("eo memory", "Process working set bytes")
                 server.request("eo spikes", "Incident [0-9]+")
-                optimization_export = args.version == "0.3.0" and index == 2
+                optimization_export = args.version in ("0.3.0", "0.4.0") and index == 2
                 server.request("eo report optimization" if optimization_export else "eo report html", "Report queued:")
                 category = "optimization" if optimization_export else "history"
                 exported = server.wait(rf"Report ready: ({category}-[\d-]+)").group(1)
