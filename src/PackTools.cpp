@@ -313,9 +313,12 @@ json optimize_packs(const fs::path &bds, const fs::path &input, const fs::path &
     const auto staged = root / "input";
     fs::create_directory(staged);
     std::vector<fs::path> packs;
+    std::set<std::string> identities;
     for (const auto &entry : fs::directory_iterator(input)) {
         if (!entry.is_directory()) throw std::runtime_error("Input must contain only loose pack directories");
         const auto inspection = inspect_pack(entry.path());
+        if (fs::exists(entry.path() / "__brarchive") || !identities.insert(inspection.at("pack_id").get<std::string>()).second)
+            throw std::runtime_error("Expected loose input packs with unique identities");
         if (!inspection.at("limitations").empty()) throw std::runtime_error("Pack inspection found an unsupported input");
         packs.push_back(entry.path().filename());
     }

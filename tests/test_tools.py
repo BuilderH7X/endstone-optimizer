@@ -64,3 +64,8 @@ serverWorld.getDimension("overworld");
     current.write_text(json.dumps(sample))
     result = json.loads(subprocess.check_output([exe, "compare", baseline, current]))
     assert not result["metadata_match"] and result["differences"] == ["performance_properties"]
+
+    if sys.platform == "win32":
+        refused = subprocess.run([exe, "optimize-packs", properties, root, root / "unexpected"], capture_output=True)
+        assert refused.returncode and b"verified Windows BDS" in refused.stderr
+        assert not (root / "unexpected").exists()
