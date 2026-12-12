@@ -1,0 +1,12 @@
+Endstone SDK 0.11.16 — Apache-2.0, The Endstone Project.
+https://github.com/EndstoneMC/endstone/blob/23cb5758bdc070888cb89ecd1541ef25c4305b5c/LICENSE
+
+nlohmann/json — MIT, Niels Lohmann and contributors.
+https://github.com/nlohmann/json/blob/55f93686c01528224f448c19128836e7df245f72/LICENSE.MIT
+
+expected-lite — Boost Software License 1.0, Martin Moene and contributors.
+https://github.com/martinmoene/expected-lite/blob/182165b584dad130afaf4bcd25b8629799baea38/LICENSE.txt
+
+Optional benchmark runtime tools: Endstone (Apache-2.0) and psutil (BSD-3-Clause).
+The Minecraft Bedrock Dedicated Server is distributed by Mojang/Microsoft.
+Spark, LeviOptimize and BedPerf are research references. Their code is not included.

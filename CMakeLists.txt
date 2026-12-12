@@ -1,0 +1,51 @@
+cmake_minimum_required(VERSION 3.29)
+project(EndstoneOptimizer VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+set(CMAKE_LINKER_TYPE LLD)
+
+include(FetchContent)
+FetchContent_Declare(expected-lite
+    GIT_REPOSITORY https://github.com/martinmoene/expected-lite.git
+    GIT_TAG 182165b584dad130afaf4bcd25b8629799baea38)
+FetchContent_Declare(endstone
+    URL https://codeload.github.com/EndstoneMC/endstone/tar.gz/refs/tags/v0.11.16
+    URL_HASH SHA256=8441b2aafd289111a4002b50f49472adbc67250785f374bf3903eaa980295b3c)
+FetchContent_Declare(json
+    GIT_REPOSITORY https://github.com/nlohmann/json.git
+    GIT_TAG 55f93686c01528224f448c19128836e7df245f72)
+set(JSON_BuildTests OFF CACHE INTERNAL "")
+FetchContent_MakeAvailable(endstone json)
+find_package(Threads REQUIRED)
+
+add_library(optimizer_core OBJECT src/Core.cpp)
+target_include_directories(optimizer_core PUBLIC include)
+target_link_libraries(optimizer_core PUBLIC nlohmann_json::nlohmann_json Threads::Threads)
+set_target_properties(optimizer_core PROPERTIES POSITION_INDEPENDENT_CODE ON
+    CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+if(WIN32)
+    target_compile_definitions(optimizer_core PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(optimizer_core PRIVATE psapi)
+else()
+    target_compile_options(optimizer_core PUBLIC -stdlib=libc++)
+    target_link_options(optimizer_core PUBLIC -stdlib=libc++)
+endif()
+
+endstone_add_plugin(optimizer src/Plugin.cpp)
+target_link_libraries(optimizer PRIVATE optimizer_core)
+target_compile_definitions(optimizer PRIVATE OPTIMIZER_VERSION="${PROJECT_VERSION}")
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(optimizer_tests tests/CoreTest.cpp)
+    target_link_libraries(optimizer_tests PRIVATE optimizer_core)
+    add_test(NAME optimizer-core COMMAND optimizer_tests)
+    find_package(Python3 3.11 QUIET COMPONENTS Interpreter)
+    if(Python3_FOUND)
+        add_test(NAME optimizer-benchmark-tools COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_benchmarks.py")
+    endif()
+endif()

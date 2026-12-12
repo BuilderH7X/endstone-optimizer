@@ -1,0 +1,12 @@
+{
+  "idle": {},
+  "vanilla-world": {"prepare": ["tickingarea add circle 0 64 0 2 eo_bench true"]},
+  "entity-heavy": {"mode": "entity-query", "weight": 8, "entities": 100, "ticking_area": true},
+  "ai-heavy": {"mode": "custom-entity-ai", "weight": 100, "ticking_area": true},
+  "script-heavy": {"mode": "script-computation", "weight": 8},
+  "block-query": {"mode": "block-query", "weight": 8, "ticking_area": true},
+  "scheduler-stress": {"mode": "scheduler-stress", "weight": 8},
+  "chunk-pregenerated": {"prepare": ["tickingarea add circle 0 64 0 3 eo_chunks true"], "template_required": true},
+  "chunk-generation": {"prepare": ["tickingarea add circle 0 64 0 3 eo_chunks true"], "prepare_during_measurement": true},
+  "mixed": {"mode": "mixed-workload", "weight": 8, "ticking_area": true}
+}

@@ -1,0 +1,35 @@
+name: Linux x86-64
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install LLVM 18 ABI toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 libc++-18-dev libc++abi-18-dev
+          clang++-18 --version
+      - name: Build and test
+        run: |
+          cmake --preset linux-clang
+          cmake --build build/linux
+          ctest --test-dir build/linux --output-on-failure
+      - name: Package
+        run: |
+          mkdir dist
+          cp build/linux/endstone_optimizer.so LICENSE THIRD-PARTY-NOTICES.txt dist/
+          cp build/linux/_deps/endstone-src/LICENSE dist/ENDSTONE-LICENSE.txt
+          cp build/linux/_deps/json-src/LICENSE.MIT dist/JSON-LICENSE.txt
+          cp build/linux/_deps/expected-lite-src/LICENSE.txt dist/EXPECTED-LITE-LICENSE.txt
+          cd dist
+          sha256sum endstone_optimizer.so > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: endstone-optimizer-linux-x86-64
+          path: dist/
+          if-no-files-found: error

@@ -1,0 +1,33 @@
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks/tools"))
+from packs import MODES, SCRIPT_API, distribute, generate
+
+
+class BenchmarkPacks(unittest.TestCase):
+    def test_unique_and_reproducible(self):
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            metadata = [generate(mode, i, Path(first)) for mode in MODES for i in range(1, 51)]
+            self.assertEqual(len({pack["pack_id"] for pack in metadata}), 300)
+            self.assertEqual(metadata[0], generate(MODES[0], 1, Path(second)))
+            self.assertEqual(SCRIPT_API, "2.11.0")
+            for pack in metadata:
+                folder = Path(first) / pack["channel"]
+                manifest = json.loads((folder / "manifest.json").read_text())
+                self.assertTrue((folder / manifest["modules"][1]["entry"]).exists())
+            with self.assertRaises(ValueError):
+                generate(MODES[0], 51, Path(first))
+
+    def test_scaled_and_fixed_work(self):
+        self.assertEqual(distribute(0, 8, False), [])
+        self.assertEqual(distribute(3, 8, False), [8, 8, 8])
+        self.assertEqual(distribute(3, 8, True), [3, 3, 2])
+        self.assertEqual(distribute(50, 2, True), [1, 1])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,13 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "windows-clang", "generator": "Ninja", "binaryDir": "${sourceDir}/build/windows",
+      "cacheVariables": {"CMAKE_CXX_COMPILER": "clang-cl", "CMAKE_BUILD_TYPE": "Release"}
+    },
+    {
+      "name": "linux-clang", "generator": "Ninja", "binaryDir": "${sourceDir}/build/linux",
+      "cacheVariables": {"CMAKE_CXX_COMPILER": "clang++-18", "CMAKE_BUILD_TYPE": "Release"}
+    }
+  ]
+}

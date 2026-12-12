@@ -1,0 +1,127 @@
+#pragma once
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <future>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+namespace eo {
+
+using Clock = std::chrono::steady_clock;
+using Number = std::optional<double>;
+
+struct Config {
+    bool enabled = true;
+    bool telemetry = true;
+    bool diagnostics = true;
+    bool benchmark = false;
+    bool debug = false;
+    int interval = 20;
+    int capacity = 3600;
+    double slow_mspt = 50;
+    double overhead_us = 1000;
+    std::string level = "info";
+
+    static Config parse(const nlohmann::json &document);
+    static Config load(const std::filesystem::path &file);
+    static nlohmann::json defaults();
+};
+
+enum class Support { Supported, Partial, Unsupported, Unknown, Experimental };
+std::string_view name(Support state);
+Support runtime_support(std::string_view endstone, std::string_view bedrock,
+                        std::string_view api, bool windows_x64);
+
+struct Module {
+    std::string_view id;
+    std::string_view description;
+    std::string_view version = "0.1.0";
+    Support support = Support::Unsupported;
+    bool active = false;
+    std::string_view requirement = "Verified implementation and exact runtime";
+};
+inline constexpr Module modules[] = {
+    {"entities", "Entity queries, collision and AI"}, {"scripting", "Script API and scheduling"},
+    {"chunks", "Chunk and block processing"}, {"scheduler", "Tick workload scheduling"},
+    {"memory", "Allocation and lifetime"}, {"network", "Broadcast and serialization"},
+};
+
+struct Sample {
+    double uptime_s{};
+    std::int64_t timestamp_ms{};
+    Number tps, average_tps, mspt, average_mspt, tick_usage, average_tick_usage;
+    std::size_t players{};
+    Number cpu_time_s, resident_bytes;
+    double sample_us{}, statistics_us{}, diagnostics_us{}, callback_us{};
+};
+struct Resources { Number cpu_time_s, resident_bytes; };
+Resources resources();
+Number reading(double value);
+bool allowed(bool admin_action, bool operator_permission);
+bool valid_command(const std::vector<std::string> &args);
+
+class History {
+public:
+    explicit History(std::size_t capacity);
+    Sample &push(Sample sample);
+    const Sample *last() const;
+    std::vector<Sample> copy() const;
+    std::size_t size() const { return size_; }
+    std::uint64_t dropped() const { return overwritten_; }
+    std::size_t storage_bytes() const { return data_.capacity() * sizeof(Sample); }
+private:
+    std::vector<Sample> data_;
+    std::size_t next_{}, size_{};
+    std::uint64_t overwritten_{};
+};
+
+struct Benchmark {
+    bool start(std::size_t capacity);
+    bool append(const Sample &sample);
+    std::optional<History> stop();
+    bool active() const { return samples_.has_value(); }
+    const History *samples() const { return samples_ ? &*samples_ : nullptr; }
+private:
+    std::optional<History> samples_;
+};
+
+struct Stats {
+    std::size_t count{};
+    Number mean, min, max, median, p95, p99;
+};
+Stats summarize(std::vector<Number> values);
+class RateLimit {
+public:
+    std::optional<std::uint64_t> allow(std::string_view code, Clock::time_point now);
+private:
+    struct Entry { Clock::time_point next; std::uint64_t suppressed{}; };
+    std::map<std::string, Entry, std::less<>> entries_;
+};
+
+struct Report {
+    std::filesystem::path directory;
+    nlohmann::json metadata;
+    std::vector<Sample> samples;
+    std::uint64_t dropped{};
+    std::size_t history_bytes{};
+};
+std::string write_report(Report report);
+
+class ReportWorker {
+public:
+    bool submit(Report report);
+    std::optional<std::string> poll();
+    std::optional<std::string> drain();
+    bool busy() const { return pending_.valid(); }
+private:
+    std::future<std::string> pending_;
+};
+} // namespace eo
