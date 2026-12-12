@@ -19,6 +19,8 @@ using Clock = std::chrono::steady_clock;
 using Number = std::optional<double>;
 
 struct Config {
+    std::string profile = "safe";
+    bool adaptive = false;
     bool enabled = true;
     bool telemetry = true;
     bool diagnostics = true;

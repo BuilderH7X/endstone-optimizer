@@ -59,6 +59,7 @@ json Config::defaults() {
         {"telemetry", {{"enabled", true}, {"sample_interval_ticks", 20}, {"history_capacity", 3600}}},
         {"diagnostics", {{"enabled", true}, {"level", "info"}, {"slow_sample_threshold_ms", 50.0},
                          {"overhead_threshold_us", 1000.0}}},
+        {"adaptive", {{"enabled", false}}},
         {"benchmark", {{"enabled", false}}},
         {"analysis", {{"extended_resources", false}, {"incidents", false}, {"spike_mspt", 100.0},
                       {"consecutive_slow", 3}, {"incident_cooldown_seconds", 30}}},
@@ -77,8 +78,10 @@ Config Config::parse(const json &root) {
     const auto &benchmark = section(root, "benchmark");
     c.enabled = value(general, "enabled", c.enabled);
     c.debug = value(general, "debug", c.debug);
-    if (value(general, "profile", std::string("safe")) != "safe")
-        throw std::runtime_error("Only the safe profile is available");
+    c.profile = value(general, "profile", c.profile);
+    if (c.profile != "safe" && c.profile != "balanced" && c.profile != "extreme")
+        throw std::runtime_error("Expected safe, balanced or extreme profile");
+    c.adaptive = value(section(root, "adaptive"), "enabled", false);
     c.telemetry = value(telemetry, "enabled", c.telemetry);
     c.interval = value(telemetry, "sample_interval_ticks", c.interval);
     c.capacity = value(telemetry, "history_capacity", c.capacity);
@@ -196,6 +199,8 @@ bool valid_command(const std::vector<std::string> &args) {
     if (args.size() == 3)
         return args[0] == "optimize" && (args[1] == "info" || args[1] == "enable" || args[1] == "disable");
     if (args.size() == 2) {
+        if (args[0] == "advisor") return args[1] == "analyze" || args[1] == "export" || args[1] == "status";
+        if (args[0] == "tune") return args[1] == "recommend";
         if (args[0] == "benchmark") return args[1] == "start" || args[1] == "stop" || args[1] == "status";
         if (args[0] == "debug") return args[1] == "on" || args[1] == "off";
         if (args[0] == "ticks") return args[1] == "histogram";
@@ -213,7 +218,7 @@ bool valid_command(const std::vector<std::string> &args) {
         return false;
     }
     if (args.size() != 1) return false;
-    for (const auto action : {"help", "status", "version", "tps", "stats", "modules", "compatibility", "report", "reload", "ticks", "spikes", "memory", "addons", "threads", "hotspots"})
+    for (const auto action : {"help", "status", "version", "tps", "stats", "modules", "compatibility", "report", "reload", "ticks", "spikes", "memory", "addons", "threads", "hotspots", "hardware"})
         if (args[0] == action) return true;
     return false;
 }

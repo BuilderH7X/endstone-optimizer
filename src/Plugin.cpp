@@ -1,4 +1,5 @@
 #include "optimizer/Analysis.hpp"
+#include "optimizer/Advisor.hpp"
 #include "optimizer/EntityAnalysis.hpp"
 #include "optimizer/Topology.hpp"
 
@@ -7,6 +8,7 @@
 #include <endstone/plugin/plugin_manager.h>
 #include <endstone/scheduler/scheduler.h>
 #include <endstone/scheduler/task.h>
+#include <algorithm>
 #include <cmath>
 #include <deque>
 #include <format>
@@ -94,7 +96,7 @@ public:
         const auto action = args.empty() ? std::string_view("help") : std::string_view(args[0]);
         const bool admin = action == "benchmark" || action == "debug" || action == "report" || action == "reload" ||
                            action == "profile" || action == "spikes" || action == "addons" || action == "hotspots" ||
-                           action == "optimize" || action == "entities";
+                           action == "optimize" || action == "entities" || action == "advisor" || action == "tune";
         if (!allowed(admin, sender.hasPermission(admin_permission))) {
             send("You do not have permission to run this action.");
             return true;
@@ -105,6 +107,29 @@ public:
             if (sender.hasPermission(admin_permission))
                 send("/eo benchmark start|stop|status | report [html|optimization] | debug on|off | reload | profile status | spikes | hotspots | addons");
             if (sender.hasPermission(admin_permission)) send("/eo optimize status|modules|validation|conflicts | entities stats|types|dimensions|density");
+            if (sender.hasPermission(admin_permission))
+                send("/eo hardware | advisor status|analyze|export | tune recommend");
+        } else if (action == "hardware") {
+            send(topology_.dump());
+        } else if (action == "advisor") {
+            if (args[1] == "export") {
+                send(queue_report(history_, "advisor"));
+            } else if (args[1] == "status") {
+                send(std::format("Profile {} | adaptive diagnostics {} | samples {}",
+                     config_.profile, !config_.adaptive ? "off" : budget_.throttled() ? "throttled" : "normal", history_.size()));
+            } else {
+                const auto result = advice(history_.copy());
+                send(std::format("Advisor {} | bottleneck {}", result.at("state").get<std::string>(),
+                                 result.at("bottleneck").get<std::string>()));
+                for (const auto &finding : result.at("findings"))
+                    send(std::format("{} | {}", finding.at("confidence").get<std::string>(),
+                                                finding.at("recommendation").get<std::string>()));
+            }
+        } else if (action == "tune") {
+            const auto plan = make_tuning_plan();
+            if (plan.contains("error")) send(plan.at("error").get<std::string>());
+            else if (plan.at("recommendations").empty()) send("No supported configuration proposal for the current profile and settings.");
+            else for (const auto &change : plan.at("recommendations")) send(change.dump());
         } else if (action == "compatibility") {
             send(compatibility());
             send("Exact binary identity unavailable through the SDK. Native hook eligibility disabled.");
@@ -122,8 +147,9 @@ public:
             if (action == "status") {
                 send("Endstone Optimizer v" OPTIMIZER_VERSION);
                 send(compatibility());
-                send(std::format("Safe profile | active modules 0 | telemetry {} | benchmark {} | diagnostics {}",
-                                 task_ ? "active" : "disabled", benchmark_status(),
+                const auto label = config_.profile == "safe" ? "Safe" : config_.profile == "balanced" ? "Balanced" : "Extreme";
+                send(std::format("{} profile | active modules 0 | telemetry {} | benchmark {} | diagnostics {}",
+                                 label, task_ ? "active" : "disabled", benchmark_status(),
                                  config_.diagnostics ? "enabled" : "disabled"));
             }
         } else if (action == "debug") {
@@ -219,6 +245,29 @@ public:
     }
 
 private:
+    nlohmann::json make_tuning_plan() const {
+        try {
+            return tuning_plan(performance_properties(read_bounded("server.properties", 1024 * 1024)),
+                               topology_, config_.profile);
+        } catch (const std::exception &error) {
+            return {{"schema_version", 1}, {"error", error.what()}};
+        }
+    }
+
+    nlohmann::json advice(const std::vector<Sample> &samples) const {
+        const auto now = std::chrono::duration<double>(Clock::now() - started_).count();
+        auto result = performance_advice(samples, now, config_.interval, config_.overhead_us, topology_);
+        result["profile"] = config_.profile;
+        result["adaptive_diagnostics"] = {{"enabled", config_.adaptive}, {"throttled", budget_.throttled()},
+                                          {"skipped_entity_scans", skipped_scans_}};
+        if (!entity_history_.empty()) {
+            const auto &entry = entity_history_.back();
+            result["last_entity_observation"] = {{"age_seconds", now - entry.at("uptime_s").get<double>()},
+                {"actors", entry.at("loaded_entities")}, {"complete", entry.at("complete")}};
+        }
+        return result;
+    }
+
     nlohmann::json optimization_report() const {
         auto result = module_status(config_.enabled && config_.telemetry && config_.entity_observation,
                                     config_.entity_shadow, entity_validation_);
@@ -238,6 +287,10 @@ private:
         if (!config_.entity_observation || entity_validation_.faulted || sample.uptime_s < next_entity_sample_)
             return;
         next_entity_sample_ = sample.uptime_s + config_.entity_interval_seconds;
+        if (config_.adaptive && budget_.throttled()) {
+            ++skipped_scans_;
+            return;
+        }
         const auto begin = Clock::now();
         try {
             auto &server = getServer();
@@ -377,6 +430,8 @@ private:
         entity_history_dropped_ = 0;
         entity_validation_ = {};
         next_entity_sample_ = 0;
+        budget_ = {};
+        skipped_scans_ = 0;
         incidents_ = IncidentDetector(config.spike_mspt, config.slow_mspt, config.consecutive_slow, config.incident_cooldown);
     }
 
@@ -424,6 +479,8 @@ private:
                 if (s.cpu_pct_one_core && cores) s.cpu_pct_host = *s.cpu_pct_one_core / cores;
             }
         }
+        if (config_.adaptive && config_.entity_observation)
+            budget_.observe(s, std::clamp(config_.interval / 5.0, 3.0, 10.0));
         s.sample_us = elapsed_us(begin);
         observe_entities(s);
         const auto statistics = Clock::now();
@@ -465,13 +522,18 @@ private:
         if (!history.size()) return "No samples to report.";
         const auto id = std::format("{}-{}-{}", kind, stamp_, ++reports_);
         try {
-            worker_.submit({getDataFolder() / "reports" / id,
-                {{"schema_version", 1}, {"kind", kind}, {"plugin", OPTIMIZER_VERSION}, {"endstone", endstone_},
+            auto samples = history.copy();
+            nlohmann::json metadata = {{"schema_version", 1}, {"kind", kind}, {"plugin", OPTIMIZER_VERSION}, {"endstone", endstone_},
                  {"bedrock", bedrock_}, {"api", api_}, {"os", os_name}, {"architecture", architecture},
-                 {"interval_ticks", config_.interval}, {"profile", "safe"}, {"native_hooks", false},
+                 {"interval_ticks", config_.interval}, {"profile", config_.profile}, {"native_hooks", false},
                  {"analysis_schema_version", 2}, {"incidents", incidents_.records()},
-                 {"optimization", optimization_report()}, {"entity_observations", entity_history_}},
-                 history.copy(), history.dropped(), history.storage_bytes(), html});
+                 {"optimization", optimization_report()}, {"entity_observations", entity_history_}};
+            if (std::string_view(kind) == "advisor") {
+                metadata["advisor"] = advice(samples);
+                metadata["tuning"] = make_tuning_plan();
+            }
+            worker_.submit({getDataFolder() / "reports" / id, std::move(metadata), std::move(samples),
+                            history.dropped(), history.storage_bytes(), html});
         } catch (const std::exception &) {
             getLogger().error("[BENCHMARK-005] Could not schedule report export");
             return "Could not schedule report export.";
@@ -497,6 +559,8 @@ private:
     unsigned reports_{};
     RateLimit limiter_;
     History history_{16};
+    DiagnosticBudget budget_;
+    std::uint64_t skipped_scans_{};
     std::deque<nlohmann::json> entity_history_;
     EntityValidation entity_validation_;
     double next_entity_sample_{};
