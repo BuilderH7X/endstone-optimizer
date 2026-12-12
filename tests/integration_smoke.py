@@ -31,6 +31,7 @@ def main():
     parser.add_argument("--script-profile", action="store_true")
     parser.add_argument("--provision", action="store_true", help="Provision BDS with the pinned official Endstone launcher")
     parser.add_argument("--version", default="0.6.0")
+    parser.add_argument("--expected-endstone", default="0.11.16", help="Expected loader version in the isolated test")
     parser.add_argument("--spark", type=Path)
     parser.add_argument("--dimension-sdk-probe", type=Path, help="Run the isolated C++ public SDK fixture")
     args = parser.parse_args()
@@ -102,9 +103,9 @@ def main():
                 if args.version in ("0.5.0", "0.6.0"):
                     if index == 1:
                         server.request("tickingarea add circle 8 64 8 1 eo_probe true", "Added ticking area")
-                    for _ in range(20):
-                        status = server.request("status", r'Overworld": (\d+) loaded chunks')
-                        if int(status[1]):
+                    for _ in range(80):
+                        status = server.request("eochunkprobe ready", r"EO_CHUNK_SDK (ready|not_ready|failed)")
+                        if status[1] == "ready":
                             break
                         time.sleep(.25)
                     else:
@@ -152,8 +153,11 @@ def main():
                 server.request("eo optimize enable script-dimension", "Engine activation unavailable: no verified implementation")
             server.request("eo help", "/eo help")
             server.request("eo version", "Endstone Optimizer v" + args.version)
-            server.request("eo compatibility", r"Windows x86-64 \| Supported" if os.name == "nt"
-                           else r"Linux x86-64 \| Partially supported")
+            platform_name = "Windows" if os.name == "nt" else "Linux"
+            support = "Supported" if os.name == "nt" else "Partially supported"
+            if args.expected_endstone != "0.11.16":
+                support = "Unsupported"
+            server.request("eo compatibility", rf"{platform_name} x86-64 \| {support}")
             server.request("eo modules", "network v0.1.0: unavailable")
             if args.version in ("0.3.0", "0.4.0", "0.5.0", "0.6.0"):
                 server.request("eo optimize modules", "snapshot-grid.*research_only")
@@ -203,6 +207,9 @@ def main():
             if args.version in ("0.5.0", "0.6.0"):
                 parallel = document["optimization"]["parallel"]
                 topology = parallel["topology"]
+                runtime = document["optimization"]["runtime"]
+                if runtime["endstone"] != args.expected_endstone:
+                    raise RuntimeError(f"Unexpected Endstone loader version: {runtime['endstone']}")
                 if parallel["optimizer_workers"] or parallel["engine_worker_budget"] is not None:
                     raise RuntimeError("Research build advertised an active engine worker budget")
                 if topology["schema_version"] != 1 or not topology["os_online_logical"]:

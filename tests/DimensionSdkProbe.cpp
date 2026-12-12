@@ -26,7 +26,7 @@ public:
 
     bool onCommand(endstone::CommandSender &sender, const endstone::Command &,
                    const std::vector<std::string> &args) override {
-        if (args.size() != 1 || (args[0] != "stone" && args[0] != "glass")) return false;
+        if (args.size() != 1 || (args[0] != "stone" && args[0] != "glass" && args[0] != "ready")) return false;
         try {
             const auto *level = getServer().getLevel();
             auto *dimension = level ? level->getDimension("overworld") : nullptr;
@@ -41,6 +41,10 @@ public:
                     sender.sendMessage("EO_CHUNK_SDK not_ready");
                     return true;
                 }
+            }
+            if (args[0] == "ready") {
+                sender.sendMessage("EO_CHUNK_SDK ready");
+                return true;
             }
             std::array<std::string, 256> snapshot;
             for (int x = 0; x < 16; ++x) {

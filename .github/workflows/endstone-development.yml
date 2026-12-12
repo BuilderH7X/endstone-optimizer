@@ -22,6 +22,9 @@ jobs:
           git -C runs/endstone-development apply --check "$PWD/docs/research/patches/endstone-0.11.16-chunk-event-stack.patch"
           git -C runs/endstone-development apply "$PWD/docs/research/patches/endstone-0.11.16-chunk-event-stack.patch"
       - name: Build upstream development wheel
+        env:
+          SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ENDSTONE: 0.11.16+eo.chunkstack
+          CIBW_ENVIRONMENT_PASS_LINUX: SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ENDSTONE
         run: |
           python3 -m venv .builder
           .builder/bin/python -m pip install cibuildwheel==4.3.0
@@ -40,5 +43,6 @@ jobs:
           common=(--runtime runs/experiment-bds --plugin build/linux/endstone_optimizer.so
             --dimension-sdk-probe build/linux/endstone_dimension_sdk_probe.so)
           runs/development-python/bin/python tests/integration_smoke.py --provision "${common[@]}" --out runs/stock-test --port 31890
+          sha256sum runs/development-wheel/*.whl
           .builder/bin/uv pip install --reinstall-package endstone --no-deps --python runs/development-python/bin/python runs/development-wheel/*.whl
-          runs/development-python/bin/python tests/integration_smoke.py "${common[@]}" --out runs/development-test --port 31892
+          runs/development-python/bin/python tests/integration_smoke.py "${common[@]}" --out runs/development-test --port 31892 --expected-endstone 0.11.16+eo.chunkstack
