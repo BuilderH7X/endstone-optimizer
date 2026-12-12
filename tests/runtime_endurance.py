@@ -9,7 +9,7 @@ import sys
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("runtime", type=Path)
 parser.add_argument("plugin", type=Path)
-parser.add_argument("--quick", action="store_true", help="Exercise each workload and world-reopen path for one minute")
+parser.add_argument("--quick", action="store_true", help="Use one-, two-, and three-minute cases with saved-world reopening")
 args = parser.parse_args()
 runner = [sys.executable, "benchmarks/tools/run.py", "--runtime", args.runtime, "--plugin", args.plugin,
           "--variants", "D", "--repeats", "1", "--extended"]
