@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Original Script API contract, fixed-work and multi-pack workloads for stock Bedrock 1.26.65.1.
+- Verified dimension identity and invalid-ID behavior and pack-scoped persistence across same-world restart.
+- Added the published v0.3 binary as a benchmark control and explicit capability reasons for unavailable Script API dimension lookup and result conversion.
+- Documented the native boundary and a proposed upstream resolver contract. Zero active engine optimization modules.
+
 ## 0.3.0
 
 - Opt-in loaded actor diagnostics, one-pass grouping and ordered comparisons against per-dimension SDK enumeration.

@@ -5,6 +5,8 @@
 | entity-observation | Available as a diagnostic on the pinned SDK, off by default | Groups public SDK actors in one pass. A shadow mismatch pauses diagnostics until configuration reload. |
 | snapshot-grid | Research only | Original C++ point index over immutable test data. Requires live maintenance, complete geometry and engine-order contracts before any engine use. |
 | entity-query | Unavailable | Requires verified query identity, ordering, lifecycle and output ownership. |
+| script-dimension | Unavailable | No verified Script API dimension resolver extension point in stock Endstone. |
+| script-result-conversion | Unavailable | No verified Script API wrapper lifetime or conversion contract. |
 | collision | Unavailable | Requires verified broad-phase and narrow-phase boundaries and movement equivalence. |
 | ai | Unavailable | Requires verified goal/target cost and unchanged reaction and decisions. |
 | pathfinding | Unavailable | Requires verified navigation requests, terrain and capability invalidation. |
