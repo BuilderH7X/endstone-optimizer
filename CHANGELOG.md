@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+- Added a native performance advisor with baseline export, reviewable hardware settings, three profiles, and opt-in throttling of optional entity scans.
+- Added the native offline toolkit, with authorized pack inspection and official pack optimization on pinned Windows BDS.
+- Added bounded, experimental Overworld preparation with load guards, pause, cancellation, and temporary ticking-area cleanup.
+- Added chunk-readiness and phase-specific failure evidence to isolated benchmarks.
+
 ## 0.7.0
 
 - Reduced temporary report export memory by moving owned buffers, reserving row capacity and streaming complete JSON. The output schema and commands are unchanged.

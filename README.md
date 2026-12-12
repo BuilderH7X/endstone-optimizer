@@ -1,6 +1,6 @@
 # Endstone Optimizer
 
-Endstone Optimizer is an independent C++20 plugin for Minecraft Bedrock Dedicated Server and Endstone. Version 0.7.0 reduces temporary memory during local report export. The prerelease provides monitoring and native optimization research with zero active engine optimization modules and zero engine workers. Local profiling, flame graphs and opt-in entity observations remain available.
+Endstone Optimizer is an independent C++20 plugin for Minecraft Bedrock Dedicated Server and Endstone. Version 0.8.0 adds a performance advisor, reviewed settings, native pack inspection, official Windows pack optimization, and experimental Overworld preparation. The prerelease provides monitoring and native optimization research with zero active engine optimization modules and zero engine workers. Local profiling, flame graphs and opt-in entity observations remain available.
 
 ## Install
 
@@ -31,9 +31,13 @@ On Linux use the `linux-clang` preset and `build/linux`. Python 3.11+ enables th
 
 Commands shown after the first entry on each row use the `/eo` prefix. The console omits the leading slash. To opt into recording, set `benchmark.enabled` to `true` and reload. Reports appear under `plugins/optimizer/reports/` as CSV, JSON, and Markdown. History is bounded and exports omit player names and addresses. The report identifies individual tick statistics as unavailable.
 
+## Phase 8 tools
+
+Use `eo advisor analyze` for observed performance findings and `eo tune recommend` for reviewed configuration proposals. The release includes `optimizer-tools` for offline settings and pack inspection. [Phase 8 guide](docs/phase8.md)
+
 ## Benchmark
 
-See the [Phase 7 results](docs/benchmarks/phase7-results.md), [Phase 6 results](docs/benchmarks/phase6-results.md), [Phase 5 results](docs/benchmarks/phase5-results.md), [Phase 4 results](docs/benchmarks/phase4-results.md), [Phase 3 results](docs/benchmarks/phase3-results.md), [Phase 1 baseline](docs/benchmarks/phase1-baseline.md) and [original workload packs](benchmarks/packs/README.md). Keep benchmark packs and their test worlds isolated. Monitoring overhead is reported in microseconds per sampled callback. Server CPU is reported as a percentage of one logical core.
+See the [Phase 8 results](docs/benchmarks/phase8-results.md), [Phase 7 results](docs/benchmarks/phase7-results.md), [Phase 6 results](docs/benchmarks/phase6-results.md), [Phase 5 results](docs/benchmarks/phase5-results.md), [Phase 4 results](docs/benchmarks/phase4-results.md), [Phase 3 results](docs/benchmarks/phase3-results.md), [Phase 1 baseline](docs/benchmarks/phase1-baseline.md) and [original workload packs](benchmarks/packs/README.md). Keep benchmark packs and their test worlds isolated. Monitoring overhead is reported in microseconds per sampled callback. Server CPU is reported as a percentage of one logical core.
 
 ## Development
 
