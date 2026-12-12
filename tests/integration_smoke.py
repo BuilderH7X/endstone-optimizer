@@ -10,7 +10,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "benchmarks/tools"))
-from run import Server, pack_event, sha256, stage
+from run import PINNED_BDS, Server, pack_event, sha256, stage
 
 
 def start(folder, directory, index):
@@ -43,8 +43,9 @@ def main():
         finally:
             upstream.close()
     digest = sha256(args.runtime / binary)
-    if os.name == "nt" and digest != "1dd638ca380b1f30156a814e7bf568932f04f977b504601817961f782609dc4e":
-        raise RuntimeError("Unverified Windows BDS executable")
+    expected_build, expected_digest = PINNED_BDS[os.name]
+    if digest != expected_digest:
+        raise RuntimeError("Unverified BDS executable")
     print(f"Test BDS SHA-256 {digest}", flush=True)
     folder = args.out / "server"
     _, packs = stage(SimpleNamespace(runtime=args.runtime, plugin=args.plugin.resolve(strict=True),
@@ -73,8 +74,8 @@ def main():
         try:
             build = server.wait(r"Build ID: (\d+)", timeout=120).group(1)
             server.wait(r"\[CORE-001\] Endstone Optimizer enabled", timeout=120)
-            if os.name == "nt" and build != "53624742":
-                raise RuntimeError("Unexpected Windows BDS build")
+            if build != expected_build:
+                raise RuntimeError("Unexpected BDS build")
             print(f"Test BDS build {build}", flush=True)
             server.request("eo help", "/eo help")
             server.request("eo version", "Endstone Optimizer v" + args.version)

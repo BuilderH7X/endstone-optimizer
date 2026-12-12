@@ -49,6 +49,17 @@ int main() try {
     check(!verified_binary("unknown", true), "Unknown BDS identity rejected");
     check(verified_binary("1dd638ca380b1f30156a814e7bf568932f04f977b504601817961f782609dc4e", true),
           "Pinned Windows identity");
+    const HookClaim owned[] = {{"test-target", "first"}};
+    check(check_activation("second", true, true, true, "test-target", owned) == ActivationBlock::Conflict,
+          "Reject declared target conflict");
+    check(check_activation("first", true, true, true, "test-target", owned) == ActivationBlock::None,
+          "Allow existing target owner in fixture");
+    check(check_activation("first", true, false, true, "test-target", owned) == ActivationBlock::UnverifiedBinary,
+          "Unverified identity closes activation gate");
+    check(check_activation("first", true, true, false, "test-target", owned) == ActivationBlock::MissingDependency,
+          "Reject missing capabilities");
+    check(check_activation("first", true, true, true, {}, owned) == ActivationBlock::UnverifiedTarget,
+          "Reject unknown target before activation");
     EntityValidation validation;
     std::vector<std::size_t> first_order{3, 1}, changed_order{1, 3}, changed_membership{2, 3};
     check(validation.compare(first_order, first_order), "Ordered match");

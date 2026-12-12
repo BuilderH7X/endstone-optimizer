@@ -12,6 +12,7 @@ These comparisons measure the same ordered per-dimension actor IDs through both 
 | 100, empty-result query load | 5 | 20.80 | 45.60 | 0 |
 | 250, large-result query load | 7 | 38.70 | 78.80 | 0 |
 | 500, idle actors | 9 | 60.10 | 132.30 | 0 |
+| 1,000, idle actors | 15 | 132.00 | 287.70 | 0 |
 
 The grouping pass at 500 actors measured about **55% less elapsed time** in this short run. The published observer reuses the one-traversal design. This result does not represent a BDS entity-processing or server-wide speedup. Engine module count is zero.
 
@@ -30,14 +31,39 @@ The 240-operation lifecycle run checked position and dynamic property values, re
 
 A stock/Endstone control with 50 actors was also executed. Stock returned 145,800 entries from 2,916 calls, and Endstone returned 145,200 from 2,904 calls. Both returned 50 per call. The stock harness has no MSPT sampler. Endstone sampled 2.713 MSPT at 20 TPS. Matching results per call support the intended fixture behavior, while the measured operation totals differ.
 
+## Isolated fixed-work controls
+
+Each case completed 2,880 calls. The query pack resolved its Overworld reference once when starting the workload. Empty-result tests returned zero and had checksum zero even as population increased.
+
+| Query | Last sampled actors | Returned results | Sampled MSPT | CPU % | RSS MiB | Binding delta weight |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Empty result, no spawned chickens | 2 | 0 | 1.258 | 2.48 | 608.8 | 2,095.69 ms |
+| Empty result, 100 spawned chickens | 101 | 0 | 3.072 | 6.92 | 608.5 | 2,101.01 ms |
+| Large result, 100 spawned chickens | 100 | 288,000 | 2.772 | 11.63 | 610.6 | 171.57 ms |
+
+The script exporter assigned 2,880 samples to the binding in each run. The weighted deltas moved in the opposite direction from returned result count. This capture format assigns time gaps to sampled frames and cannot isolate the per-call cost of native search, filtering or wrapper construction. A change in candidate population also changes simulation work. The three observations supply no basis for replacing the native query.
+
+The 1,000-actor benchmark stayed at 20 sampled TPS with 38.902 mean MSPT, 80.08% of one logical core and 623.0 MiB mean working set. The highest sampled point was 41.12 MSPT. Population scaling stopped there in this dense fixture. A 2,000-actor run and larger workloads remain untested.
+
 ## AI and obstacle research
 
 | 100 custom actors | Sampled MSPT | CPU % of one core | Mean RSS MiB | Native capture bytes |
 | --- | ---: | ---: | ---: | ---: |
-| Open control | 3.108 | 12.11 | See trial notes | Captured locally |
+| Open control | 3.108 | 12.11 | 621.5 | 51,032 |
 | Floor and barrier | 2.905 | 6.25 | 616.9 | 49,396 |
 
 Both 12-second traces contained deliberate wait frames and allocator-adjacent or unresolved frames. `ZwDelayExecution` was the largest frame in both captures. Neither trace identified a verified AI goal, collision, or pathfinding bottleneck. The obstacle variation cannot establish route equivalence.
+
+## Monitoring-only comparison
+
+One Phase 2 and one Phase 3 run with entity diagnostics off used a 60-second warm-up and 120 seconds of measurement. Both runs began with 250 spawned chickens. The final sampled populations were 250 and 251. The sample windows overlapped separate exploratory trials.
+
+| Plugin | Sampled MSPT | Sampled TPS | CPU % of one core | Mean RSS MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Phase 2 | 5.853 | 20.0 | 12.06 | 589.0 |
+| Phase 3 | 5.868 | 20.0 | 13.82 | 589.7 |
+
+This control confirms the Phase 3 default path ran at comparable sampled MSPT. The separate process CPU observations and unmatched final population do not establish work equivalence or an overhead delta.
 
 ## Verification scope
 

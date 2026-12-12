@@ -35,4 +35,14 @@ struct EntityValidation {
 nlohmann::json module_status(bool entity_enabled, bool shadow, const EntityValidation &validation);
 bool verified_binary(std::string_view sha256, bool windows);
 
+struct HookClaim {
+    std::string_view target;
+    std::string_view owner;
+};
+enum class ActivationBlock { None, NoImplementation, UnverifiedBinary, MissingDependency, UnverifiedTarget, Conflict };
+ActivationBlock check_activation(std::string_view module, bool implementation, bool identity_verified,
+                                 bool dependencies_ready, std::string_view verified_target,
+                                 std::span<const HookClaim> claims);
+std::string_view activation_reason(ActivationBlock block);
+
 } // namespace eo

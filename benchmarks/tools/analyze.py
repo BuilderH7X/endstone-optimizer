@@ -205,9 +205,19 @@ def html(report):
     incident = observed.get("incidents", [])
     times = table(("Timestamp UTC ms", "Trigger", "Observation"),
                   [(r.get("timestamp_ms"), r.get("trigger"), r.get("mspt")) for r in incident])
+    entity_samples = observed.get("entity_observations", [])
     entity_rows = table(("Uptime s", "Loaded actors", "Processed", "Peak per cell", "Single scan µs", "Repeated scans µs"),
         [(row.get("uptime_s"), row.get("loaded_entities"), row.get("processed"), (row.get("density") or {}).get("highest_count"),
-          row.get("single_scan_us"), row.get("repeated_scan_us")) for row in observed.get("entity_observations", [])])
+          row.get("single_scan_us"), row.get("repeated_scan_us")) for row in entity_samples])
+    population = [row.get("loaded_entities") for row in entity_samples]
+    entity_chart = ""
+    if population and all(type(value) is int and 0 <= value <= 1e9 for value in population):
+        scale = max(population) or 1
+        points = " ".join(f"{16 + i * 568 / max(1, len(population) - 1):.2f},{120 - value * 106 / scale:.2f}"
+                          for i, value in enumerate(population))
+        entity_chart = (f'<p>Loaded actors per observation · scale 0–{scale}</p>'
+                        '<svg viewBox="0 0 600 130" role="img" aria-label="Loaded actor population">'
+                        f'<polyline points="{points}"/></svg>')
     module_status = observed.get("optimization") or {}
     modules = table(("Module", "State", "Scope / reason"),
                     [(row.get("id"), row.get("state"), row.get("reason", row.get("scope")))
@@ -246,7 +256,7 @@ padding:6px;margin:3px} pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <canvas id="graph" aria-label="Sample-weight flame graph"></canvas><p id="details">Choose a frame to zoom.</p></section>
 """ + "".join(visuals) + f"""<section><h2>Add-on inventory</h2>{packs}{add_ons}</section>
 <section><h2>Incident timeline</h2>{times}</section>
-<section><h2>Entity observations</h2>{entity_rows}<p>Density is observed occupancy. Spatial coordinates are omitted.</p></section>
+<section><h2>Entity observations</h2>{entity_chart}{entity_rows}<p>Density is observed occupancy. Spatial coordinates are omitted.</p></section>
 <section><h2>Optimization capabilities</h2>{modules}<pre>{validation}</pre></section>
 <section><h2>Benchmark workload counters</h2>{workload_table}</section>
 <section><h2>Compatibility and benchmark context</h2><pre>{escape(json.dumps(compatibility, indent=2))}</pre>

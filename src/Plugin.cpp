@@ -180,7 +180,8 @@ public:
                 }
                 send("Unknown module. Run /eo optimize modules.");
             } else if (args[1] == "enable" || args[1] == "disable") {
-                send("No engine module has a verified activation path. Manage entity observation through config.json.");
+                send(std::format("Engine activation unavailable: {}. Manage entity observation through config.json.",
+                                 state.at("engine_activation_gate").get<std::string>()));
             } else if (args[1] == "validation" || args[1] == "conflicts") {
                 send(state.at(args[1] == "validation" ? "validation" : "native_hook_conflicts").dump());
             } else {
@@ -221,6 +222,7 @@ private:
         result["configuration"]["snapshot_limit"] = config_.entity_limit;
         result["configuration"]["interval_seconds"] = config_.entity_interval_seconds;
         result["optimized_engine_operations"] = nullptr;
+        result["entity_snapshots_overwritten"] = entity_history_dropped_;
         return result;
     }
 
@@ -302,7 +304,10 @@ private:
                 {"observation_us", grouped_us}, {"repeated_scan_us", reference_us ? nlohmann::json(*reference_us) : nullptr},
                 {"single_scan_us", single_scan_us ? nlohmann::json(*single_scan_us) : nullptr},
                 {"engine_query_count", nullptr}, {"collision_checks", nullptr}, {"ai_goals", nullptr}};
-            if (entity_history_.size() == 120) entity_history_.pop_front();
+            if (entity_history_.size() == 120) {
+                entity_history_.pop_front();
+                ++entity_history_dropped_;
+            }
             entity_history_.push_back(std::move(entry));
         } catch (const std::exception &) {
             entity_validation_.faulted = true;
@@ -361,6 +366,7 @@ private:
         task_ = std::move(replacement);
         history_ = std::move(next);
         entity_history_.clear();
+        entity_history_dropped_ = 0;
         entity_validation_ = {};
         next_entity_sample_ = 0;
         incidents_ = IncidentDetector(config.spike_mspt, config.slow_mspt, config.consecutive_slow, config.incident_cooldown);
@@ -485,6 +491,7 @@ private:
     std::deque<nlohmann::json> entity_history_;
     EntityValidation entity_validation_;
     double next_entity_sample_{};
+    std::uint64_t entity_history_dropped_{};
     IncidentDetector incidents_;
     Benchmark benchmark_;
     ReportWorker worker_;

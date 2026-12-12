@@ -26,6 +26,10 @@ SCENARIOS = json.loads((ROOT / "scenarios/phase1.json").read_text())
 SCENARIOS.update(json.loads((ROOT / "scenarios/phase2.json").read_text()))
 SCENARIOS.update(json.loads((ROOT / "scenarios/phase3.json").read_text()))
 OPTIMIZER = ("C", "D", "E", "F", "G")
+PINNED_BDS = {
+    "nt": ("53624742", "1dd638ca380b1f30156a814e7bf568932f04f977b504601817961f782609dc4e"),
+    "posix": ("53624744", "ae606d06f9803b4e56b6af7ae15fdc149736fb27096221a0ec082881e897b067"),
+}
 STATUS = re.compile(r"Current TPS: ([\d.]+) .*? MSPT: ([\d.]+)ms")
 MARKER = re.compile(r"EO_BENCH (\w+) (started|marked|stopped|expired) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)")
 DIMENSION = re.compile(r'- Dimension "([^"]+)": (\d+) loaded chunks, (\d+) entities')
@@ -268,6 +272,10 @@ def measure(server, process, variant, seconds, interval, trigger=None, complete=
 
 def trial(options, directory, variant, scenario, port):
     executable = "bedrock_server.exe" if os.name == "nt" else "bedrock_server"
+    expected_build, expected_digest = PINNED_BDS[os.name]
+    runtime_digest = sha256(options.runtime / executable)
+    if runtime_digest != expected_digest:
+        raise ValueError("Benchmark runtime executable differs from the pinned BDS binary")
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.bind(("0.0.0.0", port))
     folder = directory / "server"
@@ -283,6 +291,8 @@ def trial(options, directory, variant, scenario, port):
     try:
         runtime = server.wait(r"Version: (1\.26\.65\.1)\b", timeout=120).group(1)
         build = server.wait(r"Build ID: (\d+)").group(1)
+        if build != expected_build:
+            raise RuntimeError("Running BDS build differs from the pinned benchmark build")
         server.wait(r"Server started\.", timeout=120)
         startup = time.monotonic() - t0
         server.bedrock = bedrock_process(server, folder / executable)
@@ -402,7 +412,7 @@ def trial(options, directory, variant, scenario, port):
                     observed_dimensions[matched[1]] = {"loaded_chunks": int(matched[2]), "entities": int(matched[3])}
     result = {
         "variant": variant, "scenario": options.scenario, "bedrock": runtime, "build_id": build,
-        "bedrock_sha256": sha256(folder / executable), "startup_s": startup, **shutdown,
+        "bedrock_sha256": runtime_digest, "startup_s": startup, **shutdown,
         "endstone": importlib.metadata.version("endstone") if variant != "A" else None,
         "optimizer": report["plugin"] if report else None,
         "optimizer_sha256": sha256(((options.phase2_plugin or options.phase1_plugin) if variant == "C" else None) or options.plugin) if variant in OPTIMIZER else None,

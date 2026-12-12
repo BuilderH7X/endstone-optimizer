@@ -81,9 +81,35 @@ bool verified_binary(std::string_view sha256, bool windows) {
         : "ae606d06f9803b4e56b6af7ae15fdc149736fb27096221a0ec082881e897b067");
 }
 
+ActivationBlock check_activation(std::string_view module, bool implementation, bool identity_verified,
+                                 bool dependencies_ready, std::string_view verified_target,
+                                 std::span<const HookClaim> claims) {
+    if (!implementation) return ActivationBlock::NoImplementation;
+    if (!identity_verified) return ActivationBlock::UnverifiedBinary;
+    if (!dependencies_ready) return ActivationBlock::MissingDependency;
+    if (verified_target.empty()) return ActivationBlock::UnverifiedTarget;
+    for (const auto &claim : claims) {
+        if (claim.target == verified_target && claim.owner != module) return ActivationBlock::Conflict;
+    }
+    return ActivationBlock::None;
+}
+
+std::string_view activation_reason(ActivationBlock block) {
+    switch (block) {
+    case ActivationBlock::None: return "eligible";
+    case ActivationBlock::NoImplementation: return "no verified implementation";
+    case ActivationBlock::UnverifiedBinary: return "binary identity could not be verified";
+    case ActivationBlock::MissingDependency: return "required capability or dependency unavailable";
+    case ActivationBlock::UnverifiedTarget: return "target identity could not be verified";
+    case ActivationBlock::Conflict: return "target is owned by another module";
+    }
+    return "unknown activation status";
+}
+
 nlohmann::json module_status(bool entity_enabled, bool shadow, const EntityValidation &validation) {
     return {{"schema_version", 1}, {"active_engine_modules", 0},
         {"native_hook_conflicts", {{"owned_targets", 0}, {"third_party_detection", nullptr}}},
+        {"engine_activation_gate", activation_reason(check_activation({}, false, false, false, {}, {}))},
         {"configuration", {{"entity_observation", entity_enabled}, {"shadow_validation", shadow}}},
         {"validation", validation.report()},
         {"modules", nlohmann::json::array({
