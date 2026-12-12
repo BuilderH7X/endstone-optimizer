@@ -1,8 +1,9 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "general": {"enabled": true, "profile": "safe", "debug": false},
   "telemetry": {"enabled": true, "sample_interval_ticks": 20, "history_capacity": 3600},
   "diagnostics": {"enabled": true, "level": "info", "slow_sample_threshold_ms": 50.0, "overhead_threshold_us": 1000.0},
   "benchmark": {"enabled": false},
-  "analysis": {"extended_resources": false, "incidents": false, "spike_mspt": 100, "consecutive_slow": 3, "incident_cooldown_seconds": 30}
+  "analysis": {"extended_resources": false, "incidents": false, "spike_mspt": 100, "consecutive_slow": 3, "incident_cooldown_seconds": 30},
+  "entity_analysis": {"enabled": false, "shadow_validation": false, "interval_seconds": 30, "max_entities": 2048}
 }

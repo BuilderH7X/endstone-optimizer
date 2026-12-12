@@ -1,10 +1,12 @@
 #include "optimizer/Analysis.hpp"
+#include "optimizer/EntityAnalysis.hpp"
 
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <random>
 #include <stdexcept>
 
 void check(bool ok, const char *message) {
@@ -28,12 +30,53 @@ int main() try {
     auto config = Config::load(config_file);
     check(config.telemetry && config.enabled && !config.benchmark && config.interval == 20, "Safe defaults");
     auto doc = Config::defaults();
-    check(doc["schema_version"] == 2 && !config.extended_resources && !config.incidents, "Version 2 defaults");
+    check(doc["schema_version"] == 3 && !config.extended_resources && !config.incidents && !config.entity_observation,
+          "Version 3 defaults");
     auto legacy = doc;
     legacy["schema_version"] = 1;
     legacy["telemetry"]["sample_interval_ticks"] = 18;
     legacy["analysis"]["extended_resources"] = true;
     check(Config::parse(legacy).interval == 18 && !Config::parse(legacy).extended_resources, "Version 1 migration");
+    auto phase2 = doc;
+    phase2["schema_version"] = 2;
+    phase2["entity_analysis"]["enabled"] = true;
+    check(!Config::parse(phase2).entity_observation, "Version 2 retains opt-out");
+    auto entity_config = doc;
+    entity_config["entity_analysis"]["enabled"] = true;
+    check(Config::parse(entity_config).entity_observation, "Entity observation opt-in");
+    entity_config["entity_analysis"]["max_entities"] = 8193;
+    rejects([&] { Config::parse(entity_config); });
+    check(!verified_binary("unknown", true), "Unknown BDS identity rejected");
+    check(verified_binary("1dd638ca380b1f30156a814e7bf568932f04f977b504601817961f782609dc4e", true),
+          "Pinned Windows identity");
+    EntityValidation validation;
+    std::vector<std::size_t> first_order{3, 1}, changed_order{1, 3}, changed_membership{2, 3};
+    check(validation.compare(first_order, first_order), "Ordered match");
+    check(!validation.compare(first_order, changed_order) && validation.reordered == 1, "Detect order change");
+    check(!validation.compare(first_order, changed_membership) && validation.missing == 1 &&
+          validation.unexpected == 1 && validation.faulted, "Detect membership change and fault");
+    check(module_status(true, true, validation)["active_engine_modules"] == 0, "No engine activation");
+    std::vector<EntityPoint> fixture = {{0, 0, -16, 0}, {1, 0, 0, 0}, {2, 1, 0, 0}, {3, 0, 16, 0}};
+    check(research_radius_query(fixture, {0, 0, 0, 0}, 16, true).positions ==
+          std::vector<std::size_t>{0, 1, 3}, "Cell boundaries, dimension and stable order");
+    fixture[1] = {1, 1, -32, 0};
+    fixture.erase(fixture.begin());
+    fixture.push_back({4, 0, 0, 0});
+    check(research_radius_query(fixture, {0, 0, 0, 0}, 16, true).positions ==
+          std::vector<std::size_t>{2, 3}, "Move, transfer, removal and spawn in a new snapshot");
+    std::mt19937 generator(12);
+    std::uniform_int_distribution<int> position(-256, 256);
+    for (std::uint64_t i = 0; i < 1000; ++i)
+        fixture.push_back({i + 10, static_cast<int>(i % 3), double(position(generator)), double(position(generator))});
+    for (int trial = 0; trial < 150; ++trial) {
+        const EntityPoint centre{0, trial % 3, double(position(generator)), double(position(generator))};
+        check(research_radius_query(fixture, centre, trial % 80, true).positions ==
+              research_radius_query(fixture, centre, trial % 80, false).positions, "Random ordered grid equivalence");
+    }
+    fixture.resize(8193);
+    check(research_radius_query(fixture, {0, 0, 0, 0}, 20, true).candidates == 0, "Grid input limit");
+    check(!valid_command({"optimize", "info", "ai", "extra"}) && valid_command({"optimize", "info", "ai"}),
+          "Optimization command argument bounds");
     auto advanced = doc;
     advanced["analysis"]["incidents"] = true;
     check(Config::parse(advanced).incidents, "Incident configuration");

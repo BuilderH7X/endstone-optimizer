@@ -55,19 +55,21 @@ json stats_json(const Stats &s) {
 } // namespace
 
 json Config::defaults() {
-    return {{"schema_version", 2}, {"general", {{"enabled", true}, {"profile", "safe"}, {"debug", false}}},
+    return {{"schema_version", 3}, {"general", {{"enabled", true}, {"profile", "safe"}, {"debug", false}}},
         {"telemetry", {{"enabled", true}, {"sample_interval_ticks", 20}, {"history_capacity", 3600}}},
         {"diagnostics", {{"enabled", true}, {"level", "info"}, {"slow_sample_threshold_ms", 50.0},
                          {"overhead_threshold_us", 1000.0}}},
         {"benchmark", {{"enabled", false}}},
         {"analysis", {{"extended_resources", false}, {"incidents", false}, {"spike_mspt", 100.0},
-                      {"consecutive_slow", 3}, {"incident_cooldown_seconds", 30}}}};
+                      {"consecutive_slow", 3}, {"incident_cooldown_seconds", 30}}},
+        {"entity_analysis", {{"enabled", false}, {"shadow_validation", false}, {"interval_seconds", 30},
+                             {"max_entities", 2048}}}};
 }
 
 Config Config::parse(const json &root) {
     if (!root.is_object()) throw std::runtime_error("Expected configuration object");
     const auto schema = value(root, "schema_version", 0);
-    if (schema != 1 && schema != 2) throw std::runtime_error("Expected configuration schema_version 1 or 2");
+    if (schema < 1 || schema > 3) throw std::runtime_error("Expected configuration schema_version 1, 2 or 3");
     Config c;
     const auto &general = section(root, "general");
     const auto &telemetry = section(root, "telemetry");
@@ -87,7 +89,7 @@ Config Config::parse(const json &root) {
     c.slow_mspt = value(diagnostics, "slow_sample_threshold_ms", c.slow_mspt);
     c.overhead_us = value(diagnostics, "overhead_threshold_us", c.overhead_us);
     c.benchmark = value(benchmark, "enabled", c.benchmark);
-    if (schema == 2) {
+    if (schema >= 2) {
         const auto &analysis = section(root, "analysis");
         c.extended_resources = value(analysis, "extended_resources", c.extended_resources);
         c.incidents = value(analysis, "incidents", c.incidents);
@@ -97,6 +99,15 @@ Config Config::parse(const json &root) {
         range(c.spike_mspt, 1, 60000, "spike_mspt");
         range(c.consecutive_slow, 1, 60, "consecutive_slow");
         range(c.incident_cooldown, 1, 3600, "incident_cooldown_seconds");
+    }
+    if (schema >= 3) {
+        const auto &entity = section(root, "entity_analysis");
+        c.entity_observation = value(entity, "enabled", c.entity_observation);
+        c.entity_shadow = value(entity, "shadow_validation", c.entity_shadow);
+        c.entity_interval_seconds = value(entity, "interval_seconds", c.entity_interval_seconds);
+        c.entity_limit = value(entity, "max_entities", c.entity_limit);
+        range(c.entity_interval_seconds, 5, 3600, "entity interval_seconds");
+        range(c.entity_limit, 1, 8192, "entity max_entities");
     }
     range(c.interval, 1, 1200, "sample_interval_ticks");
     range(c.capacity, 16, 36000, "history_capacity");
@@ -182,11 +193,21 @@ Number reading(double value) { return std::isfinite(value) && value >= 0 ? Numbe
 bool allowed(bool admin_action, bool operator_permission) { return !admin_action || operator_permission; }
 bool valid_command(const std::vector<std::string> &args) {
     if (args.empty()) return true;
+    if (args.size() == 3)
+        return args[0] == "optimize" && (args[1] == "info" || args[1] == "enable" || args[1] == "disable");
     if (args.size() == 2) {
         if (args[0] == "benchmark") return args[1] == "start" || args[1] == "stop" || args[1] == "status";
         if (args[0] == "debug") return args[1] == "on" || args[1] == "off";
         if (args[0] == "ticks") return args[1] == "histogram";
-        if (args[0] == "report") return args[1] == "html";
+        if (args[0] == "report") return args[1] == "html" || args[1] == "optimization";
+        if (args[0] == "entities")
+            return args[1] == "stats" || args[1] == "types" || args[1] == "dimensions" ||
+                   args[1] == "density" || args[1] == "queries" || args[1] == "hotspots";
+        if (args[0] == "optimize")
+            return args[1] == "status" || args[1] == "modules" || args[1] == "conflicts" ||
+                   args[1] == "validation" || args[1] == "diagnostics";
+        if (args[0] == "ai") return args[1] == "stats" || args[1] == "hotspots";
+        if (args[0] == "collision" || args[0] == "pathfinding" || args[0] == "cache") return args[1] == "stats";
         if (args[0] == "profile") return args[1] == "status";
         if (args[0] == "hotspots") return args[1] == "native" || args[1] == "scripts";
         return false;

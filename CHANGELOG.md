@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Opt-in loaded actor diagnostics, one-pass grouping and ordered comparisons against per-dimension SDK enumeration.
+- Local module capability reports, additional entity query scenarios, and a bounded immutable spatial-query research fixture.
+- Engine entity, collision, AI and pathfinding optimizations are unavailable.
+
 ## 0.2.0
 
 - Sampled MSPT windows, bounded incidents, opt-in process metrics and offline HTML telemetry exports.

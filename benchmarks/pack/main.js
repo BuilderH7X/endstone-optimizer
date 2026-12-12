@@ -34,6 +34,24 @@ function emit(phase) {
 
 function perform() {
     switch (mode) {
+    case "query-empty-result":
+    case "query-radius":
+    case "query-box":
+    case "query-moving-centre":
+    case "query-large-result": {
+        const dimension = dimensionReference;
+        const offset = mode === "query-moving-centre" ? (sequence++ % 5 - 2) * 16 : 0;
+        const location = { x: offset, y: 72, z: 0 };
+        const query = mode === "query-empty-result" ? { type: "minecraft:player" } :
+            mode === "query-large-result" ? { type: "minecraft:chicken" } :
+            mode === "query-box" ? { location: { x: -16, y: -64, z: -16 }, volume: { x: 32, y: 384, z: 32 },
+                                    type: "minecraft:chicken" } :
+            { location, maxDistance: 32, type: "minecraft:chicken" };
+        const batch = dimension.getEntities(query);
+        results += batch.length;
+        checksum = (Math.imul(checksum, 31) + batch.length) >>> 0;
+        break;
+    }
     case "dimension-repeated":
     case "dimension-reused":
     case "dimension-multi": {
@@ -116,7 +134,8 @@ system.afterEvents.scriptEventReceive.subscribe(({ id, message, sourceType }) =>
         const limit = mode === "custom-entity-ai" ? 250 : 64;
         if (!Number.isInteger(requestedWeight) || requestedWeight < 1 || requestedWeight > limit ||
             !Number.isInteger(duration) || duration < 1 || duration > 12000) return;
-        if (mode === "dimension-reused") dimensionReference = world.getDimension("overworld");
+        if (mode === "dimension-reused" || mode.startsWith("query-"))
+            dimensionReference = world.getDimension("overworld");
         weight = requestedWeight;
         remaining = duration;
         calls = results = failures = checksum = sequence = 0;

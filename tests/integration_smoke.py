@@ -27,7 +27,7 @@ def main():
     parser.add_argument("--port", type=int, default=31800)
     parser.add_argument("--script-profile", action="store_true")
     parser.add_argument("--provision", action="store_true", help="Provision BDS with the pinned official Endstone launcher")
-    parser.add_argument("--version", default="0.2.0")
+    parser.add_argument("--version", default="0.3.0")
     parser.add_argument("--spark", type=Path)
     args = parser.parse_args()
     args.out = args.out.resolve()
@@ -50,7 +50,7 @@ def main():
     _, packs = stage(SimpleNamespace(runtime=args.runtime, plugin=args.plugin.resolve(strict=True),
                      seed=4310926, world_template=None, packs=1, duration=10,
                      extended=True, incidents=True, monitoring_off=False), folder,
-                     "D" if args.version == "0.2.0" else "C",
+                     "D" if args.version != "0.1.0" else "C",
                      {"mode": "script-computation"}, args.port,
                      "bedrock_server.exe" if os.name == "nt" else "bedrock_server")
 
@@ -62,9 +62,11 @@ def main():
         (spark / "config.toml").write_text("backgroundProfiler = false\nallocationRateMetrics = false\n")
     cfg = folder / "plugins/optimizer/config.json"
     channel = packs[0]["channel"]
-    if args.version == "0.2.0":
+    if args.version != "0.1.0":
         config = json.loads(cfg.read_text())
         config["analysis"].update(extended_resources=True, incidents=True, spike_mspt=1)
+        if args.version == "0.3.0":
+            config["entity_analysis"].update(enabled=True, shadow_validation=True, interval_seconds=5)
         cfg.write_text(json.dumps(config), encoding="utf-8")
     for index in (1, 2):
         server = start(folder, args.out, index)
@@ -79,6 +81,9 @@ def main():
             server.request("eo compatibility", r"Windows x86-64 \| Supported" if os.name == "nt"
                            else r"Linux x86-64 \| Partially supported")
             server.request("eo modules", "network v0.1.0: unavailable")
+            if args.version == "0.3.0":
+                server.request("eo optimize modules", "snapshot-grid.*research_only")
+                server.request("eo optimize info entity-query", "No verified interception")
             server.request("eo invalid", "Invalid arguments")
             server.request("eo debug on", "Verbose diagnostics enabled")
             server.request("eo debug off", "Verbose diagnostics disabled")
@@ -107,9 +112,14 @@ def main():
             server.request("eo benchmark stop", "Report queued:")
             report = server.wait(r"Report ready: (benchmark-[\d-]+)").group(1)
             document = json.loads((cfg.parent / "reports" / report / "report.json").read_text())
+            if args.version == "0.3.0":
+                state = document["optimization"]
+                if not document["entity_observations"] or state["active_engine_modules"] or not state["validation"]["matched"]:
+                    raise RuntimeError("Missing entity observation or shadow-validation evidence")
+                server.request("eo entities stats", "Sampled loaded actors")
             if not document["samples"] or document["individual_ticks"] is not None:
                 raise RuntimeError("Unexpected native report contents")
-            if args.version == "0.2.0":
+            if args.version != "0.1.0":
                 server.request("eo ticks", "Completed-tick series unavailable")
                 server.request("eo profile status", "Ordinary telemetry|Spark enabled|Spark unavailable")
                 server.request("eo memory", "Process working set bytes")

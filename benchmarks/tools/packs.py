@@ -8,7 +8,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MODES = ("entity-query", "script-computation", "custom-entity-ai",
          "block-query", "scheduler-stress", "mixed-workload",
-         "dimension-repeated", "dimension-reused", "dimension-multi")
+         "dimension-repeated", "dimension-reused", "dimension-multi",
+         "query-empty-result", "query-radius", "query-box", "query-moving-centre", "query-large-result",
+         "entity-lifecycle")
 NAMESPACE = uuid.UUID("182825c6-6ab1-499a-8e2d-84cf9d787370")
 SCRIPT_API = "2.11.0"
 
@@ -37,9 +39,9 @@ def generate(mode, index, destination):
         "scripts/config.js": f"export const mode = {json.dumps(mode)};\n"
                              f"export const channel = {json.dumps(channel)};\n"
                              f"export const entityType = {json.dumps(entity)};",
-        "scripts/main.js": (ROOT / "pack/main.js").read_text(encoding="utf-8"),
+        "scripts/main.js": (ROOT / "pack" / ("lifecycle.js" if mode == "entity-lifecycle" else "main.js")).read_text(encoding="utf-8"),
     }
-    if mode in ("custom-entity-ai", "mixed-workload"):
+    if mode in ("custom-entity-ai", "mixed-workload", "entity-lifecycle"):
         components = {
             "minecraft:type_family": {"family": ["eobench"]},
             "minecraft:health": {"value": 20, "max": 20},

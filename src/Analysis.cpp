@@ -121,7 +121,18 @@ table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.5em;bor
             << "</td><td>" << window.at("max") << "</td></tr>";
     out << "</table></section><section><h2>Sampled incidents</h2><p>"
         << report.value("incidents", json::array()).size()
-        << " retained triggers. Structured context is included in report.json.</p></section></main></html>";
+        << " retained triggers. Structured context is included in report.json.</p></section>";
+    if (report.contains("entity_observations")) {
+        out << "<section><h2>Loaded actor observations</h2><table><tr><th>Uptime s</th><th>Loaded</th>"
+               "<th>Processed</th><th>Peak per cell</th><th>One traversal (us)</th><th>Repeated traversals (us)</th></tr>";
+        for (const auto &entry : report.at("entity_observations")) {
+            out << "<tr><td>" << entry.at("uptime_s") << "</td><td>" << entry.at("loaded_entities")
+                << "</td><td>" << entry.at("processed") << "</td><td>" << entry.at("density").at("highest_count")
+                << "</td><td>" << entry.at("single_scan_us") << "</td><td>" << entry.at("repeated_scan_us") << "</td></tr>";
+        }
+        out << "</table><p>Density counts observed actors in horizontal cells. Active engine modules: 0.</p></section>";
+    }
+    out << "</main></html>";
     return out.str();
 }
 } // namespace eo

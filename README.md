@@ -2,7 +2,7 @@
 
 **More add-ons. Less lag.**
 
-Endstone Optimizer is an independent C++20 plugin for Minecraft Bedrock Dedicated Server and Endstone. Version 0.2.0 adds sampled lag diagnostics, local profiler analysis, add-on inventory, flame graphs and reproducible performance experiments. Engine optimization remains disabled.
+Endstone Optimizer is an independent C++20 plugin for Minecraft Bedrock Dedicated Server and Endstone. Version 0.3.0 adds opt-in entity observation, ordered shadow validation and matched entity query benchmarks. Phase 2 local profiling and flame graphs remain available. Engine optimization modules are unavailable.
 
 ## Install
 
@@ -29,17 +29,17 @@ On Linux use the `linux-clang` preset and `build/linux`. Python 3.11+ enables th
 | Access | Commands |
 | --- | --- |
 | `endstoneoptimizer.read` (default everyone) | `/eo help`, `status`, `version`, `tps`, `stats`, `modules`, `compatibility`, `ticks [histogram]`, `memory`, `threads` |
-| `endstoneoptimizer.admin` (default operator) | `/eo benchmark start`, `stop`, `status`, `/eo report [html]`, `/eo profile status`, `/eo spikes`, `/eo hotspots`, `/eo addons`, `/eo debug on\|off`, `/eo reload` |
+| `endstoneoptimizer.admin` (default operator) | `/eo benchmark start`, `stop`, `status`, `/eo report [html]`, `/eo profile status`, `/eo spikes`, `/eo hotspots`, `/eo addons`, `/eo optimize status`, `/eo entities stats`, `/eo report optimization`, `/eo debug on\|off`, `/eo reload` |
 
 Commands shown after the first entry on each row use the `/eo` prefix. The console omits the leading slash. To opt into recording, set `benchmark.enabled` to `true` and reload. Reports appear under `plugins/optimizer/reports/` as CSV, JSON, and Markdown. History is bounded and exports omit player names and addresses. The report identifies individual tick statistics as unavailable.
 
 ## Benchmark
 
-See the [Phase 1 baseline](docs/benchmarks/phase1-baseline.md), [Phase 2 results](docs/benchmarks/phase2-results.md) and [original workload packs](benchmarks/packs/README.md). Keep benchmark packs and their test worlds isolated. Monitoring overhead is reported in microseconds per sampled callback. Server CPU is reported as a percentage of one logical core.
+See the [Phase 1 baseline](docs/benchmarks/phase1-baseline.md), [Phase 3 results](docs/benchmarks/phase3-results.md) and [original workload packs](benchmarks/packs/README.md). Keep benchmark packs and their test worlds isolated. Monitoring overhead is reported in microseconds per sampled callback. Server CPU is reported as a percentage of one logical core.
 
 ## Development
 
-[Phase 2 architecture](docs/phase2.md) · [Profiling](docs/profiling.md) · [Reports](docs/reports.md) · [Phase 1 design and verification](docs/phase1.md)
+[Phase 3 architecture](docs/phase3.md) · [Module status](docs/optimization-modules.md) · [Phase 2 architecture](docs/phase2.md) · [Profiling](docs/profiling.md) · [Reports](docs/reports.md) · [Phase 1 design and verification](docs/phase1.md)
 
 Future phases cover entity and AI processing, scripting, chunks, scheduling, memory and networking, compatibility, large workloads, and release engineering. See [contributing](CONTRIBUTING.md) for acceptance criteria and [security](SECURITY.md) for reporting.
 

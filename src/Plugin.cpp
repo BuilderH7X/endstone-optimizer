@@ -1,10 +1,15 @@
 #include "optimizer/Analysis.hpp"
+#include "optimizer/EntityAnalysis.hpp"
 
+#include <endstone/level/dimension.h>
 #include <endstone/plugin/plugin.h>
 #include <endstone/plugin/plugin_manager.h>
 #include <endstone/scheduler/scheduler.h>
 #include <endstone/scheduler/task.h>
+#include <cmath>
+#include <deque>
 #include <format>
+#include <unordered_map>
 #include <thread>
 
 namespace {
@@ -82,7 +87,8 @@ public:
         }
         const auto action = args.empty() ? std::string_view("help") : std::string_view(args[0]);
         const bool admin = action == "benchmark" || action == "debug" || action == "report" || action == "reload" ||
-                           action == "profile" || action == "spikes" || action == "addons" || action == "hotspots";
+                           action == "profile" || action == "spikes" || action == "addons" || action == "hotspots" ||
+                           action == "optimize" || action == "entities";
         if (!allowed(admin, sender.hasPermission(admin_permission))) {
             send("You do not have permission to run this action.");
             return true;
@@ -91,7 +97,8 @@ public:
         if (action == "help") {
             send("/eo help | status | version | tps | stats | modules | compatibility | ticks [histogram] | memory");
             if (sender.hasPermission(admin_permission))
-                send("/eo benchmark start|stop|status | report [html] | debug on|off | reload | profile status | spikes | hotspots | addons");
+                send("/eo benchmark start|stop|status | report [html|optimization] | debug on|off | reload | profile status | spikes | hotspots | addons");
+            if (sender.hasPermission(admin_permission)) send("/eo optimize status|modules|validation|conflicts | entities stats|types|dimensions|density");
         } else if (action == "compatibility") {
             send(compatibility());
             send("Exact binary identity unavailable through the SDK. Native hook eligibility disabled.");
@@ -146,8 +153,44 @@ public:
             send("The official script profiler and offline analyzer are documented in docs/profiling.md.");
         } else if (action == "hotspots" || action == "addons") {
             send("Import local profiles and inventory with benchmarks/tools/analyze.py. See docs/profiling.md.");
+        } else if (action == "entities") {
+            if (args[1] == "hotspots" || args[1] == "queries") {
+                send("Use the isolated benchmark runner for query counters and the offline profile analyzer for hotspots.");
+            } else if (entity_history_.empty()) {
+                send("Entity observations unavailable. Enable entity_analysis.enabled and reload.");
+            } else {
+                const auto &entry = entity_history_.back();
+                const auto *field = args[1] == "types" ? "types" : args[1] == "dimensions" ? "dimensions" :
+                                    args[1] == "density" ? "density" : "loaded_entities";
+                const auto line = entry.contains(field) ? entry.at(field).dump() : std::string("unavailable");
+                const auto prefix = entry.value("complete", false) ? "Sampled loaded actors" : "Partial actor observation";
+                send(std::format("{} | {} | {}", prefix, field, line.substr(0, 360)));
+            }
+        } else if (action == "optimize") {
+            const auto state = optimization_report();
+            if (args[1] == "modules") {
+                for (const auto &module : state["modules"])
+                    send(std::format("{} | {}", module["id"].get<std::string>(), module["state"].get<std::string>()));
+            } else if (args[1] == "info") {
+                for (const auto &module : state["modules"]) {
+                    if (module["id"] == args[2]) {
+                        send(module.dump());
+                        return true;
+                    }
+                }
+                send("Unknown module. Run /eo optimize modules.");
+            } else if (args[1] == "enable" || args[1] == "disable") {
+                send("No engine module has a verified activation path. Manage entity observation through config.json.");
+            } else if (args[1] == "validation" || args[1] == "conflicts") {
+                send(state.at(args[1] == "validation" ? "validation" : "native_hook_conflicts").dump());
+            } else {
+                send("Active engine modules 0. Use /eo optimize modules or /eo report optimization for the capability record.");
+            }
+        } else if (action == "ai" || action == "collision" || action == "pathfinding" || action == "cache") {
+            send("Verified engine counters unavailable from this SDK. Consult scoped research and local profiles.");
         } else if (action == "report") {
-            send(queue_report(history_, "history", args.size() == 2));
+            send(queue_report(history_, args.size() == 2 && args[1] == "optimization" ? "optimization" : "history",
+                              args.size() == 2));
         } else if (args[1] == "status") {
             send(benchmark_status());
         } else if (args[1] == "start") {
@@ -169,6 +212,104 @@ public:
     }
 
 private:
+    nlohmann::json optimization_report() const {
+        auto result = module_status(config_.enabled && config_.telemetry && config_.entity_observation,
+                                    config_.entity_shadow, entity_validation_);
+        result["optimizer"] = OPTIMIZER_VERSION;
+        result["runtime"] = {{"endstone", endstone_}, {"bedrock", bedrock_}, {"api", api_},
+                             {"compatibility", name(support_)}, {"native_binary_identity", nullptr}};
+        result["configuration"]["snapshot_limit"] = config_.entity_limit;
+        result["configuration"]["interval_seconds"] = config_.entity_interval_seconds;
+        result["optimized_engine_operations"] = nullptr;
+        return result;
+    }
+
+    void observe_entities(const Sample &sample) {
+        if (!config_.entity_observation || entity_validation_.faulted || sample.uptime_s < next_entity_sample_)
+            return;
+        next_entity_sample_ = sample.uptime_s + config_.entity_interval_seconds;
+        const auto begin = Clock::now();
+        try {
+            auto &server = getServer();
+            if (!server.isPrimaryThread()) throw std::runtime_error("Wrong thread for actor scan");
+            auto *level = server.getLevel();
+            if (!level) return;
+            auto actors = level->getActors();
+            const auto actor_limit = std::min(actors.size(), static_cast<std::size_t>(config_.entity_limit));
+            using Counts = std::map<std::string, std::size_t>;
+            Counts dimensions, types;
+            std::map<std::tuple<std::string, int, int>, std::size_t> cells;
+            std::unordered_map<const endstone::Dimension *, std::string> dimension_names;
+            std::size_t custom = 0, vanilla = 0, omitted = 0, peak_cell = 0;
+            for (std::size_t i = 0; i < actor_limit; ++i) {
+                const auto *actor = actors[i];
+                if (!actor) continue;
+                auto *dimension = &actor->getDimension();
+                auto [it, inserted] = dimension_names.try_emplace(dimension);
+                if (inserted) it->second = dimension->getName();
+                ++dimensions[it->second];
+                const auto type = actor->getType().substr(0, 128);
+                if (type.starts_with("minecraft:")) ++vanilla;
+                else if (type.find(':') != std::string::npos) ++custom;
+                if (types.size() < 128 || types.contains(type)) ++types[type];
+                else ++omitted;
+                const auto position = actor->getLocation();
+                const double x = position.getX(), z = position.getZ();
+                if (std::abs(x) <= 32'000'000 && std::abs(z) <= 32'000'000) {
+                    const auto bucket = std::tuple(it->second, static_cast<int>(std::floor(x / 16)),
+                                                    static_cast<int>(std::floor(z / 16)));
+                    peak_cell = std::max(peak_cell, ++cells[bucket]);
+                }
+            }
+            const auto grouped_us = elapsed_us(begin);
+            Number reference_us, single_scan_us;
+            if (config_.entity_shadow && actor_limit == actors.size()) {
+                const auto dimensions_in_world = level->getDimensions();
+                std::unordered_map<const endstone::Dimension *, std::vector<std::size_t>> grouped;
+                std::vector<std::vector<std::size_t>> original(dimensions_in_world.size());
+                const auto single = [&] {
+                    const auto start = Clock::now();
+                    for (const auto *actor : level->getActors())
+                        if (actor) grouped[&actor->getDimension()].push_back(actor->getRuntimeId());
+                    single_scan_us = elapsed_us(start);
+                };
+                const auto repeated = [&] {
+                    const auto start = Clock::now();
+                    for (std::size_t i = 0; i < dimensions_in_world.size(); ++i)
+                        for (const auto *actor : dimensions_in_world[i]->getActors())
+                            if (actor) original[i].push_back(actor->getRuntimeId());
+                    reference_us = elapsed_us(start);
+                };
+                if (entity_validation_.attempts % 2 == 0) {
+                    single();
+                    repeated();
+                } else {
+                    repeated();
+                    single();
+                }
+                for (std::size_t i = 0; i < original.size(); ++i) {
+                    if (!entity_validation_.compare(original[i], grouped[dimensions_in_world[i]])) {
+                        warn("ENTITY-002", "Actor observation validation mismatch; observation paused until reload", begin);
+                        break;
+                    }
+                }
+            }
+            nlohmann::json entry = {{"timestamp_ms", sample.timestamp_ms}, {"uptime_s", sample.uptime_s},
+                {"loaded_entities", actors.size()}, {"processed", actor_limit}, {"complete", actor_limit == actors.size()},
+                {"dimensions", dimensions}, {"types", types}, {"omitted_type_observations", omitted},
+                {"minecraft_namespace", vanilla}, {"other_namespace", custom},
+                {"density", {{"cell_width_blocks", 16}, {"occupied_cells", cells.size()}, {"highest_count", peak_cell}}},
+                {"observation_us", grouped_us}, {"repeated_scan_us", reference_us ? nlohmann::json(*reference_us) : nullptr},
+                {"single_scan_us", single_scan_us ? nlohmann::json(*single_scan_us) : nullptr},
+                {"engine_query_count", nullptr}, {"collision_checks", nullptr}, {"ai_goals", nullptr}};
+            if (entity_history_.size() == 120) entity_history_.pop_front();
+            entity_history_.push_back(std::move(entry));
+        } catch (const std::exception &) {
+            entity_validation_.faulted = true;
+            warn("ENTITY-001", "Actor observation failed; observation paused until reload", begin);
+        }
+    }
+
     bool load_config() {
         try {
             config_ = Config::load(getDataFolder() / "config.json");
@@ -219,6 +360,9 @@ private:
         if (task_) task_->cancel();
         task_ = std::move(replacement);
         history_ = std::move(next);
+        entity_history_.clear();
+        entity_validation_ = {};
+        next_entity_sample_ = 0;
         incidents_ = IncidentDetector(config.spike_mspt, config.slow_mspt, config.consecutive_slow, config.incident_cooldown);
     }
 
@@ -267,6 +411,7 @@ private:
             }
         }
         s.sample_us = elapsed_us(begin);
+        observe_entities(s);
         const auto statistics = Clock::now();
         auto &saved = history_.push(s);
         const auto diagnostics = Clock::now();
@@ -310,7 +455,8 @@ private:
                 {{"schema_version", 1}, {"kind", kind}, {"plugin", OPTIMIZER_VERSION}, {"endstone", endstone_},
                  {"bedrock", bedrock_}, {"api", api_}, {"os", os_name}, {"architecture", architecture},
                  {"interval_ticks", config_.interval}, {"profile", "safe"}, {"native_hooks", false},
-                 {"analysis_schema_version", 2}, {"incidents", incidents_.records()}},
+                 {"analysis_schema_version", 2}, {"incidents", incidents_.records()},
+                 {"optimization", optimization_report()}, {"entity_observations", entity_history_}},
                  history.copy(), history.dropped(), history.storage_bytes(), html});
         } catch (const std::exception &) {
             getLogger().error("[BENCHMARK-005] Could not schedule report export");
@@ -336,6 +482,9 @@ private:
     unsigned reports_{};
     RateLimit limiter_;
     History history_{16};
+    std::deque<nlohmann::json> entity_history_;
+    EntityValidation entity_validation_;
+    double next_entity_sample_{};
     IncidentDetector incidents_;
     Benchmark benchmark_;
     ReportWorker worker_;
@@ -351,7 +500,7 @@ ENDSTONE_PLUGIN("optimizer", OPTIMIZER_VERSION, Optimizer)
     prefix = "EndstoneOptimizer";
     website = "https://github.com/BuilderH7X/endstone-optimizer";
     command("eo").description("Endstone Optimizer commands")
-        .usages("/eo [action: string] [option: string]").permissions("endstoneoptimizer.read");
+        .usages("/eo [action: string] [option: string] [module: string]").permissions("endstoneoptimizer.read");
     permission("endstoneoptimizer.read").default_(endstone::PermissionDefault::True);
     permission(admin_permission).default_(endstone::PermissionDefault::Operator);
 }

@@ -1,0 +1,5 @@
+# Entity query investigation
+
+The Phase 3 workloads add empty-result type filtering, a constant-radius typed query, a typed bounding volume, a changing centre over several ticking areas and a large result control. Each call counts returned entries and folds the result length into a deterministic checksum. `--work-ticks` establishes fixed callback counts. Entity populations from 0 through 2,000 are configurable, subject to safe real server setup. Tested populations and completed work are recorded in the results.
+
+To isolate cost, compare empty-result queries at multiple candidate populations and compare different filters at a matched population. Confirm that any result-count difference reflects the intended workload. Array count weighting measures a combination of candidate discovery, filter evaluation, wrapper construction and result conversion. Spark and the official Script Profiler may expose only partial evidence. Use SDK/native boundaries or upstream points to distinguish the layers. No gameplay query cache is installed.

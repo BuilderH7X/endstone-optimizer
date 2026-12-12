@@ -1,0 +1,101 @@
+#include "optimizer/EntityAnalysis.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <set>
+#include <tuple>
+
+#include <nlohmann/json.hpp>
+
+namespace eo {
+namespace {
+constexpr double cell_size = 16;
+constexpr double world_limit = 32'000'000;
+bool valid(EntityPoint point) {
+    return std::abs(point.x) <= world_limit && std::abs(point.z) <= world_limit;
+}
+int cell(double position) { return static_cast<int>(std::floor(position / cell_size)); }
+} // namespace
+
+QueryResult research_radius_query(std::span<const EntityPoint> points, EntityPoint centre,
+                                  double radius, bool grid) {
+    QueryResult result;
+    if (!valid(centre) || !std::isfinite(radius) || radius < 0 || radius > 256 || points.size() > 8192)
+        return result;
+    const auto include = [&](std::size_t i) {
+        ++result.candidates;
+        const auto &p = points[i];
+        const double dx = p.x - centre.x;
+        const double dz = p.z - centre.z;
+        if (valid(p) && p.dimension == centre.dimension && dx * dx + dz * dz <= radius * radius)
+            result.positions.push_back(i);
+    };
+    if (!grid) {
+        for (std::size_t i = 0; i < points.size(); ++i) include(i);
+        return result;
+    }
+    std::map<std::pair<int, int>, std::vector<std::size_t>> cells;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const auto &p = points[i];
+        if (p.dimension == centre.dimension && valid(p)) cells[{cell(p.x), cell(p.z)}].push_back(i);
+    }
+    for (int x = cell(centre.x - radius); x <= cell(centre.x + radius); ++x) {
+        for (int z = cell(centre.z - radius); z <= cell(centre.z + radius); ++z) {
+            if (const auto found = cells.find({x, z}); found != cells.end())
+                for (auto i : found->second) include(i);
+        }
+    }
+    std::sort(result.positions.begin(), result.positions.end());
+    return result;
+}
+
+bool EntityValidation::compare(std::span<const std::size_t> expected, std::span<const std::size_t> actual) {
+    ++attempts;
+    if (std::ranges::equal(expected, actual)) {
+        ++matched;
+        return true;
+    }
+    faulted = true;
+    const std::multiset<std::size_t> a(expected.begin(), expected.end());
+    const std::multiset<std::size_t> b(actual.begin(), actual.end());
+    std::vector<std::size_t> difference;
+    std::ranges::set_difference(a, b, std::back_inserter(difference));
+    const auto lost = difference.size();
+    difference.clear();
+    std::ranges::set_difference(b, a, std::back_inserter(difference));
+    missing += lost;
+    unexpected += difference.size();
+    if (!lost && difference.empty()) ++reordered;
+    return false;
+}
+
+nlohmann::json EntityValidation::report() const {
+    return {{"attempts", attempts}, {"matched", matched}, {"missing", missing},
+            {"unexpected", unexpected}, {"reordered", reordered}, {"faulted", faulted}};
+}
+
+bool verified_binary(std::string_view sha256, bool windows) {
+    return sha256 == (windows
+        ? "1dd638ca380b1f30156a814e7bf568932f04f977b504601817961f782609dc4e"
+        : "ae606d06f9803b4e56b6af7ae15fdc149736fb27096221a0ec082881e897b067");
+}
+
+nlohmann::json module_status(bool entity_enabled, bool shadow, const EntityValidation &validation) {
+    return {{"schema_version", 1}, {"active_engine_modules", 0},
+        {"native_hook_conflicts", {{"owned_targets", 0}, {"third_party_detection", nullptr}}},
+        {"configuration", {{"entity_observation", entity_enabled}, {"shadow_validation", shadow}}},
+        {"validation", validation.report()},
+        {"modules", nlohmann::json::array({
+            {{"id", "entity-observation"}, {"version", "0.3.0"}, {"scope", "diagnostics"},
+             {"capability", "Endstone Level::getActors"}, {"state", validation.faulted ? "faulted" :
+                 (entity_enabled ? "enabled" : "disabled")}},
+            {{"id", "snapshot-grid"}, {"version", "0.3.0"}, {"state", "research_only"},
+             {"reason", "Immutable point query; no Bedrock query or lifecycle integration"}},
+            {{"id", "entity-query"}, {"state", "unavailable"}, {"reason", "No verified interception or result semantics"}},
+            {{"id", "collision"}, {"state", "unavailable"}, {"reason", "No verified collision observation or replacement"}},
+            {{"id", "ai"}, {"state", "unavailable"}, {"reason", "No verified native goal hotspot or public replacement API"}},
+            {{"id", "pathfinding"}, {"state", "unavailable"}, {"reason", "No verified navigation replacement contract"}}
+        })}};
+}
+} // namespace eo

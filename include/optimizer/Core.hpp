@@ -34,6 +34,10 @@ struct Config {
     double spike_mspt = 100;
     int consecutive_slow = 3;
     int incident_cooldown = 30;
+    bool entity_observation = false;
+    bool entity_shadow = false;
+    int entity_interval_seconds = 30;
+    int entity_limit = 2048;
 
     static Config parse(const nlohmann::json &document);
     static Config load(const std::filesystem::path &file);

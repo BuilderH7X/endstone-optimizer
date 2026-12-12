@@ -205,8 +205,25 @@ def html(report):
     incident = observed.get("incidents", [])
     times = table(("Timestamp UTC ms", "Trigger", "Observation"),
                   [(r.get("timestamp_ms"), r.get("trigger"), r.get("mspt")) for r in incident])
+    entity_rows = table(("Uptime s", "Loaded actors", "Processed", "Peak per cell", "Single scan µs", "Repeated scans µs"),
+        [(row.get("uptime_s"), row.get("loaded_entities"), row.get("processed"), (row.get("density") or {}).get("highest_count"),
+          row.get("single_scan_us"), row.get("repeated_scan_us")) for row in observed.get("entity_observations", [])])
+    module_status = observed.get("optimization") or {}
+    modules = table(("Module", "State", "Scope / reason"),
+                    [(row.get("id"), row.get("state"), row.get("reason", row.get("scope")))
+                     for row in module_status.get("modules", [])])
+    validation = escape(json.dumps(module_status.get("validation"), indent=2))
     compatibility = {key: observed.get(key) for key in ("plugin", "endstone", "bedrock", "api", "architecture")}
     workload = report.get("benchmark") or {}
+    throughput_rows = []
+    seconds = workload.get("measurement_s")
+    for pack, counters in (workload.get("workload") or {}).items():
+        calls, results = counters.get("calls"), counters.get("results")
+        throughput = calls / seconds if type(calls) is int and type(seconds) in (int, float) and seconds > 0 else None
+        result_size = results / calls if type(results) is int and type(calls) is int and calls > 0 else None
+        throughput_rows.append((pack, calls, results, throughput, result_size, counters.get("failures")))
+    workload_table = table(("Pack", "Completed calls", "Reported results", "Calls/s", "Results/call", "Errors"),
+                           throughput_rows)
     return """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport"
 content="width=device-width,initial-scale=1"><title>Endstone Optimizer performance report</title>
 <style>
@@ -229,6 +246,9 @@ padding:6px;margin:3px} pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <canvas id="graph" aria-label="Sample-weight flame graph"></canvas><p id="details">Choose a frame to zoom.</p></section>
 """ + "".join(visuals) + f"""<section><h2>Add-on inventory</h2>{packs}{add_ons}</section>
 <section><h2>Incident timeline</h2>{times}</section>
+<section><h2>Entity observations</h2>{entity_rows}<p>Density is observed occupancy. Spatial coordinates are omitted.</p></section>
+<section><h2>Optimization capabilities</h2>{modules}<pre>{validation}</pre></section>
+<section><h2>Benchmark workload counters</h2>{workload_table}</section>
 <section><h2>Compatibility and benchmark context</h2><pre>{escape(json.dumps(compatibility, indent=2))}</pre>
 <pre>{escape(json.dumps({k: workload.get(k) for k in ('scenario','variant','measurement_s','workload','profiling_config')}, indent=2))}</pre>
 <p>Profile weights and TPS/MSPT samples represent different observation types. Use comparable workload and profiler settings for measured comparisons.</p></section>

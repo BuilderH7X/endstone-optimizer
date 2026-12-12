@@ -24,6 +24,7 @@ from capture import capture, spark_enabled, script_enabled, stage_spark
 
 SCENARIOS = json.loads((ROOT / "scenarios/phase1.json").read_text())
 SCENARIOS.update(json.loads((ROOT / "scenarios/phase2.json").read_text()))
+SCENARIOS.update(json.loads((ROOT / "scenarios/phase3.json").read_text()))
 OPTIMIZER = ("C", "D", "E", "F", "G")
 STATUS = re.compile(r"Current TPS: ([\d.]+) .*? MSPT: ([\d.]+)ms")
 MARKER = re.compile(r"EO_BENCH (\w+) (started|marked|stopped|expired) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)")
@@ -94,7 +95,7 @@ def stage(options, destination, variant, scenario, port, executable):
     if variant in OPTIMIZER:
         plugins = destination / "plugins"
         plugins.mkdir()
-        binary = getattr(options, "phase1_plugin", None) if variant == "C" else None
+        binary = (getattr(options, "phase2_plugin", None) or getattr(options, "phase1_plugin", None)) if variant == "C" else None
         binary = binary or options.plugin
         shutil.copy2(binary, plugins / ("endstone_optimizer.dll" if os.name == "nt" else "endstone_optimizer.so"))
         # The data directory spelling comes from Endstone's native plugin loader.
@@ -105,12 +106,16 @@ def stage(options, destination, variant, scenario, port, executable):
         cfg["diagnostics"]["enabled"] = False
         cfg["telemetry"]["history_capacity"] = max(16, options.duration * 2 + 30)
         if variant == "C":
-            cfg["schema_version"] = 1
-            cfg.pop("analysis", None)
+            cfg["schema_version"] = 2 if getattr(options, "phase2_plugin", None) else 1
+            if cfg["schema_version"] == 1:
+                cfg.pop("analysis", None)
+            cfg.pop("entity_analysis", None)
         else:
             cfg["analysis"]["extended_resources"] = options.extended
             cfg["analysis"]["incidents"] = options.incidents
             cfg["telemetry"]["enabled"] = not options.monitoring_off
+            cfg["entity_analysis"].update(enabled=getattr(options, "entity_analysis", False),
+                shadow_validation=getattr(options, "shadow_entities", False), interval_seconds=5)
         write_json(data / "config.json", cfg)
     if spark_enabled(variant):
         stage_spark(options.spark_plugin, destination)
@@ -293,10 +298,19 @@ def trial(options, directory, variant, scenario, port):
         if scenario.get("ticking_area"):
             server.send("tickingarea add circle 0 64 0 2 eo_bench true")
             time.sleep(2)
+        if scenario.get("obstacles"):
+            server.request("fill -8 98 -8 24 98 24 stone", "blocks filled|Successfully filled")
+            server.request("fill 8 99 -8 8 101 15 stone", "blocks filled|Successfully filled")
+        if scenario.get("distributed"):
+            for x, z in ((32, 0), (-32, 0), (0, 32), (0, -32)):
+                server.request(f"tickingarea add circle {x} 64 {z} 1 eo_dist_{x}_{z} true", "Added ticking area")
         if scenario.get("entities"):
             for number in range(scenario["entities"]):
                 # Await completion to keep the console input queue bounded during setup.
                 x, z = number % 16, (number // 16) % 16
+                if scenario.get("distributed"):
+                    dx, dz = ((32, 0), (-32, 0), (0, 32), (0, -32))[number % 4]
+                    x, z = x + dx, z + dz
                 for attempt in range(3):
                     response = server.request(f"summon chicken {x} 150 {z}",
                                               r"Object successfully summoned|Unable to summon object")
@@ -391,7 +405,7 @@ def trial(options, directory, variant, scenario, port):
         "bedrock_sha256": sha256(folder / executable), "startup_s": startup, **shutdown,
         "endstone": importlib.metadata.version("endstone") if variant != "A" else None,
         "optimizer": report["plugin"] if report else None,
-        "optimizer_sha256": sha256((options.phase1_plugin if variant == "C" else None) or options.plugin) if variant in OPTIMIZER else None,
+        "optimizer_sha256": sha256(((options.phase2_plugin or options.phase1_plugin) if variant == "C" else None) or options.plugin) if variant in OPTIMIZER else None,
         "warmup_s": options.warmup, "requested_measurement_s": options.duration, "measurement_s": duration,
         "server_properties": props, "world_state": "template copy" if options.world_template else "new seeded world",
         "packs": packs, "plugin_names": (["optimizer"] if variant in OPTIMIZER else []) + (["spark"] if spark_enabled(variant) else []),
@@ -415,6 +429,8 @@ def trial(options, directory, variant, scenario, port):
         "sampled_mspt_median": statistics.median(mspt) if mspt else None,
         "individual_tick_statistics": None,
         "optimizer_callback_us": report["callback_us"] if report else None,
+        "entity_observations": report.get("entity_observations") if report else None,
+        "optimization": report.get("optimization") if report else None,
     }
     with (directory / "samples.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=rows[0].keys())
@@ -452,6 +468,9 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--plugin", type=Path)
     parser.add_argument("--phase1-plugin", type=Path)
+    parser.add_argument("--phase2-plugin", type=Path, help="Use the published Phase 2 binary as variant C")
+    parser.add_argument("--entity-analysis", action="store_true")
+    parser.add_argument("--shadow-entities", action="store_true")
     parser.add_argument("--spark-plugin", type=Path)
     parser.add_argument("--spark-interval", type=int, choices=(1, 2, 4, 10), default=4)
     parser.add_argument("--allocation-interval", type=int, default=524287)
@@ -474,7 +493,7 @@ def main():
     parser.add_argument("--fixed-work", action="store_true", help="Split per-tick weight across active packs")
     parser.add_argument("--work-ticks", type=int, help="Use a fixed number of executed callbacks per active pack")
     parser.add_argument("--weight", type=int)
-    parser.add_argument("--entities", type=int, choices=(0, 50, 100, 250, 500, 1000))
+    parser.add_argument("--entities", type=int, choices=(0, 50, 100, 250, 500, 1000, 2000))
     parser.add_argument("--compiler", default="unrecorded")
     parser.add_argument("--world-template", type=Path)
     options = parser.parse_args()
@@ -483,7 +502,7 @@ def main():
     if options.runtime == options.out or options.runtime in options.out.parents:
         parser.error("Output must be outside the upstream runtime directory")
     for variant in options.variants:
-        binary = (options.phase1_plugin if variant == "C" else None) or options.plugin
+        binary = ((options.phase2_plugin or options.phase1_plugin) if variant == "C" else None) or options.plugin
         if variant in OPTIMIZER and (not binary or not binary.is_file()):
             parser.error(f"{variant} requires the compiled optimizer plugin")
         if spark_enabled(variant) and (not options.spark_plugin or not options.spark_plugin.is_file()):
@@ -498,14 +517,16 @@ def main():
         parser.error("Profile capture trials are capped at 300 seconds")
     if options.allocations and (options.workers or options.slow_tick_ms):
         parser.error("Allocation capture cannot combine with thread or slow-tick filters")
+    if options.shadow_entities and not options.entity_analysis:
+        parser.error("--shadow-entities requires --entity-analysis")
     scenario = SCENARIOS[options.scenario].copy()
     options.packs = options.packs if options.packs is not None else int("mode" in scenario)
     if options.weight is not None:
         scenario["weight"] = options.weight
     if options.entities is not None:
         scenario["entities"] = options.entities
-    limit = 250 if scenario.get("mode") == "custom-entity-ai" else 64
-    if not (1 <= options.repeats <= 20 and 0 <= options.warmup <= 180 and 1 <= options.duration <= 900
+    limit = {"custom-entity-ai": 250, "entity-lifecycle": 8}.get(scenario.get("mode"), 64)
+    if not (1 <= options.repeats <= 20 and 0 <= options.warmup <= 180 and 1 <= options.duration <= 3600
             and options.interval >= 1 and 0 <= options.packs <= 50 and 1 <= scenario.get("weight", 1) <= limit
             and 1024 <= options.port and options.port + 2 * options.repeats * len(options.variants) <= 65535):
         parser.error("Repeat count, timing, pack count, weight or port outside bounds")

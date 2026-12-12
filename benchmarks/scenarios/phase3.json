@@ -1,0 +1,10 @@
+{
+  "entity-idle": {"entities": 100, "ticking_area": true},
+  "entity-lifecycle": {"mode": "entity-lifecycle", "weight": 2, "ticking_area": true},
+  "entity-query-empty-result": {"mode": "query-empty-result", "entities": 100, "weight": 12, "ticking_area": true},
+  "entity-query-radius": {"mode": "query-radius", "entities": 100, "weight": 12, "ticking_area": true},
+  "entity-query-box": {"mode": "query-box", "entities": 100, "weight": 12, "ticking_area": true},
+  "entity-query-distributed": {"mode": "query-moving-centre", "entities": 100, "weight": 12, "ticking_area": true, "distributed": true},
+  "entity-query-large-result": {"mode": "query-large-result", "entities": 100, "weight": 12, "ticking_area": true},
+  "entity-ai-obstacles": {"mode": "custom-entity-ai", "weight": 100, "ticking_area": true, "obstacles": true}
+}
