@@ -10,6 +10,10 @@ The native test DLL and shared object enumerate `Dimension::getLoadedChunks` on 
 
 The smoke changes stone to glass and confirms the new material both immediately and after restart. A stale coordinate-only cache would keep returning the old material. Across both ABIs, acquisition stays on the owner thread and the parallel fixture can only classify copied IDs. The API contains no stable event or lease for replacing engine chunk preparation. [Results](../benchmarks/phase5-results.md)
 
+## Phase 6 lifecycle confirmation
+
+The pinned chunk lifecycle dispatcher reaches the public native test plug-in through actual Bedrock-triggered events. The callback can observe coordinates at load and discard. A callback-scoped adapter is not a transferable snapshot or a request that can be rescheduled. [Integration record](../research/native-runtime-integration.md)
+
 ## Required capability
 
 Start with a supported development-runtime interface for an owner-thread chunk preparation request. Return an immutable runtime-owned payload and a generation/revision key. Provide bounded timing at request, data preparation, completion and ordered commit. The baseline service must be callable before any side effects when a request cannot be supported. Conditions for safe measurement include an exact executable identity, documented data lifetime, and separate compatibility verification for each ABI. [Upstream proposal](../research/parallel-gameplay-feasibility.md)

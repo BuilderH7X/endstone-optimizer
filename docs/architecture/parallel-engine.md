@@ -1,6 +1,6 @@
 # Parallel engine and owner-thread boundary
 
-Production v0.5 creates zero engine worker threads. It snapshots OS topology once at plugin enable and records it in the existing local report under `optimization.parallel`. This schema is versioned independently of configuration. It reports a worker count of zero and a null engine budget. Configuration schemas 1–3 remain supported. No new processing profile is exposed.
+Production v0.5 and v0.6 create zero engine worker threads. It snapshots OS topology once at plugin enable and records it in the existing local report under `optimization.parallel`. This schema is versioned independently of configuration. It reports a worker count of zero and a null engine budget. Configuration schemas 1–3 remain supported. No new processing profile is exposed.
 
 | Field | Scope |
 | --- | --- |

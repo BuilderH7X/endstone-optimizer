@@ -13,6 +13,8 @@
 | ai | Unavailable | Requires verified goal/target cost and unchanged reaction and decisions. |
 | pathfinding | Unavailable | Requires verified navigation requests, terrain and capability invalidation. |
 
+The Phase 6 native fixture verifies stock chunk notifications. The loader-side storage experiment is separate from Optimizer's module registry. The `chunk-work` and `chunk-publishing` activation reasons apply to preparation and publication replacement. [Integration detail](research/native-runtime-integration.md)
+
 The JSON configuration accepts schemas 1, 2 and 3. To opt in, use schema 3 and set `entity_analysis.enabled` in `plugins/optimizer/config.json`. `interval_seconds` accepts 5–3,600, `max_entities` accepts 1–8,192 and `shadow_validation` adds real repeated SDK reads. Reload applies settings, clears observation history and resets validation fault state. Existing settings retain their original semantics.
 
 Admin commands include `/eo optimize status`, `modules`, `info <id>`, `validation`, `conflicts`, `diagnostics`; `/eo entities stats`, `types`, `dimensions`, `density`, `queries`, `hotspots`; and `/eo report optimization`. `/eo optimize enable <id>` and `disable <id>` explain the activation gate. AI, collision, pathfinding and cache commands identify unavailable counters. Existing Phase 1 and 2 commands remain available. Console commands omit the slash.

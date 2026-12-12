@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- Verified native owner-thread chunk load and unload notifications on the pinned Windows and Linux runtimes.
+- Added a reviewable Endstone development patch for temporary chunk event storage and a separate runtime experiment.
+- Added fixed-work comparison support for multiple original Script API entity-query packs and repeated the 100-chicken workloads.
+- Production engine optimization and worker counts remain zero.
+
 ## 0.5.0
 
 - Verified the public native chunk and block boundary on stock Windows and Linux BDS, including a controlled block mutation and same-world save/restart.
