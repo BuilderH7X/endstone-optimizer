@@ -8,6 +8,10 @@ on:
         description: Run official Bedrock runtime smoke test
         type: boolean
         default: false
+      native_memory_evidence:
+        description: Compare disabled monitoring and sample workload allocations
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -50,6 +54,32 @@ jobs:
               throw 'Unverified Spark DLL'
           }
           & $python tests/integration_smoke.py --provision --runtime runs/windows-bds --plugin build/windows/endstone_optimizer.dll --out runs/windows-test --port 31890 --spark $spark --script-profile --dimension-sdk-probe build/windows/endstone_dimension_sdk_probe.dll --actor-scan
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Optional memory workload evidence
+        if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke && inputs.native_memory_evidence
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $python = '.phase5-runtime/Scripts/python.exe'
+          $common = @('benchmarks/tools/run.py', '--runtime', 'runs/windows-bds', '--extended',
+              '--plugin', 'build/windows/endstone_optimizer.dll', '--scenario', 'script-mixed', '--packs', '5')
+          & $python @common --out runs/disabled-evidence --variants B D --monitoring-off --repeats 3 --warmup 60 --duration 120 --interval 2 --port 32900
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $trials = (Get-Content runs/disabled-evidence/results.json -Raw | ConvertFrom-Json).trials
+          foreach ($trial in $trials) {
+              $trial | Select-Object variant,measurement_s,sampled_mspt_mean,sampled_tps_min,cpu_percent_one_core,resident_bytes_mean |
+                  ConvertTo-Json -Compress
+          }
+          & $python @common --out runs/allocation-evidence --variants D E --spark-plugin runs/tools/endstone_spark.dll `
+              --allocations --repeats 1 --warmup 5 --duration 20 --interval 1 --port 32930
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $evidence = (Get-Content runs/allocation-evidence/results.json -Raw | ConvertFrom-Json).trials
+          foreach ($trial in $evidence) {
+              $trial | Select-Object variant,measurement_s,sampled_mspt_mean,sampled_tps_min,cpu_percent_one_core,resident_bytes_mean |
+                  ConvertTo-Json -Compress
+          }
+          $allocation = (Get-ChildItem runs/allocation-evidence/01-E/profiles -Filter '*.sparkprofile').FullName
+          if (!$allocation) { throw 'No allocation profile was collected' }
+          & $python -c "import json,sys;sys.path.insert(0,'benchmarks/tools');from profiles import parse;data=parse(__import__('pathlib').Path(sys.argv[1]));print(json.dumps({key:data.get(key) for key in ('kind','sample_weight_unit','sample_count','total_weight')}));assert data['kind']=='allocation'" $allocation
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Package
         run: |
