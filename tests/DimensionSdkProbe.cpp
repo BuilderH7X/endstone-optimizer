@@ -26,6 +26,7 @@ public:
 
     bool onCommand(endstone::CommandSender &sender, const endstone::Command &,
                    const std::vector<std::string> &args) override {
+        if (args.size() == 1 && args[0] == "actors") return probeActors(sender);
         if (args.size() != 1 || (args[0] != "stone" && args[0] != "glass" && args[0] != "ready")) return false;
         try {
             const auto *level = getServer().getLevel();
@@ -84,6 +85,22 @@ public:
     }
 
 private:
+    bool probeActors(endstone::CommandSender &sender) const {
+        const auto *level = getServer().getLevel();
+        if (!level || !getServer().isPrimaryThread()) return false;
+        const auto actors = level->getActors();
+        const auto again = level->getActors();
+        const bool ordered = std::ranges::equal(actors, again);
+        constexpr int scans = 200;
+        std::size_t visits = 0;
+        const auto begin = std::chrono::steady_clock::now();
+        for (int i = 0; i < scans; ++i) visits += level->getActors().size();
+        const std::chrono::duration<double, std::micro> duration = std::chrono::steady_clock::now() - begin;
+        sender.sendMessage("EO_ACTOR_SCAN actors {} capacity {} scans {} visits {} ordered {} us {:.2f}",
+                           actors.size(), actors.capacity(), scans, visits, ordered, duration.count());
+        return true;
+    }
+
     void observeChunk(endstone::ChunkEvent &event, const char *operation) {
         const auto &chunk = event.getChunk();
         if (chunk.getX() != 64 || chunk.getZ() != 64 ||

@@ -1,0 +1,22 @@
+diff --git a/src/endstone/core/level/level.cpp b/src/endstone/core/level/level.cpp
+index 72504a8..d7fa159 100644
+--- a/src/endstone/core/level/level.cpp
++++ b/src/endstone/core/level/level.cpp
+@@ -17 +17,2 @@
++#include <algorithm>
+ #include <ranges>
+@@ -55,7 +56,13 @@ std::string EndstoneLevel::getName() const
+ std::vector<Actor *> EndstoneLevel::getActors() const
+ {
+     std::vector<Actor *> result;
+-    for (const auto *entities : {&level_.getUsers(), &level_.getEntities()}) {
++    const auto &users = level_.getUsers();
++    const auto &entities_in_level = level_.getEntities();
++    // Container sizes include filtered entries. Bound speculative capacity to 32 KiB on x64.
++    constexpr std::size_t reserve_limit = 4096;
++    const auto users_hint = std::min(users.size(), reserve_limit);
++    result.reserve(users_hint + std::min(entities_in_level.size(), reserve_limit - users_hint));
++    for (const auto *entities : {&users, &entities_in_level}) {
+         for (const auto &entity : *entities) {
+             if (!entity.hasValue()) {
+                 continue;

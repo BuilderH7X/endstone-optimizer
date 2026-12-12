@@ -34,7 +34,10 @@ def main():
     parser.add_argument("--expected-endstone", default="0.11.16", help="Expected loader version in the isolated test")
     parser.add_argument("--spark", type=Path)
     parser.add_argument("--dimension-sdk-probe", type=Path, help="Run the isolated C++ public SDK fixture")
+    parser.add_argument("--actor-scan", action="store_true", help="Measure 200 synchronous actor scans with 100 chickens")
     args = parser.parse_args()
+    if args.actor_scan and not args.dimension_sdk_probe:
+        parser.error("--actor-scan requires --dimension-sdk-probe")
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=False)
     args.runtime = args.runtime.resolve(strict=not args.provision)
@@ -136,6 +139,18 @@ def main():
                     unload_ms = (time.monotonic() - requested) * 1000
                     print(f"Chunk lifecycle v1 on owner thread | load {load_ms:.1f} ms | unload {unload_ms:.1f} ms",
                           flush=True)
+                if args.actor_scan and index == 1:
+                    server.request("gamerule domobspawning false", "false")
+                    # The seeded chunk fixture creates the floor under these actors.
+                    for i in range(100):
+                        server.request(f"summon chicken {i % 10 + 1} 107 {i // 10 + 1}",
+                                       "Object successfully summoned|Successfully summoned")
+                    for _ in range(5):
+                        marker = server.request("eochunkprobe actors",
+                            r"EO_ACTOR_SCAN actors (\d+) capacity (\d+) scans 200 visits (\d+) ordered (true|false) us ([\d.]+)")
+                        if int(marker[1]) < 100 or int(marker[3]) != 200 * int(marker[1]) or marker[4] != "true":
+                            raise RuntimeError(f"Actor scan parity failed: {marker[0]}")
+                        print(marker[0], flush=True)
             for pack in persistence:
                 probe = pack["channel"]
                 verb = "store" if index == 1 else "verify"

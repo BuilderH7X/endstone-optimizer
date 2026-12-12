@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [codex/phase6-development]
+    branches: [codex/phase6-development, codex/phase7-development]
 permissions:
   contents: read
 
@@ -16,6 +16,10 @@ jobs:
   chunk-event-adapter:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
+    env:
+      ACTOR_EXPERIMENT: ${{ github.ref_name == 'codex/phase7-development' }}
+      EXPERIMENT_PATCH: ${{ github.ref_name == 'codex/phase7-development' && 'actor-vector-reserve' || 'chunk-event-stack' }}
+      DEVELOPMENT_VERSION: ${{ github.ref_name == 'codex/phase7-development' && '0.11.16+eo.actorreserve' || '0.11.16+eo.chunkstack' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -24,11 +28,11 @@ jobs:
         run: |
           git clone --branch v0.11.16 --depth 1 https://github.com/EndstoneMC/endstone.git runs/endstone-development
           test "$(git -C runs/endstone-development rev-parse HEAD)" = 23cb5758bdc070888cb89ecd1541ef25c4305b5c
-          git -C runs/endstone-development apply --check "$PWD/docs/research/patches/endstone-0.11.16-chunk-event-stack.patch"
-          git -C runs/endstone-development apply "$PWD/docs/research/patches/endstone-0.11.16-chunk-event-stack.patch"
+          git -C runs/endstone-development apply --check "$PWD/docs/research/patches/endstone-0.11.16-${EXPERIMENT_PATCH}.patch"
+          git -C runs/endstone-development apply "$PWD/docs/research/patches/endstone-0.11.16-${EXPERIMENT_PATCH}.patch"
       - name: Build upstream development wheel
         env:
-          SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ENDSTONE: 0.11.16+eo.chunkstack
+          SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ENDSTONE: ${{ env.DEVELOPMENT_VERSION }}
           CIBW_ENVIRONMENT_PASS_LINUX: SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ENDSTONE
         run: |
           python3 -m venv .builder
@@ -50,9 +54,9 @@ jobs:
           runs/development-python/bin/python tests/integration_smoke.py --provision "${common[@]}" --out runs/stock-test --port 31890
           sha256sum runs/development-wheel/*.whl
           .builder/bin/uv pip install --reinstall-package endstone --no-deps --python runs/development-python/bin/python runs/development-wheel/*.whl
-          runs/development-python/bin/python tests/integration_smoke.py "${common[@]}" --out runs/development-test --port 31892 --expected-endstone 0.11.16+eo.chunkstack
+          runs/development-python/bin/python tests/integration_smoke.py "${common[@]}" --out runs/development-test --port 31892 --expected-endstone "$DEVELOPMENT_VERSION"
       - name: Compare stock and patched chunk readiness
-        if: inputs.benchmark || github.event_name == 'push'
+        if: env.ACTOR_EXPERIMENT != 'true' && (inputs.benchmark || github.event_name == 'push')
         run: |
           .builder/bin/uv venv --python 3.13 runs/stock-python
           .builder/bin/uv pip install --python runs/stock-python/bin/python -r benchmarks/requirements.txt
@@ -68,5 +72,24 @@ jobs:
                 variant: $variant, pair: $pair, endstone, measurement_s, sampled_mspt_mean, sampled_tps_min,
                 cpu_percent_one_core, resident_bytes_peak_sample, world_load, graceful_shutdown
               }' "$out/01-B/trial.json"
+            done
+          done
+      - name: Compare stock and patched actor enumeration
+        if: env.ACTOR_EXPERIMENT == 'true'
+        run: |
+          .builder/bin/uv venv --python 3.13 runs/stock-python
+          .builder/bin/uv pip install --python runs/stock-python/bin/python -r benchmarks/requirements.txt
+          common=(--runtime runs/experiment-bds --plugin build/linux/endstone_optimizer.so
+            --dimension-sdk-probe build/linux/endstone_dimension_sdk_probe.so --actor-scan)
+          port=31900
+          for pair in 1 2 3; do
+            order=(stock development)
+            if [[ "$pair" == 2 ]]; then order=(development stock); fi
+            for version in "${order[@]}"; do
+              if [[ "$version" == development ]]; then expected=$DEVELOPMENT_VERSION; else expected=0.11.16; fi
+              echo "ACTOR_TRIAL $pair $version"
+              "runs/$version-python/bin/python" tests/integration_smoke.py "${common[@]}" \
+                --out "runs/actors-$pair-$version" --port "$port" --expected-endstone "$expected"
+              port=$((port+2))
             done
           done
