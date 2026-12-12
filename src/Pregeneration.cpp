@@ -50,7 +50,7 @@ void Pregeneration::start(endstone::Server &server, const fs::path &folder) {
     disk_budget_ = mib * bounded(plan, "disk_budget_mib", 16, 2048);
     cpu_limit_ = bounded(plan, "cpu_percent_one_core", 25, 6400);
     mspt_limit_ = bounded(plan, "mspt_limit", 10, 48);
-    const auto directory = fs::u8path(world_);
+    const auto directory = fs::path(std::u8string(world_.begin(), world_.end()));
     if (directory != directory.filename() || directory.empty() || directory == "." || directory == "..")
         throw std::runtime_error("Expected a world name under the BDS worlds directory");
     volume_ = fs::canonical(fs::path("worlds") / directory);

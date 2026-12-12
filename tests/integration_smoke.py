@@ -277,9 +277,20 @@ def main():
                     server.request("eo pregenerate cancel", '"state":"canceled"')
                     checkpoint = server.sequence
                     server.request("eo pregenerate start confirm", "waiting_for_headroom")
-                    server.wait(r'PREGEN-003.*"state":"loaded_targets_observed"', checkpoint, timeout=70)
+                    progress = server.wait(r'PREGEN-003.*"state":"loaded_targets_observed"', checkpoint, timeout=70)
+                    print(progress[0], flush=True)
                     if (cfg.parent / "pregeneration-active").exists():
                         raise RuntimeError("Temporary pregeneration marker was not cleared")
+                    document_plan = json.loads(plan.read_text(encoding="utf-8"))
+                    document_plan.update(chunk_x=112, chunk_z=112, width=16, depth=16)
+                    plan.write_text(json.dumps(document_plan), encoding="utf-8")
+                    checkpoint = server.sequence
+                    server.request("eo pregenerate start confirm", "waiting_for_headroom")
+                    server.wait(r"Added ticking area from .* marked for preload", checkpoint, timeout=55)
+                    server.request("eo pregenerate cancel", '"state":"canceled"')
+                    if (cfg.parent / "pregeneration-active").exists():
+                        raise RuntimeError("Cancel did not clear the active operation")
+                    print("Verified cancellation after ticking area creation", flush=True)
                 server.request("eo advisor export", "Report queued:")
                 advisor_id = server.wait(r"Report ready: (advisor-[\d-]+)").group(1)
                 advisor_doc = json.loads((cfg.parent / "reports" / advisor_id / "report.json").read_text())

@@ -253,7 +253,8 @@ json inspect_pack(const fs::path &pack) {
     json entries = json::array(), findings = json::array(), limitations = json::array();
     for (const auto &module : modules) {
         if (module.value("type", std::string{}) != "script") continue;
-        const auto entry = fs::u8path(module.at("entry").get<std::string>()).lexically_normal();
+        const auto entry_text = module.at("entry").get<std::string>();
+        const auto entry = fs::path(std::u8string(entry_text.begin(), entry_text.end())).lexically_normal();
         if (entry.empty() || entry.has_root_path() || *entry.begin() == ".." ||
             !std::ranges::binary_search(files, pack / entry)) {
             limitations.push_back("Script entry missing or outside the authorized pack");
