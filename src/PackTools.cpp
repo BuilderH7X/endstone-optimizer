@@ -4,6 +4,7 @@
 #include <array>
 #include <cctype>
 #include <fstream>
+#include <set>
 #include <stdexcept>
 
 #ifdef _WIN32
@@ -125,30 +126,29 @@ constexpr Rule rules[] = {
 void inspect_source(const fs::path &path, const std::string &relative, json &suggestions) {
     const auto source = read_bounded(path, 512 * 1024);
     const auto code = tokens(source);
-    const auto imported = [&code](std::string_view binding, std::string_view alias) {
-        for (std::size_t i = 0; i < code.size(); ++i) {
-            if (code[i].literal || code[i].text != "import") continue;
-            bool matched = false;
-            for (std::size_t j = i + 1; j < code.size() && j <= i + 64 && code[j].text != ";"; ++j) {
-                if (code[j].literal) {
-                    if (matched && code[j].text == "@minecraft/server") return true;
-                    break;
-                }
-                if (code[j].text != binding) continue;
-                if (j + 2 < code.size() && code[j + 1].text == "as") matched |= code[j + 2].text == alias;
-                else matched |= alias == binding;
-            }
+    std::set<std::string_view> world, system;
+    for (std::size_t i = 0; i + 1 < code.size(); ++i) {
+        if (code[i].literal || code[i].text != "import" || code[i + 1].text != "{") continue;
+        const auto first = i + 2;
+        auto j = first;
+        for (; j < code.size() && j < first + 64 && !code[j].literal && code[j].text != "}"; ++j) {}
+        if (j + 2 >= code.size() || code[j].text != "}" || code[j + 1].text != "from" ||
+            !code[j + 2].literal || code[j + 2].text != "@minecraft/server") continue;
+        for (auto k = first; k < j; ++k) {
+            auto *bindings = code[k].text == "world" ? &world : code[k].text == "system" ? &system : nullptr;
+            const auto alias = k + 2 < j && code[k + 1].text == "as" ? code[k + 2].text : code[k].text;
+            if (bindings && (k == first || code[k - 1].text == ",")) bindings->insert(alias);
         }
-        return false;
-    };
+        i = j + 2;
+    }
     for (const auto &rule : rules) {
         std::size_t count = 0, first_line = 0;
         bool broad_query = false;
         for (std::size_t i = 2; i + 1 < code.size(); ++i) {
             if (code[i].literal || code[i].text != rule.call || code[i - 1].literal || code[i - 1].text != "." ||
                 code[i + 1].literal || code[i + 1].text != "(") continue;
-            if (rule.call == "getDimension" && !imported("world", code[i - 2].text)) continue;
-            if (rule.call == "runInterval" && !imported("system", code[i - 2].text)) continue;
+            if (rule.call == "getDimension" && !world.contains(code[i - 2].text)) continue;
+            if (rule.call == "runInterval" && !system.contains(code[i - 2].text)) continue;
             if (rule.call == "warn" && code[i - 2].text != "console") continue;
             if (rule.call == "getEntities" && i + 2 < code.size() && code[i + 2].text == ")") broad_query = true;
             if (!count++) first_line = code[i].line;

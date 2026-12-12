@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "benchmarks/tools"))
 from capture import local_script_profile
 from packs import generate
 from profiles import parse
-from run import PINNED_BDS, Server, pack_event, sha256, stage
+from run import PINNED_BDS, Server, pack_event, sha256, stage, wait_for_spawn_fixture
 
 
 def start(folder, directory, index):
@@ -138,6 +138,8 @@ def main():
                         time.sleep(.25)
                     else:
                         raise RuntimeError("The probe chunk did not load")
+                    if args.version == "0.8.0":
+                        wait_for_spawn_fixture(server)
                     for material in (("stone", "glass") if index == 1 else ("glass",)):
                         if index == 1:
                             server.request(f"fill 0 105 0 15 105 15 {material}", "blocks filled|Successfully filled")

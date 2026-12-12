@@ -65,8 +65,21 @@ int run(const std::vector<fs::path> &args) {
         output.close();
         return 0;
     }
-    if (args.size() == 3 && args[1] == "inspect") {
-        std::cout << eo::inspect_pack(args[2]).dump(2, ' ', false, json::error_handler_t::replace) << '\n';
+    if ((args.size() == 3 || args.size() == 4) && args[1] == "inspect") {
+        auto inspection = eo::inspect_pack(args[2]);
+        if (args.size() == 4) {
+            const auto capture = json::parse(eo::read_bounded(args[3], 64 * mib));
+            if (capture.at("schema_version") != 2 || !capture.at("attribution").is_array())
+                throw std::runtime_error("Expected the existing offline profile analyzer report");
+            auto evidence = json::array();
+            for (const auto &entry : capture.at("attribution")) {
+                if (entry.at("pack_uuid") != inspection.at("pack_id")) continue;
+                evidence.push_back({{"confidence", entry.at("confidence")}, {"sampled_delta_us", entry.at("delta_us")},
+                                    {"samples", entry.at("samples")}, {"hotspots", entry.at("hotspots")}});
+            }
+            inspection["profile_evidence"] = std::move(evidence);
+        }
+        std::cout << inspection.dump(2, ' ', false, json::error_handler_t::replace) << '\n';
         return 0;
     }
     if (args.size() == 4 && args[1] == "compare") {
@@ -84,7 +97,7 @@ int run(const std::vector<fs::path> &args) {
         return 0;
     }
 #endif
-    std::cerr << "Usage: optimizer-tools inspect PACK_DIR | tune safe|balanced|extreme SERVER_PROPERTIES\n"
+    std::cerr << "Usage: optimizer-tools inspect PACK_DIR [PROFILE_REPORT] | tune safe|balanced|extreme SERVER_PROPERTIES\n"
                  "       optimizer-tools review SERVER_PROPERTIES PLAN_JSON NEW_OUTPUT_DIR\n"
                  "       optimizer-tools compare BASELINE_REPORT CURRENT_REPORT\n";
 #ifdef _WIN32

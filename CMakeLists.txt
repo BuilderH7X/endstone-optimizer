@@ -55,6 +55,8 @@ if(BUILD_TESTING)
     if(Python3_FOUND)
         add_test(NAME optimizer-benchmark-tools COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_benchmarks.py")
+        add_test(NAME optimizer-tools COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_tools.py" $<TARGET_FILE:optimizer-tools>)
         add_test(NAME optimizer-analysis COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_analysis.py")
     endif()

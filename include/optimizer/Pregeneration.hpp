@@ -21,7 +21,7 @@ private:
     void clear_area(endstone::Server &server);
     void finish(endstone::Server &server, std::string_view state);
 
-    std::filesystem::path marker_;
+    std::filesystem::path marker_, volume_;
     std::string world_, area_, state_ = "idle";
     std::int64_t seed_{};
     int x_{}, z_{}, width_{}, depth_{}, completed_{};

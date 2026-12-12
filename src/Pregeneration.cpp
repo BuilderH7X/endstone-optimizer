@@ -50,7 +50,11 @@ void Pregeneration::start(endstone::Server &server, const fs::path &folder) {
     disk_budget_ = mib * bounded(plan, "disk_budget_mib", 16, 2048);
     cpu_limit_ = bounded(plan, "cpu_percent_one_core", 25, 1200);
     mspt_limit_ = bounded(plan, "mspt_limit", 10, 48);
-    initial_space_ = fs::space(".").available;
+    const auto directory = fs::u8path(world_);
+    if (directory != directory.filename() || directory.empty() || directory == "." || directory == "..")
+        throw std::runtime_error("Expected a world name under the BDS worlds directory");
+    volume_ = fs::canonical(fs::path("worlds") / directory);
+    initial_space_ = fs::space(volume_).available;
     if (initial_space_ == std::uintmax_t(-1) || initial_space_ < disk_budget_ + 256 * mib) throw std::runtime_error("Insufficient free volume space");
     marker_ = folder / "pregeneration-active";
     if (!fs::create_directory(marker_))
@@ -115,7 +119,7 @@ void Pregeneration::tick(endstone::Server &server) {
     const auto now = Clock::now();
     auto *dimension = level(server)->getDimension("overworld");
     if (!dimension) throw std::runtime_error("Overworld unavailable");
-    const auto available = fs::space(".").available;
+    const auto available = fs::space(volume_).available;
     if (available == std::uintmax_t(-1) || available < 256 * mib || (available < initial_space_ && initial_space_ - available >= disk_budget_)) {
         finish(server, "disk_limit");
         return;

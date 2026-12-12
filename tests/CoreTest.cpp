@@ -1,4 +1,5 @@
 #include "optimizer/Analysis.hpp"
+#include "optimizer/Advisor.hpp"
 #include "optimizer/EntityAnalysis.hpp"
 #include "optimizer/Topology.hpp"
 
@@ -116,6 +117,37 @@ int main() try {
     check(window["count"] == 2 && window["mean"] == 75 && window["p50"] == 75 &&
           window["population_stddev"] == 25 && window["p999"].is_null(), "Sampled window statistics");
     check(window["histogram"][7] == 1 && window["counts_over_threshold"][2] == 1, "Sampled histogram thresholds");
+    DiagnosticBudget budget;
+    Sample pressure;
+    pressure.mspt = 50;
+    pressure.tps = 20;
+    for (int i = 0; i < 15; ++i) {
+        pressure.uptime_s = i;
+        budget.observe(pressure, 2);
+    }
+    check(!budget.throttled(), "Brief load keeps diagnostics active");
+    pressure.uptime_s = 15;
+    budget.observe(pressure, 2);
+    check(budget.throttled(), "Sustained load defers optional diagnostics");
+    pressure.mspt = 35;
+    for (int i = 16; i < 45; ++i) {
+        pressure.uptime_s = i;
+        budget.observe(pressure, 2);
+    }
+    check(budget.throttled(), "Recovery requires sustained headroom");
+    pressure.uptime_s = 45;
+    budget.observe(pressure, 2);
+    check(!budget.throttled(), "Recovery resumes diagnostics");
+    const std::string properties = "# keep this\r\nmax-threads = 2\r\nunknown-option=keep\r\ntick-distance=8\n";
+    const auto parsed = performance_properties(properties);
+    const auto plan = tuning_plan(parsed, {{"startup_affinity_logical", 12}}, "extreme");
+    check(plan.at("recommendations").size() == 2, "Extreme recommendation evidence");
+    check(reviewed_properties(properties, plan) ==
+          "# keep this\r\nmax-threads = 0\r\nunknown-option=keep\r\ntick-distance=4\n", "Offline property preservation");
+    rejects([&] { reviewed_properties("max-threads=4\ntick-distance=8\n", plan); });
+    rejects([&] { performance_properties("max-threads=2\nmax-threads=4\n"); });
+    check(performance_advice({}, 10, 20, 1000, {})["state"] == "stale_or_unavailable", "Missing advice evidence");
+
     IncidentDetector detector(90, 40, 2, 10);
     check(!detector.observe(first), "One slow sample");
     check(detector.observe(second) && detector.last()->id == 1, "Spike recorded");

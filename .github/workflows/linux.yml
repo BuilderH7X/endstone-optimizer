@@ -8,6 +8,10 @@ on:
         description: Run official Bedrock runtime smoke test
         type: boolean
         default: false
+      endurance:
+        description: Run 15, 30 and 60 minute isolated runtime stress and reopen checks
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -41,6 +45,10 @@ jobs:
             --runtime runs/linux-bds --plugin build/linux/endstone_optimizer.so \
             --out runs/linux-test --port 31890 --spark runs/tools/endstone_spark.so --script-profile \
             --dimension-sdk-probe build/linux/endstone_dimension_sdk_probe.so --actor-scan --pack-tools build/linux/optimizer-tools
+      - name: Optional Endstone endurance and saved-world reopening
+        if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke && inputs.endurance
+        run: |
+          .phase2-runtime/bin/python tests/runtime_endurance.py runs/linux-bds build/linux/endstone_optimizer.so
       - name: Package
         run: |
           mkdir dist

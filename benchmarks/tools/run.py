@@ -107,6 +107,26 @@ def stage(options, destination, variant, scenario, port, executable):
         for index in range(1, options.packs + 1):
             mode = modes[(index - 1) % len(modes)]
             packs.append(generate(mode, index, destination / "behavior_packs"))
+        if getattr(options, "official_pack_tool", None):
+            source = destination.parent / "original-packs"
+            source.mkdir()
+            for pack in packs:
+                name = pack["channel"]
+                (destination / "behavior_packs" / name).rename(source / name)
+            workspace = destination.parent / "pack-optimization"
+            subprocess.run([options.official_pack_tool, options.runtime / executable, source, workspace],
+                           check=True, timeout=200)
+            evidence = json.loads((workspace / "result.json").read_text(encoding="utf-8"))
+            if not evidence["original_unchanged"]:
+                raise RuntimeError("Original pack verification failed")
+            for pack in packs:
+                name = pack["channel"]
+                (workspace / "output" / name).rename(destination / "behavior_packs" / name)
+                pack["representation"] = "official_archive"
+                pack["original_bytes"] = sum(row["bytes"] for path, row in evidence["original_files"].items()
+                                             if path.startswith(name + "/"))
+                pack["optimized_bytes"] = sum(row["bytes"] for path, row in evidence["optimized_files"].items()
+                                              if path.startswith(name + "/"))
         (destination / "config/default").mkdir(parents=True)
         write_json(destination / "config/default/permissions.json", {"allowed_modules": ["@minecraft/server"]})
         write_json(world / "world_behavior_packs.json",
@@ -403,7 +423,7 @@ def trial(options, directory, variant, scenario, port):
                 raise RuntimeError("OS did not apply the requested CPU affinity")
         active = list(zip(packs, distribute(len(packs), scenario.get("weight", 1), options.fixed_work)))
         # Batch markers to keep the per-pack measurement windows aligned.
-        batch_events = scenario.get("mode") in SCRIPT_MODES and len(active) > 1
+        batch_events = scenario.get("mode") in (*SCRIPT_MODES, "dimension-repeated", "dimension-reused") and len(active) > 1
         channels = [pack["channel"] for pack, _ in active]
         start_commands = []
         for index, (pack, weight) in enumerate(active):
@@ -620,6 +640,7 @@ def main():
     parser.add_argument("--recovery-seconds", type=int, default=0,
                         help="Sample Endstone TPS/MSPT after stopping the workload and its recording")
     parser.add_argument("--seed", type=int, default=4310926)
+    parser.add_argument("--official-pack-tool", type=Path, help="Bake staged original fixtures with the verified native Windows toolkit")
     parser.add_argument("--bds-max-threads", type=int, help="Override stock BDS max-threads in the isolated trial")
     parser.add_argument("--cpu-affinity", type=int, nargs="+", help="Constrain the staged Windows Bedrock process after fixture setup")
     parser.add_argument("--port", type=int, default=31000)
@@ -646,6 +667,10 @@ def main():
             parser.error(f"{variant} requires the compiled optimizer plugin")
         if spark_enabled(variant) and (not options.spark_plugin or not options.spark_plugin.is_file()):
             parser.error(f"{variant} requires a separate Spark plugin")
+    if options.official_pack_tool:
+        if os.name != "nt":
+            parser.error("The official baker is Windows-only")
+        options.official_pack_tool = options.official_pack_tool.resolve(strict=True)
     if not 4096 <= options.allocation_interval <= 1_000_000_000 or (
             options.slow_tick_ms is not None and not 1 <= options.slow_tick_ms <= 1000):
         parser.error("Invalid profiling interval or slow-tick threshold")
@@ -669,13 +694,13 @@ def main():
             and options.interval >= 1 and 0 <= options.packs <= 50 and 1 <= scenario.get("weight", 1) <= limit
             and 1024 <= options.port and options.port + 2 * options.repeats * len(options.variants) <= 65535):
         parser.error("Repeat count, timing, pack count, weight or port outside bounds")
-    multi_pack_fixed = (scenario.get("mode") == "script-entity" or
+    multi_pack_fixed = (scenario.get("mode") in ("script-entity", "dimension-repeated", "dimension-reused") or
                         (options.fixed_work and scenario.get("mode") == "script-dimension"))
     if options.work_ticks is not None and (not 1 <= options.work_ticks <= 2400 or not options.packs
                                            or options.trigger_mspt or (options.packs != 1 and not multi_pack_fixed)
                                            or scenario.get("pack_modes") or scenario.get("mode") in
                                            ("scheduler-stress", "custom-entity-ai", "mixed-workload")):
-        parser.error("Use 1–2400 fixed callbacks with one bounded pack, a fixed-total dimension set or a Script API entity set, and no auto trigger")
+        parser.error("Use 1–2400 fixed callbacks with one bounded pack or a supported multi-pack fixture, and no auto trigger")
     if not 0 <= options.recovery_seconds <= 60 or (options.recovery_seconds and (
             not options.packs or options.work_ticks or "A" in options.variants
             or options.interval > options.recovery_seconds)):
