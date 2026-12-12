@@ -10,7 +10,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "benchmarks/tools"))
-from capture import safe_export
+from capture import local_script_profile
 from profiles import parse
 from run import PINNED_BDS, Server, pack_event, sha256, stage
 
@@ -106,13 +106,7 @@ def main():
             time.sleep(5 if args.script_profile or args.spark else 2)
             if args.script_profile:
                 saved_profile = server.request("script profiler stop", r"Profile saved to '([^'\r\n]+\.cpuprofile)'")
-                source = Path(saved_profile[1])
-                if not source.is_absolute():
-                    source = folder / source
-                approved = [folder / "logs/profiles"]
-                if os.name == "nt" and os.environ.get("APPDATA"):
-                    approved.append(Path(os.environ["APPDATA"]) / "Minecraft Bedrock Server/logs/profiles")
-                profile = parse(safe_export(source, approved, ".cpuprofile", launched))
+                profile = parse(local_script_profile(folder, saved_profile[1], launched))
                 if not profile["sample_count"]:
                     raise RuntimeError("Empty script profiler output")
                 print(f"Parsed {profile['sample_count']} script CPU samples", flush=True)

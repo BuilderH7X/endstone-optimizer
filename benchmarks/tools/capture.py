@@ -34,6 +34,26 @@ def safe_export(source, roots, suffix, since):
     return resolved
 
 
+def local_script_profile(folder, reported_path, since):
+    source = Path(reported_path)
+    if not source.is_absolute():
+        source = folder / source
+    roots = [folder]
+    if os.name == "nt" and os.environ.get("APPDATA"):
+        roots.append(Path(os.environ["APPDATA"]) / "Minecraft Bedrock Server/logs/profiles")
+    if os.name == "posix":
+        app_data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+        roots += [app_data / "Minecraft Bedrock Server/logs/profiles",
+                  app_data / "Mojang/Minecraft Bedrock Server/logs/profiles"]
+    try:
+        return safe_export(source, roots, ".cpuprofile", since)
+    except ValueError as error:
+        parents = source.parts[-5:-1]
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            raise ValueError(f"{error}; Linux capture directory suffix {parents!r}") from error
+        raise
+
+
 @contextmanager
 def capture(server, folder, directory, variant, options):
     active = []
@@ -64,18 +84,11 @@ def capture(server, folder, directory, variant, options):
                     root = folder / "plugins/spark/profiles"
                     result = server.request("spark profiler stop --save-to-file",
                                             r"Saved to .*[\\/](profile-[\w-]+\.sparkprofile)", timeout=30)
-                    source, roots, extension = root / result[1], [root], ".sparkprofile"
+                    path = safe_export(root / result[1], [root], ".sparkprofile", started)
                 else:
                     result = server.request("script profiler stop",
                                             r"Profile saved to '([^'\r\n]+\.cpuprofile)'", timeout=25)
-                    roots = [folder / "logs/profiles"]
-                    if os.name == "nt" and os.environ.get("APPDATA"):
-                        roots.append(Path(os.environ["APPDATA"]) / "Minecraft Bedrock Server/logs/profiles")
-                    source = Path(result[1])
-                    if not source.is_absolute():
-                        source = folder / source
-                    extension = ".cpuprofile"
-                path = safe_export(source, roots, extension, started)
+                    path = local_script_profile(folder, result[1], started)
                 exports = directory / "profiles"
                 exports.mkdir(exist_ok=True)
                 shutil.copy2(path, exports / path.name)
