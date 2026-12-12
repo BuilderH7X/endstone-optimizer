@@ -40,16 +40,16 @@ jobs:
           .phase2-runtime/bin/python tests/integration_smoke.py --provision \
             --runtime runs/linux-bds --plugin build/linux/endstone_optimizer.so \
             --out runs/linux-test --port 31890 --spark runs/tools/endstone_spark.so --script-profile \
-            --dimension-sdk-probe build/linux/endstone_dimension_sdk_probe.so --actor-scan
+            --dimension-sdk-probe build/linux/endstone_dimension_sdk_probe.so --actor-scan --pack-tools build/linux/optimizer-tools
       - name: Package
         run: |
           mkdir dist
-          cp build/linux/endstone_optimizer.so LICENSE THIRD-PARTY-NOTICES.txt dist/
+          cp build/linux/endstone_optimizer.so build/linux/optimizer-tools LICENSE THIRD-PARTY-NOTICES.txt dist/
           cp build/linux/_deps/endstone-src/LICENSE dist/ENDSTONE-LICENSE.txt
           cp build/linux/_deps/json-src/LICENSE.MIT dist/JSON-LICENSE.txt
           cp build/linux/_deps/expected-lite-src/LICENSE.txt dist/EXPECTED-LITE-LICENSE.txt
           cd dist
-          sha256sum endstone_optimizer.so > SHA256SUMS
+          sha256sum endstone_optimizer.so optimizer-tools > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: endstone-optimizer-linux-x86-64

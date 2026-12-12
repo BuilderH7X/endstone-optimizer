@@ -1,5 +1,6 @@
 #include "optimizer/Analysis.hpp"
 #include "optimizer/Advisor.hpp"
+#include "optimizer/Pregeneration.hpp"
 #include "optimizer/EntityAnalysis.hpp"
 #include "optimizer/Topology.hpp"
 
@@ -76,6 +77,12 @@ public:
     }
 
     void onDisable() override {
+        if (pregeneration_task_) pregeneration_task_->cancel();
+        try {
+            pregeneration_.stop(getServer());
+        } catch (const std::exception &error) {
+            getLogger().warning("[PREGEN-001] {}", error.what());
+        }
         if (task_) task_->cancel();
         task_.reset();
         if (reload_task_) reload_task_->cancel();
@@ -96,7 +103,8 @@ public:
         const auto action = args.empty() ? std::string_view("help") : std::string_view(args[0]);
         const bool admin = action == "benchmark" || action == "debug" || action == "report" || action == "reload" ||
                            action == "profile" || action == "spikes" || action == "addons" || action == "hotspots" ||
-                           action == "optimize" || action == "entities" || action == "advisor" || action == "tune";
+                           action == "optimize" || action == "entities" || action == "advisor" || action == "tune" ||
+                           action == "pregenerate";
         if (!allowed(admin, sender.hasPermission(admin_permission))) {
             send("You do not have permission to run this action.");
             return true;
@@ -108,9 +116,11 @@ public:
                 send("/eo benchmark start|stop|status | report [html|optimization] | debug on|off | reload | profile status | spikes | hotspots | addons");
             if (sender.hasPermission(admin_permission)) send("/eo optimize status|modules|validation|conflicts | entities stats|types|dimensions|density");
             if (sender.hasPermission(admin_permission))
-                send("/eo hardware | advisor status|analyze|export | tune recommend");
+                send("/eo hardware | advisor status|analyze|export | tune recommend | pregenerate status");
         } else if (action == "hardware") {
             send(topology_.dump());
+        } else if (action == "pregenerate") {
+            send(pregeneration_command(args[1]));
         } else if (action == "advisor") {
             if (args[1] == "export") {
                 send(queue_report(history_, "advisor"));
@@ -245,6 +255,50 @@ public:
     }
 
 private:
+    void finish_pregeneration_tick() {
+        try {
+            pregeneration_.tick(getServer());
+        } catch (const std::exception &error) {
+            getLogger().warning("[PREGEN-002] {}", error.what());
+            try {
+                pregeneration_.stop(getServer());
+            } catch (const std::exception &cleanup) {
+                getLogger().warning("[PREGEN-001] {}", cleanup.what());
+            }
+        }
+        if (!pregeneration_.active()) {
+            pregeneration_task_->cancel();
+            pregeneration_task_.reset();
+            getLogger().info("[PREGEN-003] {}", pregeneration_.status().dump());
+        }
+    }
+
+    std::string pregeneration_command(std::string_view action) {
+        try {
+            auto &server = getServer();
+            if (action == "start") {
+                if (support_ != Support::Supported && support_ != Support::Partial)
+                    return "Pregeneration requires the verified SDK and loader version.";
+                pregeneration_.start(server, getDataFolder());
+                try {
+                    pregeneration_task_ = server.getScheduler().runTaskTimer(*this, [this] { finish_pregeneration_tick(); }, 20, 20);
+                } catch (...) {
+                    pregeneration_.stop(server);
+                    throw;
+                }
+            } else if (action == "pause") pregeneration_.pause(server);
+            else if (action == "resume") pregeneration_.resume();
+            else if (action == "cancel") {
+                pregeneration_.stop(server);
+                if (pregeneration_task_) pregeneration_task_->cancel();
+                pregeneration_task_.reset();
+            }
+            return pregeneration_.status().dump();
+        } catch (const std::exception &error) {
+            return std::format("Pregeneration operation rejected: {}", error.what());
+        }
+    }
+
     nlohmann::json make_tuning_plan() const {
         try {
             return tuning_plan(performance_properties(read_bounded("server.properties", 1024 * 1024)),
@@ -265,6 +319,7 @@ private:
             result["last_entity_observation"] = {{"age_seconds", now - entry.at("uptime_s").get<double>()},
                 {"actors", entry.at("loaded_entities")}, {"complete", entry.at("complete")}};
         }
+        result["pregeneration"] = pregeneration_.status();
         return result;
     }
 
@@ -423,6 +478,12 @@ private:
         if (config.enabled && config.telemetry)
             replacement = getServer().getScheduler().runTaskTimer(*this, [this] { sample(); },
                                                                   config.interval, config.interval);
+        if (pregeneration_task_) pregeneration_task_->cancel();
+        try {
+            pregeneration_.stop(getServer());
+        } catch (const std::exception &error) {
+            getLogger().warning("[PREGEN-001] {}", error.what());
+        }
         if (task_) task_->cancel();
         task_ = std::move(replacement);
         history_ = std::move(next);
@@ -560,6 +621,8 @@ private:
     RateLimit limiter_;
     History history_{16};
     DiagnosticBudget budget_;
+    Pregeneration pregeneration_;
+    std::shared_ptr<endstone::Task> pregeneration_task_;
     std::uint64_t skipped_scans_{};
     std::deque<nlohmann::json> entity_history_;
     EntityValidation entity_validation_;

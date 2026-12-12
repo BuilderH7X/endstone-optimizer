@@ -53,7 +53,7 @@ jobs:
           if ((Get-FileHash $spark).Hash -ne 'fe56cedf3fc50abc68c165b4e94d9f55c1d0348b3adf5807de32b66006050e2d') {
               throw 'Unverified Spark DLL'
           }
-          & $python tests/integration_smoke.py --provision --runtime runs/windows-bds --plugin build/windows/endstone_optimizer.dll --out runs/windows-test --port 31890 --spark $spark --script-profile --dimension-sdk-probe build/windows/endstone_dimension_sdk_probe.dll --actor-scan
+          & $python tests/integration_smoke.py --provision --runtime runs/windows-bds --plugin build/windows/endstone_optimizer.dll --out runs/windows-test --port 31890 --spark $spark --script-profile --dimension-sdk-probe build/windows/endstone_dimension_sdk_probe.dll --actor-scan --pack-tools build/windows/optimizer-tools.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Optional memory workload evidence
         if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke && inputs.native_memory_evidence
@@ -99,12 +99,13 @@ jobs:
       - name: Package
         run: |
           New-Item -ItemType Directory dist | Out-Null
-          Copy-Item build/windows/endstone_optimizer.dll,LICENSE,THIRD-PARTY-NOTICES.txt dist
+          Copy-Item build/windows/endstone_optimizer.dll,build/windows/optimizer-tools.exe,LICENSE,THIRD-PARTY-NOTICES.txt dist
           Copy-Item build/windows/_deps/endstone-src/LICENSE dist/ENDSTONE-LICENSE.txt
           Copy-Item build/windows/_deps/json-src/LICENSE.MIT dist/JSON-LICENSE.txt
           Copy-Item build/windows/_deps/expected-lite-src/LICENSE.txt dist/EXPECTED-LITE-LICENSE.txt
           $digest = (Get-FileHash dist/endstone_optimizer.dll -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$digest  endstone_optimizer.dll" | Set-Content -Encoding ascii dist/SHA256SUMS
+          $toolDigest = (Get-FileHash dist/optimizer-tools.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          @("$digest  endstone_optimizer.dll", "$toolDigest  optimizer-tools.exe") | Set-Content -Encoding ascii dist/SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: endstone-optimizer-windows-x64

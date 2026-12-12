@@ -197,9 +197,12 @@ bool allowed(bool admin_action, bool operator_permission) { return !admin_action
 bool valid_command(const std::vector<std::string> &args) {
     if (args.empty()) return true;
     if (args.size() == 3)
-        return args[0] == "optimize" && (args[1] == "info" || args[1] == "enable" || args[1] == "disable");
+        return (args[0] == "optimize" && (args[1] == "info" || args[1] == "enable" || args[1] == "disable")) ||
+               (args[0] == "pregenerate" && args[1] == "start" && args[2] == "confirm");
     if (args.size() == 2) {
         if (args[0] == "advisor") return args[1] == "analyze" || args[1] == "export" || args[1] == "status";
+        if (args[0] == "pregenerate") return args[1] == "status" || args[1] == "pause" ||
+                                               args[1] == "resume" || args[1] == "cancel";
         if (args[0] == "tune") return args[1] == "recommend";
         if (args[0] == "benchmark") return args[1] == "start" || args[1] == "stop" || args[1] == "status";
         if (args[0] == "debug") return args[1] == "on" || args[1] == "off";

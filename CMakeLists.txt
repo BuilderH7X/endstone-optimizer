@@ -34,9 +34,16 @@ else()
     target_link_options(optimizer_core PUBLIC -stdlib=libc++)
 endif()
 
-endstone_add_plugin(optimizer src/Plugin.cpp)
+endstone_add_plugin(optimizer src/Plugin.cpp src/Pregeneration.cpp)
 target_link_libraries(optimizer PRIVATE optimizer_core)
 target_compile_definitions(optimizer PRIVATE OPTIMIZER_VERSION="${PROJECT_VERSION}")
+
+add_executable(optimizer-tools src/ToolsMain.cpp src/PackTools.cpp)
+target_link_libraries(optimizer-tools PRIVATE optimizer_core)
+if(WIN32)
+    target_compile_definitions(optimizer-tools PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(optimizer-tools PRIVATE bcrypt)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)

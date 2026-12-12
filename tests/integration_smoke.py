@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 from types import SimpleNamespace
 import time
@@ -33,6 +34,7 @@ def main():
     parser.add_argument("--version", default="0.8.0")
     parser.add_argument("--expected-endstone", default="0.11.16", help="Expected loader version in the isolated test")
     parser.add_argument("--spark", type=Path)
+    parser.add_argument("--pack-tools", type=Path, help="Exercise the native Phase 8 offline tools")
     parser.add_argument("--dimension-sdk-probe", type=Path, help="Run the isolated C++ public SDK fixture")
     parser.add_argument("--actor-scan", action="store_true", help="Measure 200 synchronous actor scans with 100 chickens")
     args = parser.parse_args()
@@ -82,6 +84,25 @@ def main():
                      ("endstone_spark.dll" if os.name == "nt" else "endstone_spark.so"))
         (spark / "config.toml").write_text("backgroundProfiler = false\nallocationRateMetrics = false\n")
     cfg = folder / "plugins/optimizer/config.json"
+    if args.pack_tools:
+        tool = args.pack_tools.resolve(strict=True)
+        source_pack = folder / "behavior_packs" / packs[0]["channel"]
+        inspection = json.loads(subprocess.check_output([tool, "inspect", source_pack], timeout=25))
+        if not inspection["script_entries"]:
+            raise RuntimeError("Native pack inspection did not find script entries")
+        reviewed_plan = subprocess.check_output([tool, "tune", "safe", folder / "server.properties"], timeout=25)
+        if json.loads(reviewed_plan)["recommendations"]:
+            raise RuntimeError("Safe profile generated a configuration change")
+        if os.name == "nt":
+            pack_input = args.out / "authorized-input"
+            pack_input.mkdir()
+            shutil.copytree(source_pack, pack_input / source_pack.name)
+            workspace = args.out / "pack-optimization"
+            subprocess.run([tool, "optimize-packs", args.runtime / binary, pack_input, workspace],
+                           check=True, timeout=75)
+            bake = json.loads((workspace / "result.json").read_text())
+            if not bake["original_unchanged"] or bake["bds_sha256"] != digest:
+                raise RuntimeError("Missing native pack optimization evidence")
     channel = packs[0]["channel"]
     if args.version != "0.1.0":
         config = json.loads(cfg.read_text())
@@ -90,6 +111,10 @@ def main():
             config["entity_analysis"].update(enabled=True, shadow_validation=True, interval_seconds=5)
         cfg.write_text(json.dumps(config), encoding="utf-8")
     for index in (1, 2):
+        if index == 2 and args.pack_tools and os.name == "nt":
+            source_pack.rename(args.out / "loose-pack-backup")
+            shutil.copytree(workspace / "output" / source_pack.name, source_pack)
+            print("Reopening with the official optimized workload pack", flush=True)
         launched = time.time()
         server = start(folder, args.out, index)
         try:
@@ -236,6 +261,20 @@ def main():
                     raise RuntimeError(f"Cannot verify topology output: {topology}")
                 print(f"Verified startup topology {topology}", flush=True)
             if args.version == "0.8.0":
+                if index == 1:
+                    plan = cfg.parent / "pregeneration.json"
+                    plan.write_text(json.dumps({"world": "eo-bench", "seed": 4310926, "dimension": "overworld",
+                        "chunk_x": 80, "chunk_z": 80, "width": 1, "depth": 1, "disk_budget_mib": 64,
+                        "cpu_percent_one_core": 500, "mspt_limit": 45}), encoding="utf-8")
+                    server.request("eo pregenerate start confirm", "waiting_for_headroom")
+                    server.request("eo pregenerate pause", '"state":"paused"')
+                    server.request("eo pregenerate resume", "waiting_for_headroom")
+                    server.request("eo pregenerate cancel", '"state":"canceled"')
+                    checkpoint = server.sequence
+                    server.request("eo pregenerate start confirm", "waiting_for_headroom")
+                    server.wait(r'PREGEN-003.*"state":"loaded_targets_observed"', checkpoint, timeout=70)
+                    if (cfg.parent / "pregeneration-active").exists():
+                        raise RuntimeError("Temporary pregeneration marker was not cleared")
                 server.request("eo advisor export", "Report queued:")
                 advisor_id = server.wait(r"Report ready: (advisor-[\d-]+)").group(1)
                 advisor_doc = json.loads((cfg.parent / "reports" / advisor_id / "report.json").read_text())

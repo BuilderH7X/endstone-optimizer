@@ -227,6 +227,21 @@ def pack_counters(match):
                     map(int, match.groups()[2:])))
 
 
+def wait_for_spawn_fixture(server):
+    readable = (r"Successfully found the block at 8,64,8\.|The block at 8,64,8 is .*\(expected: .*\)")
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        result = server.request("testforblock 8 64 8 air",
+                                readable + "|Cannot test for block outside of the world|Unknown command",
+                                timeout=5)
+        if re.search(readable, result[0]):
+            return
+        if "Unknown command" in result[0]:
+            break
+        time.sleep(.25)
+    raise RuntimeError("Spawn fixture block was not readable")
+
+
 def pack_event(server, channel, command, phase):
     return pack_counters(server.request(f"scriptevent eobench:{channel} {command}", pack_pattern(channel, phase)))
 
@@ -349,8 +364,12 @@ def trial(options, directory, variant, scenario, port):
             for command in scenario.get("prepare", []):
                 server.send(command)
         if scenario.get("ticking_area"):
-            server.send("tickingarea add circle 0 64 0 2 eo_bench true")
-            time.sleep(2)
+            try:
+                server.request("tickingarea add circle 0 64 0 2 eo_bench true", "Added ticking area")
+                wait_for_spawn_fixture(server)
+            except RuntimeError as error:
+                write_json(directory / "setup-failure.json", {"stage": "spawn_fixture", "reason": str(error)})
+                raise
         if scenario.get("obstacles"):
             server.request("fill -8 98 -8 24 98 24 stone", "blocks filled|Successfully filled")
             server.request("fill 8 99 -8 8 101 15 stone", "blocks filled|Successfully filled")
@@ -399,8 +418,7 @@ def trial(options, directory, variant, scenario, port):
         marks = {}
         if recording:
             server.request("eo benchmark start", r"Benchmark recording started")
-        if options.work_ticks:
-            pack_events(server, stop_commands, "stopped", batch_events)
+        warmup = pack_events(server, stop_commands, "stopped", batch_events) if options.work_ticks else {}
         region_waves = []
 
         def cycle_regions(elapsed):
@@ -448,6 +466,7 @@ def trial(options, directory, variant, scenario, port):
             else:
                 complete = None
                 marks = pack_events(server, mark_commands, "marked", batch_events)
+                warmup = marks
             # Marks acknowledge the preceding batch before chunk requests enter the console queue.
             if scenario.get("prepare_during_measurement"):
                 for command in scenario["prepare"]:
@@ -461,8 +480,7 @@ def trial(options, directory, variant, scenario, port):
             elif not complete():
                 raise RuntimeError("Fixed-work trial timed out before every pack completed")
         totals = {}
-        if not options.work_ticks:
-            pack_events(server, stop_commands, "stopped", batch_events)
+        post_measurement = pack_events(server, stop_commands, "stopped", batch_events) if not options.work_ticks else ends
         for channel in channels:
             measured = ends[channel]
             totals[channel] = {key: measured[key] - marks[channel][key] for key in ("calls", "results", "failures")}
@@ -484,8 +502,13 @@ def trial(options, directory, variant, scenario, port):
         shutdown = server.close()
     if not shutdown["graceful_shutdown"]:
         raise RuntimeError(f"Server did not shut down cleanly in {directory.name}")
-    if any(pack["failures"] for pack in totals.values()):
-        raise RuntimeError(f"Workload recorded failures: {totals}")
+    phase_failures = {"warmup": sum(row["failures"] for row in warmup.values()),
+                      "measurement": sum(row["failures"] for row in totals.values()),
+                      "after_measurement": sum(post_measurement[k]["failures"] - ends[k]["failures"] for k in ends),
+                      "pending_at_measurement_end": sum(row["pending"] for row in totals.values())}
+    write_json(directory / "workload-phases.json", phase_failures)
+    if phase_failures["measurement"] or phase_failures["after_measurement"]:
+        raise RuntimeError(f"Workload recorded failures: {phase_failures}")
     tps = [row["tps"] for row in rows if row["tps"] is not None]
     mspt = [row["mspt"] for row in rows if row["mspt"] is not None]
     observed_dimensions = {}
@@ -516,7 +539,7 @@ def trial(options, directory, variant, scenario, port):
         "work_ticks_per_pack": options.work_ticks,
         "resident_bytes_final": rows[-1]["resident_bytes"], "resident_bytes_peak_sample": max(row["resident_bytes"] for row in rows),
         "pack_count_mode": "fixed script calls/tick" if options.fixed_work else "scaled script calls/tick",
-        "workload": totals, "player_count": 0,
+        "workload": totals, "workload_phases": phase_failures, "player_count": 0,
         "entity_count": sum(row["entities"] for row in observed_dimensions.values()) if observed_dimensions else None,
         "final_sampled_dimensions": observed_dimensions, "cpu_percent_one_core": cpu,
         "resident_bytes_mean": statistics.mean(row["resident_bytes"] for row in rows),
