@@ -40,7 +40,7 @@ jobs:
           .phase2-runtime/bin/python tests/integration_smoke.py --provision \
             --runtime runs/linux-bds --plugin build/linux/endstone_optimizer.so \
             --out runs/linux-test --port 31890 --spark runs/tools/endstone_spark.so --script-profile \
-            --dimension-sdk-probe build/linux/endstone_dimension_sdk_probe.so
+            --dimension-sdk-probe build/linux/endstone_dimension_sdk_probe.so --actor-scan
       - name: Package
         run: |
           mkdir dist

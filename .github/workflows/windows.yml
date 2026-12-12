@@ -49,7 +49,7 @@ jobs:
           if ((Get-FileHash $spark).Hash -ne 'fe56cedf3fc50abc68c165b4e94d9f55c1d0348b3adf5807de32b66006050e2d') {
               throw 'Unverified Spark DLL'
           }
-          & $python tests/integration_smoke.py --provision --runtime runs/windows-bds --plugin build/windows/endstone_optimizer.dll --out runs/windows-test --port 31890 --spark $spark --script-profile --dimension-sdk-probe build/windows/endstone_dimension_sdk_probe.dll
+          & $python tests/integration_smoke.py --provision --runtime runs/windows-bds --plugin build/windows/endstone_optimizer.dll --out runs/windows-test --port 31890 --spark $spark --script-profile --dimension-sdk-probe build/windows/endstone_dimension_sdk_probe.dll --actor-scan
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Package
         run: |
