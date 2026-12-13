@@ -445,7 +445,8 @@ def trial(options, directory, variant, scenario, port):
                 raise RuntimeError("OS did not apply the requested CPU affinity")
         active = list(zip(packs, distribute(len(packs), scenario.get("weight", 1), options.fixed_work)))
         # Batch markers to keep the per-pack measurement windows aligned.
-        batch_events = scenario.get("mode") in (*SCRIPT_MODES, "dimension-repeated", "dimension-reused") and len(active) > 1
+        batch_events = scenario.get("mode") in (*SCRIPT_MODES, "script-computation", "dimension-repeated",
+                                                   "dimension-reused") and len(active) > 1
         channels = [pack["channel"] for pack, _ in active]
         start_commands = []
         for index, (pack, weight) in enumerate(active):
@@ -550,7 +551,7 @@ def trial(options, directory, variant, scenario, port):
                       "after_measurement": sum(post_measurement[k]["failures"] - ends[k]["failures"] for k in ends),
                       "pending_at_measurement_end": sum(row["pending"] for row in totals.values())}
     write_json(directory / "workload-phases.json", phase_failures)
-    if phase_failures["measurement"] or phase_failures["after_measurement"]:
+    if not options.stress_limits and (phase_failures["measurement"] or phase_failures["after_measurement"]):
         raise RuntimeError(f"Workload recorded failures: {phase_failures}")
     tps = [row["tps"] for row in rows if row["tps"] is not None]
     mspt = [row["mspt"] for row in rows if row["mspt"] is not None]
