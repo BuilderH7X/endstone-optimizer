@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,7 +15,7 @@ sys.path.insert(0, str(ROOT / "benchmarks/tools"))
 from capture import local_script_profile
 from packs import generate
 from profiles import parse
-from run import PINNED_BDS, Server, pack_event, sha256, stage, wait_for_spawn_fixture
+from run import BDS_VERSION, PINNED_BDS, Server, pack_event, sha256, stage, wait_for_spawn_fixture
 
 
 def start(folder, directory, index):
@@ -31,8 +32,8 @@ def main():
     parser.add_argument("--port", type=int, default=31800)
     parser.add_argument("--script-profile", action="store_true")
     parser.add_argument("--provision", action="store_true", help="Provision BDS with the pinned official Endstone launcher")
-    parser.add_argument("--version", default="0.8.0")
-    parser.add_argument("--expected-endstone", default="0.11.16", help="Expected loader version in the isolated test")
+    parser.add_argument("--version", default="0.9.0")
+    parser.add_argument("--expected-endstone", default="0.11.17", help="Expected loader version in the isolated test")
     parser.add_argument("--spark", type=Path)
     parser.add_argument("--pack-tools", type=Path, help="Exercise the native Phase 8 offline tools")
     parser.add_argument("--dimension-sdk-probe", type=Path, help="Run the isolated C++ public SDK fixture")
@@ -48,7 +49,7 @@ def main():
         args.runtime.mkdir(parents=True, exist_ok=False)
         upstream = start(args.runtime, args.out, "provision")
         try:
-            upstream.wait(r"Version: 1\.26\.65\.1\b", timeout=180)
+            upstream.wait(rf"Version: {re.escape(BDS_VERSION)}\b", timeout=180)
             upstream.wait(r"Server started\.", timeout=150)
         finally:
             upstream.close()
@@ -67,7 +68,7 @@ def main():
 
     persistence = []
     dimension = None
-    if args.version in ("0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0"):
+    if args.version in ("0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0"):
         persistence = [generate("script-properties", index, folder / "behavior_packs") for index in (1, 2)]
         dimension = generate("script-dimension", 1, folder / "behavior_packs")
         pack_list = folder / "worlds/eo-bench/world_behavior_packs.json"
@@ -107,7 +108,7 @@ def main():
     if args.version != "0.1.0":
         config = json.loads(cfg.read_text())
         config["analysis"].update(extended_resources=True, incidents=True, spike_mspt=1)
-        if args.version in ("0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0"):
+        if args.version in ("0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0"):
             config["entity_analysis"].update(enabled=True, shadow_validation=True, interval_seconds=5)
         cfg.write_text(json.dumps(config), encoding="utf-8")
     for index in (1, 2):
@@ -120,7 +121,8 @@ def main():
         try:
             build = server.wait(r"Build ID: (\d+)", timeout=120).group(1)
             server.wait(r"\[CORE-001\] Endstone Optimizer enabled", timeout=120)
-            if build != expected_build:
+            server.wait(r"Server started\.", timeout=120)
+            if expected_build is not None and build != expected_build:
                 raise RuntimeError("Unexpected BDS build")
             print(f"Test BDS build {build}", flush=True)
             if args.dimension_sdk_probe:
@@ -128,7 +130,7 @@ def main():
                 if probe[0].endswith("unavailable"):
                     raise RuntimeError("The SDK dimension probe could not resolve the three vanilla dimensions")
                 print(probe[0], flush=True)
-                if args.version in ("0.5.0", "0.6.0", "0.7.0", "0.8.0"):
+                if args.version in ("0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0"):
                     if index == 1:
                         server.request("tickingarea add circle 8 64 8 1 eo_probe true", "Added ticking area")
                     for _ in range(80):
@@ -138,7 +140,7 @@ def main():
                         time.sleep(.25)
                     else:
                         raise RuntimeError("The probe chunk did not load")
-                    if args.version == "0.8.0":
+                    if args.version in ("0.8.0", "0.9.0"):
                         wait_for_spawn_fixture(server)
                     for material in (("stone", "glass") if index == 1 else ("glass",)):
                         if index == 1:
@@ -149,7 +151,7 @@ def main():
                         if "combined 256" not in marker[0]:
                             raise RuntimeError(f"Public chunk snapshot check failed: {marker[0]}")
                         print(marker[0], flush=True)
-                if args.version in ("0.6.0", "0.7.0", "0.8.0"):
+                if args.version in ("0.6.0", "0.7.0", "0.8.0", "0.9.0"):
                     checkpoint = server.sequence
                     requested = time.monotonic()
                     server.request("tickingarea add circle 1024 64 1024 1 eo_boundary true", "Added ticking area")
@@ -194,20 +196,20 @@ def main():
                 server.request("eo optimize info script-dimension", "No verified Script API dimension resolver")
                 server.request("eo optimize enable script-dimension", "Engine activation unavailable: no verified implementation")
             server.request("eo help", "/eo help")
-            if args.version == "0.8.0":
+            if args.version in ("0.8.0", "0.9.0"):
                 server.request("eo hardware", "startup_affinity_logical")
                 server.request("eo advisor status", "Profile safe")
                 server.request("eo advisor analyze", "Advisor (collecting|observed|stale_or_unavailable)")
                 server.request("eo tune recommend", "No supported configuration proposal" if
-                               args.expected_endstone == "0.11.16" else "Tuning requires the pinned BDS")
+                               args.expected_endstone == "0.11.17" else "Tuning requires the pinned BDS")
             server.request("eo version", "Endstone Optimizer v" + args.version)
             platform_name = "Windows" if os.name == "nt" else "Linux"
             support = "Supported" if os.name == "nt" else "Partially supported"
-            if args.expected_endstone != "0.11.16":
+            if args.expected_endstone != "0.11.17":
                 support = "Unsupported"
             server.request("eo compatibility", rf"{platform_name} x86-64 \| {support}")
             server.request("eo modules", "network v0.1.0: unavailable")
-            if args.version in ("0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0"):
+            if args.version in ("0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0"):
                 server.request("eo optimize modules", "snapshot-grid.*research_only")
                 server.request("eo optimize info entity-query", "No verified interception")
             server.request("eo invalid", "Invalid arguments")
@@ -247,12 +249,12 @@ def main():
             server.request("eo benchmark stop", "Report queued:")
             report = server.wait(r"Report ready: (benchmark-[\d-]+)").group(1)
             document = json.loads((cfg.parent / "reports" / report / "report.json").read_text())
-            if args.version in ("0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0"):
+            if args.version in ("0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0"):
                 state = document["optimization"]
                 if not document["entity_observations"] or state["active_engine_modules"] or not state["validation"]["matched"]:
                     raise RuntimeError("Missing entity observation or shadow-validation evidence")
                 server.request("eo entities stats", "Sampled loaded actors")
-            if args.version in ("0.5.0", "0.6.0", "0.7.0", "0.8.0"):
+            if args.version in ("0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0"):
                 parallel = document["optimization"]["parallel"]
                 topology = parallel["topology"]
                 runtime = document["optimization"]["runtime"]
@@ -263,8 +265,8 @@ def main():
                 if topology["schema_version"] != 1 or not topology["os_online_logical"]:
                     raise RuntimeError(f"Cannot verify topology output: {topology}")
                 print(f"Verified startup topology {topology}", flush=True)
-            if args.version == "0.8.0":
-                if index == 1 and args.expected_endstone == "0.11.16":
+            if args.version in ("0.8.0", "0.9.0"):
+                if index == 1 and args.expected_endstone == "0.11.17":
                     plan = cfg.parent / "pregeneration.json"
                     plan.write_text(json.dumps({"world": "eo-bench", "seed": 4310927, "dimension": "overworld",
                         "chunk_x": 80, "chunk_z": 80, "width": 1, "depth": 1, "disk_budget_mib": 64,
@@ -294,7 +296,7 @@ def main():
                 server.request("eo advisor export", "Report queued:")
                 advisor_id = server.wait(r"Report ready: (advisor-[\d-]+)").group(1)
                 advisor_doc = json.loads((cfg.parent / "reports" / advisor_id / "report.json").read_text())
-                valid_tuning = (advisor_doc["tuning"].get("profile") == "safe" if args.expected_endstone == "0.11.16"
+                valid_tuning = (advisor_doc["tuning"].get("profile") == "safe" if args.expected_endstone == "0.11.17"
                                 else "error" in advisor_doc["tuning"])
                 if (advisor_doc["advisor"]["schema_version"] != 1 or not valid_tuning
                         or not advisor_doc["advisor"]["evidence"]["system_memory"]["physical_bytes"]):
@@ -306,7 +308,7 @@ def main():
                 server.request("eo profile status", "Ordinary telemetry|Spark enabled|Spark unavailable")
                 server.request("eo memory", "Process working set bytes")
                 server.request("eo spikes", "Incident [0-9]+")
-                optimization_export = args.version in ("0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0") and index == 2
+                optimization_export = args.version in ("0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0") and index == 2
                 server.request("eo report optimization" if optimization_export else "eo report html", "Report queued:")
                 category = "optimization" if optimization_export else "history"
                 exported = server.wait(rf"Report ready: ({category}-[\d-]+)").group(1)

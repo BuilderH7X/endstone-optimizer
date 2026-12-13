@@ -297,9 +297,9 @@ json inspect_pack(const fs::path &pack) {
 
 #ifdef _WIN32
 json optimize_packs(const fs::path &bds, const fs::path &input, const fs::path &workspace) {
-    constexpr auto pinned = "1dd638ca380b1f30156a814e7bf568932f04f977b504601817961f782609dc4e";
+    constexpr auto pinned = "d3a63550e2a8c414941cfed0db71460ecf02b5abb62ce63d65eb9a44b6f684dd";
     if (linked(bds) || !fs::is_regular_file(bds) || sha256(bds) != pinned)
-        throw std::runtime_error("Pack optimization requires the verified Windows BDS 1.26.65.1 build 53624742");
+        throw std::runtime_error("Pack optimization requires the verified Windows BDS 1.26.70.3 build 53798458");
     const auto executable = fs::canonical(bds);
     const auto files = pack_files(input);
     const auto source = fs::canonical(input);

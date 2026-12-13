@@ -29,9 +29,10 @@ SCENARIOS.update(json.loads((ROOT / "scenarios/phase4.json").read_text()))
 SCENARIOS.update(json.loads((ROOT / "scenarios/phase5.json").read_text()))
 OPTIMIZER = ("C", "D", "E", "F", "G")
 OPTIMIZER_FILENAME = "endstone_optimizer.dll" if os.name == "nt" else "endstone_optimizer.so"
+BDS_VERSION = "1.26.70.3"
 PINNED_BDS = {
-    "nt": ("53624742", "1dd638ca380b1f30156a814e7bf568932f04f977b504601817961f782609dc4e"),
-    "posix": ("53624744", "ae606d06f9803b4e56b6af7ae15fdc149736fb27096221a0ec082881e897b067"),
+    "nt": ("53798458", "d3a63550e2a8c414941cfed0db71460ecf02b5abb62ce63d65eb9a44b6f684dd"),
+    "posix": (None, "99974bcda94f033a3b715e159a2b6b55da684a9fbe2eb9dfec1d4506f5ed46d7"),
 }
 STATUS = re.compile(r"Current TPS: ([\d.]+) .*? MSPT: ([\d.]+)ms")
 MARKER = re.compile(r"EO_BENCH (\w+) (started|marked|stopped|expired) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)")
@@ -162,7 +163,7 @@ def stage(options, destination, variant, scenario, port, executable):
         metrics = destination / "plugins/bstats"
         metrics.mkdir(parents=True, exist_ok=True)
         (metrics / "config.toml").write_text("enabled = false\n", encoding="utf-8")
-        (destination / "endstone.toml").write_text('[network]\nipv6 = false\n',
+        (destination / "endstone.toml").write_text('',
                                                   encoding="utf-8")
     return props, packs
 
@@ -366,9 +367,9 @@ def trial(options, directory, variant, scenario, port):
     t0 = time.monotonic()
     server = Server(command, folder, directory / "server.log", env)
     try:
-        runtime = server.wait(r"Version: (1\.26\.65\.1)\b", timeout=120).group(1)
+        runtime = server.wait(rf"Version: ({re.escape(BDS_VERSION)})\b", timeout=120).group(1)
         build = server.wait(r"Build ID: (\d+)").group(1)
-        if build != expected_build:
+        if expected_build is not None and build != expected_build:
             raise RuntimeError("Running BDS build differs from the pinned benchmark build")
         server.wait(r"Server started\.", timeout=120)
         startup = time.monotonic() - t0
