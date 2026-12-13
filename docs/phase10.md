@@ -15,6 +15,12 @@ Five alternating native component pairs on hosted Ubuntu with Clang 18 and libc+
 
 Peak RSS ranged from 76.73 to 76.90 MiB for Phase 9 and from 73.74 to 73.82 MiB for Phase 10. This represents roughly 4% less peak RSS and 4.2% fewer requested allocation bytes in the standalone export fixture. [Earlier Phase 7 exporter measurements](benchmarks/phase7-memory.md)
 
+## Runtime and packages
+
+The exact packaged 15cc0a34885709a4f8e78fe5fa3081409307d3e8 candidate passed the native runtime, clean install, schema reload, saved-world property, upgrade and rollback tests on Windows and Ubuntu. The release verification workflow matched both artifact run commits and rechecked the ZIP contents and SHA-256. [Windows](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/49115903061) · [Linux](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/49115902899) · [Verification](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/49116281194)
+
+[Phase 10 benchmarks and stress limits](benchmarks/phase10-results.md)
+
 ## Supported boundaries
 
 Production engine optimization and Optimizer engine worker counts both remain zero. Automatic worker tuning exercises stock BDS. Verified add-on effects depend on changing and validating the owning pack's source. World preparation and engine diagnostics retain their experimental scope. [Capability matrix](optimization-modules.md) · [World preparation](world-pregeneration.md)

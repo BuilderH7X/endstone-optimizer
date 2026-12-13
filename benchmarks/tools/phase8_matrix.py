@@ -1,15 +1,16 @@
-"""Run Phase 8 operating comparisons sequentially on the same reference host."""
+"""Run operating comparisons sequentially on the same reference host."""
 import argparse
 from pathlib import Path
 import subprocess
 import sys
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("group", choices=("threads", "packs", "source", "terrain", "memory", "values", "advisor"))
+parser.add_argument("group", choices=("threads", "packs", "source", "terrain", "memory", "values", "advisor", "overhead"))
 parser.add_argument("--runtime", type=Path, required=True)
 parser.add_argument("--out", type=Path, required=True)
 parser.add_argument("--tool", type=Path)
 parser.add_argument("--plugin", type=Path)
+parser.add_argument("--previous-plugin", type=Path)
 parser.add_argument("--template", type=Path)
 args = parser.parse_args()
 args.out.mkdir(parents=True, exist_ok=False)
@@ -55,6 +56,23 @@ elif args.group == "values":
         for mode in order("json-repeated", "json-reused", pair):
             trial(f"{pair}-{mode}", "--scenario", mode, "--variants", "B", "--packs", 1,
                   "--warmup", 8, "--duration", 30, "--work-ticks", 140)
+elif args.group == "overhead":
+    if args.plugin is None or args.previous_plugin is None:
+        parser.error("The overhead comparison requires --plugin and --previous-plugin")
+    modes = (
+        ("bare", "A", ()),
+        ("stock", "B", ()),
+        ("disabled", "D", ("--monitoring-off",)),
+        ("monitoring", "D", ("--no-recording",)),
+        ("recording", "D", ()),
+        ("diagnostics", "D", ("--entity-analysis", "--incidents", "--adaptive")),
+        ("previous", "D", ()),
+    )
+    for pair in range(1, 4):
+        for mode, variant, extra in modes if pair % 2 else reversed(modes):
+            plugin = args.previous_plugin if mode == "previous" else args.plugin
+            trial(f"{pair}-{mode}", "--scenario", "script-mixed", "--variants", variant,
+                  "--plugin", plugin, "--packs", 10, "--warmup", 10, "--duration", 45, *extra)
 elif args.group == "advisor":
     if args.plugin is None:
         parser.error("The advisor comparison requires --plugin")

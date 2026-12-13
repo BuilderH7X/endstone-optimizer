@@ -21,5 +21,5 @@
 
 - [Ten-phase history](development-history.md)
 - [Engine capability matrix](optimization-modules.md)
-- [Phase 10 validation](phase10.md) and [Phase 9 results](benchmarks/phase9-results.md)
+- [Phase 10 validation](phase10.md), [Phase 10 benchmarks](benchmarks/phase10-results.md) and [Phase 9 results](benchmarks/phase9-results.md)
 - [Security reporting](../SECURITY.md), [contributing](../CONTRIBUTING.md) and [notices](../THIRD-PARTY-NOTICES.txt)

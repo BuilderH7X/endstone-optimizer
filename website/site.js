@@ -28,7 +28,7 @@ const cases = {
     category: "Optimizer internal memory", title: "Peak RSS while exporting 36,000 samples",
     method: "Standalone native exporter on hosted Ubuntu with Clang and libc++. Five alternating pairs with report-content parity. Lower is better.",
     rows: [["Baseline exporter", 99.42, "99.42 MiB"], ["Phase 7 exporter", 76.66, "76.66 MiB"]],
-    note: "Peak RSS fell 22.9% inside the export fixture. The comparison measures export memory rather than server memory.",
+    note: "Peak RSS fell 22.9% inside the export fixture. The comparison measures the standalone exporter process.",
     path: "phase7-memory.md"
   },
   streaming: {
