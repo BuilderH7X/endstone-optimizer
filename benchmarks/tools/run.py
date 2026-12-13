@@ -32,7 +32,7 @@ OPTIMIZER_FILENAME = "endstone_optimizer.dll" if os.name == "nt" else "endstone_
 BDS_VERSION = "1.26.70.3"
 PINNED_BDS = {
     "nt": ("53798458", "d3a63550e2a8c414941cfed0db71460ecf02b5abb62ce63d65eb9a44b6f684dd"),
-    "posix": (None, "99974bcda94f033a3b715e159a2b6b55da684a9fbe2eb9dfec1d4506f5ed46d7"),
+    "posix": ("53798479", "99974bcda94f033a3b715e159a2b6b55da684a9fbe2eb9dfec1d4506f5ed46d7"),
 }
 STATUS = re.compile(r"Current TPS: ([\d.]+) .*? MSPT: ([\d.]+)ms")
 MARKER = re.compile(r"EO_BENCH (\w+) (started|marked|stopped|expired) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)")
@@ -369,7 +369,7 @@ def trial(options, directory, variant, scenario, port):
     try:
         runtime = server.wait(rf"Version: ({re.escape(BDS_VERSION)})\b", timeout=120).group(1)
         build = server.wait(r"Build ID: (\d+)").group(1)
-        if expected_build is not None and build != expected_build:
+        if build != expected_build:
             raise RuntimeError("Running BDS build differs from the pinned benchmark build")
         server.wait(r"Server started\.", timeout=120)
         startup = time.monotonic() - t0

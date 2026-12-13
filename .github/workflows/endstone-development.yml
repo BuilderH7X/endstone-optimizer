@@ -24,6 +24,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          # This experiment and its fixtures target the Phase 8 SDK and BDS.
+          ref: ${{ github.event_name == 'workflow_dispatch' && '06b2c464f1d077b0d374fb11eca85a7af987cf63' || github.sha }}
       - name: Apply one patch to a pinned upstream checkout
         run: |
           git clone --branch v0.11.16 --depth 1 https://github.com/EndstoneMC/endstone.git runs/endstone-development

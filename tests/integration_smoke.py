@@ -1,4 +1,4 @@
-"""Optional native integration fixture for a provisioned Bedrock 26.65 server."""
+"""Optional native integration fixture for a provisioned Bedrock 26.70 server."""
 import argparse
 import json
 import os
@@ -122,7 +122,7 @@ def main():
             build = server.wait(r"Build ID: (\d+)", timeout=120).group(1)
             server.wait(r"\[CORE-001\] Endstone Optimizer enabled", timeout=120)
             server.wait(r"Server started\.", timeout=120)
-            if expected_build is not None and build != expected_build:
+            if build != expected_build:
                 raise RuntimeError("Unexpected BDS build")
             print(f"Test BDS build {build}", flush=True)
             if args.dimension_sdk_probe:
