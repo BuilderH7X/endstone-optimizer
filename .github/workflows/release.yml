@@ -1,0 +1,53 @@
+name: Verify release assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows:
+        description: Successful Windows runtime and package workflow run ID
+        required: true
+        type: string
+      linux:
+        description: Successful Linux runtime and package workflow run ID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      WINDOWS_RUN: ${{ inputs.windows }}
+      LINUX_RUN: ${{ inputs.linux }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Collect verified packages from this exact commit
+        run: |
+          mkdir -p release
+          version=$(sed -nE 's/^project\(EndstoneOptimizer VERSION ([0-9]+\.[0-9]+\.[0-9]+) .*/\1/p' CMakeLists.txt)
+          test -n "$version"
+          collect() {
+            local run="$1" workflow="$2" platform="$3"
+            [[ "$run" =~ ^[0-9]+$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e \
+              --arg sha "$GITHUB_SHA" --arg workflow ".github/workflows/$workflow" \
+              '.head_sha == $sha and .path == $workflow and .event == "workflow_dispatch" and .conclusion == "success"'
+            gh run download "$run" --name "optimizer-release-$platform" --dir release
+            python3 tests/release_package.py "$platform" "release/endstone-optimizer-v$version-$platform.zip"
+          }
+          collect "$WINDOWS_RUN" windows.yml windows-x64
+          collect "$LINUX_RUN" linux.yml linux-x86-64
+          cd release
+          sha256sum "endstone-optimizer-v$version-linux-x86-64.zip" "endstone-optimizer-v$version-windows-x64.zip" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-optimizer-release
+          path: release/
+          if-no-files-found: error

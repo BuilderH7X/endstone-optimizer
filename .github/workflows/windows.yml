@@ -8,6 +8,10 @@ on:
         description: Run official Bedrock runtime smoke test
         type: boolean
         default: false
+      package_test:
+        description: Verify extracted release files and clean install, upgrade and rollback
+        type: boolean
+        default: false
       native_memory_evidence:
         description: Compare disabled monitoring and sample workload allocations
         type: boolean
@@ -112,6 +116,8 @@ jobs:
           Copy-Item build/windows/_deps/endstone-src/LICENSE dist/ENDSTONE-LICENSE.txt
           Copy-Item build/windows/_deps/json-src/LICENSE.MIT dist/JSON-LICENSE.txt
           Copy-Item build/windows/_deps/expected-lite-src/LICENSE.txt dist/EXPECTED-LITE-LICENSE.txt
+          Copy-Item INSTALL.md,branding/icon-256.png dist
+          Copy-Item config/config.json dist/config.example.json
           $digest = (Get-FileHash dist/endstone_optimizer.dll -Algorithm SHA256).Hash.ToLowerInvariant()
           $toolDigest = (Get-FileHash dist/optimizer-tools.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           @("$digest  endstone_optimizer.dll", "$toolDigest  optimizer-tools.exe") | Set-Content -Encoding ascii dist/SHA256SUMS
@@ -119,4 +125,21 @@ jobs:
         with:
           name: endstone-optimizer-windows-x64
           path: dist/
+          if-no-files-found: error
+      - name: Assemble versioned release ZIP
+        if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke && inputs.package_test
+        run: |
+          $version = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(EndstoneOptimizer VERSION (\d+\.\d+\.\d+) ').Groups[1].Value
+          if (!$version) { throw "Cannot determine native version" }
+          $archive = "package/endstone-optimizer-v$version-windows-x64.zip"
+          $python = '.phase5-runtime/Scripts/python.exe'
+          & $python tests/release_package.py windows-x64 $archive --from-dist dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $python tests/runtime_upgrade.py runs/windows-bds $archive runs/package-runtime
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke && inputs.package_test
+        with:
+          name: optimizer-release-windows-x64
+          path: package/*.zip
           if-no-files-found: error

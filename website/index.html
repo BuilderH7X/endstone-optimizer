@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Native C++20 performance diagnostics and reviewed tuning for Minecraft Bedrock Dedicated Server.">
+  <meta name="theme-color" content="#110c1c">
+  <meta property="og:title" content="Endstone Optimizer">
+  <meta property="og:description" content="Performance monitoring, profiling, and reviewed tuning for Minecraft Bedrock servers.">
+  <meta property="og:image" content="https://builderh7x.github.io/endstone-optimizer/assets/project-banner.png">
+  <title>Endstone Optimizer · Bedrock performance toolkit</title>
+  <link rel="icon" href="assets/favicon.ico" sizes="any">
+  <link rel="stylesheet" href="site.css">
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="header">
+    <nav class="shell nav" aria-label="Main navigation">
+      <a class="brand" href="#home"><img src="assets/icon-64.png" alt="" width="36" height="36"><span>Endstone <strong>Optimizer</strong></span></a>
+      <div class="nav-links">
+        <a href="#features">Features</a><a href="#benchmarks">Benchmarks</a><a href="#install">Install</a><a href="#docs">Docs</a>
+      </div>
+      <a class="button button-nav" href="https://github.com/BuilderH7X/endstone-optimizer">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main id="main">
+    <section id="home" class="hero shell" aria-labelledby="hero-title">
+      <div class="hero-content">
+        <p class="eyebrow"><span class="signal"></span>Native C++20 · Endstone SDK</p>
+        <h1 id="hero-title">Performance tools<br>for <em>Bedrock servers.</em></h1>
+        <p class="intro">Monitor tick time, investigate lag, and review tuning for your hardware and add-ons. Endstone Optimizer runs inside your existing Bedrock Dedicated Server.</p>
+        <div class="actions">
+          <a class="button button-primary" href="#download">Get Optimizer <span aria-hidden="true">↓</span></a>
+          <a class="button button-secondary" href="#benchmarks">Explore benchmarks <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="runtime">
+          <div><span>ENDSTONE</span><strong>0.11.17</strong></div>
+          <div><span>BEDROCK</span><strong>1.26.70.3</strong></div>
+          <div><span>PLATFORMS</span><strong>Windows · Linux x64</strong></div>
+        </div>
+      </div>
+      <figure class="hero-art">
+        <div class="art-frame"><img src="assets/icon.webp" alt="An End Stone cube with purple energy, a speedometer and a checklist" width="1024" height="1024" fetchpriority="high"></div>
+        <figcaption><span>Project artwork</span><span>BuilderH7X</span></figcaption>
+      </figure>
+    </section>
+
+    <section id="features" class="section shell" aria-labelledby="features-title">
+      <div class="section-head"><div><p class="eyebrow">Toolkit</p><h2 id="features-title">Find where time and memory go</h2></div><p>Start with Safe, the default profile. Review each configuration change before applying it.</p></div>
+      <div class="feature-grid">
+        <article class="card"><span class="card-icon" aria-hidden="true">⌁</span><h3>Live monitoring</h3><p>Sample TPS, MSPT, tick usage, memory and player counts. Export timestamped reports for side-by-side comparisons.</p></article>
+        <article class="card"><span class="card-icon" aria-hidden="true">⊞</span><h3>Hardware-aware tuning</h3><p>Inspect physical cores, logical processors, available CPU allocation and memory. Review stock BDS worker and simulation settings.</p></article>
+        <article class="card"><span class="card-icon" aria-hidden="true">⟨⟩</span><h3>Add-on advisor</h3><p>Inspect authorized packs for calls worth profiling. Review source locations, confidence, and steps to check equivalent behavior.</p></article>
+        <article class="card"><span class="card-icon" aria-hidden="true">◈</span><h3>Pack toolkit</h3><p>Stage loose packs for Mojang's official converter on verified Windows BDS. Inspect packs and review tuning on Windows and Linux.</p></article>
+      </div>
+    </section>
+
+    <section id="benchmarks" class="section shell" aria-labelledby="benchmarks-title">
+      <div class="section-head"><div><p class="eyebrow">Benchmarks</p><h2 id="benchmarks-title">Measured on real servers</h2></div><p>Each comparison shows its workload, runtime and improvement category.</p></div>
+      <div class="bench">
+        <div class="bench-nav" aria-label="Benchmark selector">
+          <button type="button" data-case="workers" aria-pressed="true">Worker scaling</button>
+          <button type="button" data-case="dimension" aria-pressed="false">Dimension reuse</button>
+          <button type="button" data-case="serialization" aria-pressed="false">Serialization</button>
+          <button type="button" data-case="exports" aria-pressed="false">Report memory</button>
+          <button type="button" data-case="stability" aria-pressed="false">Endurance</button>
+        </div>
+        <div class="bench-result" id="bench-result" aria-live="polite">
+          <p id="bench-category" class="eyebrow">Stock BDS settings</p>
+          <h3 id="bench-heading">Time to 1,400 loaded chunks</h3>
+          <p id="bench-method">BDS 1.26.70.3, Endstone 0.11.17 · Ryzen 5 7600X · Median of three seeded chunk-ramp trials per setting. Lower is better.</p>
+          <div class="bars" id="bench-bars">
+            <div class="chart-row"><span>One worker</span><div class="track"><span class="fill" style="width:100%"></span></div><strong>17.03 s</strong></div>
+            <div class="chart-row emphasis"><span>Automatic</span><div class="track"><span class="fill" style="width:23.8%"></span></div><strong>4.05 s</strong></div>
+          </div>
+          <p id="bench-note">This fixture tested a stock Bedrock setting. Optimizer created zero engine workers.</p>
+          <a id="bench-source" href="https://github.com/BuilderH7X/endstone-optimizer/blob/v0.9.0/docs/benchmarks/phase9-core-scaling.md">Read the benchmark methodology <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+      <div class="evidence-grid">
+        <article class="card slim"><p class="eyebrow">Multicore research</p><h3>12 logical processors tested</h3><p>The Windows affinity sweep used up to six physical cores and 12 logical processors. Both the active engine optimization count and Optimizer engine worker count are zero.</p></article>
+        <article class="card slim"><p class="eyebrow">Experimental world preparation</p><h3>Observe loaded Overworld targets</h3><p>Bounded plans can pause, resume, and clean up their temporary areas. A loaded coordinate only verifies availability during the measurement.</p></article>
+      </div>
+    </section>
+
+    <section id="download" class="section shell" aria-labelledby="download-title">
+      <div class="section-head"><div><p class="eyebrow">Download</p><h2 id="download-title">Install the native package</h2></div><p>Install Endstone and BDS separately from upstream. The archives include the Optimizer plugin and offline toolkit.</p></div>
+      <p class="release-status" id="release-status">Available package · v0.9.0 prerelease</p>
+      <div class="download-grid">
+        <article class="card download"><p class="eyebrow">Windows x64</p><h3>.dll + .exe toolkit</h3><p>Verified on BDS build 53798458.</p><a class="button button-primary" id="windows-download" href="https://github.com/BuilderH7X/endstone-optimizer/releases/download/v0.9.0/endstone-optimizer-v0.9.0-windows-x64.zip">Windows ZIP <span aria-hidden="true">↓</span></a></article>
+        <article class="card download"><p class="eyebrow">Linux x86-64</p><h3>.so + native toolkit</h3><p>Verified on hosted Ubuntu 24.04, BDS build 53798479.</p><a class="button button-secondary" id="linux-download" href="https://github.com/BuilderH7X/endstone-optimizer/releases/download/v0.9.0/endstone-optimizer-v0.9.0-linux-x86-64-ci.zip">Linux ZIP <span aria-hidden="true">↓</span></a></article>
+      </div>
+      <div class="download-meta"><a id="checksums" href="https://github.com/BuilderH7X/endstone-optimizer/releases/download/v0.9.0/SHA256SUMS">SHA-256 manifest</a><a id="release-notes" href="https://github.com/BuilderH7X/endstone-optimizer/releases/tag/v0.9.0">Release notes <span aria-hidden="true">↗</span></a></div>
+    </section>
+
+    <section id="install" class="section shell install" aria-labelledby="install-title">
+      <div><p class="eyebrow">Installation</p><h2 id="install-title">Up and running in three steps</h2>
+        <ol class="steps">
+          <li>Set up Endstone 0.11.17 with the supported BDS build.</li>
+          <li>Verify the archive checksum. Copy the platform plugin into your stopped server's <code>plugins/</code> directory.</li>
+          <li>Start the server, wait for readiness and enter <code>eo status</code> in the server console.</li>
+        </ol>
+      </div>
+      <div class="card reference">
+        <h3>Console quick reference</h3>
+        <dl><dt><code>eo status</code></dt><dd>Check the active profile and monitoring state.</dd><dt><code>eo tps</code></dt><dd>View sampled TPS and MSPT.</dd><dt><code>eo advisor export</code></dt><dd>Save a local advisor report as an administrator.</dd></dl>
+        <a href="https://github.com/BuilderH7X/endstone-optimizer/blob/main/docs/installation.md">Installation, upgrade, and rollback ↗</a>
+      </div>
+    </section>
+
+    <section id="docs" class="section shell" aria-labelledby="docs-title">
+      <div class="section-head"><div><p class="eyebrow">Documentation</p><h2 id="docs-title">Run it on your server</h2></div><a href="https://github.com/BuilderH7X/endstone-optimizer/tree/main/docs">Documentation index ↗</a></div>
+      <div class="doc-grid">
+        <a class="card doc-link" href="https://github.com/BuilderH7X/endstone-optimizer/blob/main/docs/compatibility.md"><strong>Compatibility</strong><span>Supported SDK and executable builds.</span></a>
+        <a class="card doc-link" href="https://github.com/BuilderH7X/endstone-optimizer/blob/main/docs/hardware-tuning.md"><strong>Hardware tuning</strong><span>Safe, Balanced and Extreme profiles.</span></a>
+        <a class="card doc-link" href="https://github.com/BuilderH7X/endstone-optimizer/blob/main/docs/addon-performance-advisor.md"><strong>Add-on analysis</strong><span>Inspect sources and interpret profiler evidence.</span></a>
+        <a class="card doc-link" href="https://github.com/BuilderH7X/endstone-optimizer/blob/main/docs/development-history.md"><strong>Development history</strong><span>The ten phases, measurements and research boundaries.</span></a>
+      </div>
+    </section>
+
+    <section id="faq" class="section shell faq" aria-labelledby="faq-title">
+      <div><p class="eyebrow">FAQ</p><h2 id="faq-title">What to expect</h2></div>
+      <div>
+        <details><summary>Does the plugin replace engine code?</summary><p>The supported release uses Endstone's public SDK for monitoring. The advisor can suggest reviewed settings or add-on changes. The active engine optimization count is zero.</p></details>
+        <details><summary>Do players need a client mod?</summary><p>Optimizer runs on the server. Tested clients used ordinary Bedrock authentication. Independently installed resource packs can have their own client requirements.</p></details>
+        <details><summary>Does it require Endstone Manager?</summary><p>Optimizer runs independently. Manager can optionally install the compatible plugin and display a local advisor report.</p></details>
+        <details><summary>Where can I report a problem?</summary><p>Open a GitHub issue with runtime versions and a reproducible workload. Use the <a href="https://github.com/BuilderH7X/endstone-optimizer/security/policy">security policy</a> for private disclosures.</p></details>
+      </div>
+    </section>
+  </main>
+  <footer class="shell footer">
+    <div><strong>Endstone Optimizer · BuilderH7X</strong><p>An independent community project for Minecraft Bedrock servers.</p></div>
+    <div class="footer-links"><a href="https://github.com/BuilderH7X/endstone-optimizer">Repository</a><a href="https://github.com/BuilderH7X/endstone-optimizer/blob/main/LICENSE">Apache-2.0</a><a href="#home">Back to top ↑</a></div>
+  </footer>
+</body>
+</html>

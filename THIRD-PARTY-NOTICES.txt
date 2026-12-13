@@ -1,5 +1,5 @@
-Endstone SDK 0.11.16 — Apache-2.0, The Endstone Project.
-https://github.com/EndstoneMC/endstone/blob/23cb5758bdc070888cb89ecd1541ef25c4305b5c/LICENSE
+Endstone SDK 0.11.17 — Apache-2.0, The Endstone Project.
+https://github.com/EndstoneMC/endstone/blob/8504e04d2660d616a33fbe0730419e357f27d840/LICENSE
 
 nlohmann/json — MIT, Niels Lohmann and contributors.
 https://github.com/nlohmann/json/blob/55f93686c01528224f448c19128836e7df245f72/LICENSE.MIT

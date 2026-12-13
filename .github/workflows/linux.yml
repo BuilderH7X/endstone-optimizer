@@ -8,6 +8,10 @@ on:
         description: Run official Bedrock runtime smoke test
         type: boolean
         default: false
+      package_test:
+        description: Verify extracted release files and clean install, upgrade and rollback
+        type: boolean
+        default: false
       endurance:
         description: Run isolated runtime stress and saved-world reopening
         type: boolean
@@ -87,10 +91,26 @@ jobs:
           cp build/linux/_deps/endstone-src/LICENSE dist/ENDSTONE-LICENSE.txt
           cp build/linux/_deps/json-src/LICENSE.MIT dist/JSON-LICENSE.txt
           cp build/linux/_deps/expected-lite-src/LICENSE.txt dist/EXPECTED-LITE-LICENSE.txt
+          cp INSTALL.md branding/icon-256.png dist/
+          cp config/config.json dist/config.example.json
           cd dist
           sha256sum endstone_optimizer.so optimizer-tools > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: endstone-optimizer-linux-x86-64
           path: dist/
+          if-no-files-found: error
+      - name: Assemble versioned release ZIP
+        if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke && inputs.package_test
+        run: |
+          version=$(sed -nE 's/^project\(EndstoneOptimizer VERSION ([0-9]+\.[0-9]+\.[0-9]+) .*/\1/p' CMakeLists.txt)
+          test -n "$version"
+          archive="package/endstone-optimizer-v$version-linux-x86-64.zip"
+          .phase2-runtime/bin/python tests/release_package.py linux-x86-64 "$archive" --from-dist dist
+          .phase2-runtime/bin/python tests/runtime_upgrade.py runs/linux-bds "$archive" runs/package-runtime
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke && inputs.package_test
+        with:
+          name: optimizer-release-linux-x86-64
+          path: package/*.zip
           if-no-files-found: error
