@@ -1,6 +1,8 @@
-# Phase 9 — Paired runtime comparison
+# Phase 9 — Runtime migration and paired comparison
 
 The Windows 11 build 26300 reference machine uses a Ryzen 5 7600X with six physical cores, twelve logical processors and 31.1 GiB RAM. The two stock Endstone stacks are Phase 8 `0.11.16` with BDS `1.26.65.1` build 53624742 and Phase 9 `0.11.17` with BDS `1.26.70.3` build 53798458. The comparison reuses the exact old benchmark source from v0.8.0 and the same seeds, workload bytes, properties and warm-up. Each runtime uses a new isolated world, online authentication and an empty allowlist. Trials alternate order in the middle pair. The test measures the combined runtime upgrade.
+
+The migration rebuilds native components with the verified Endstone 0.11.17 SDK. The runtime smoke checks BDS binary identity, real world readiness, the stable Script API, native plugin loading, report recovery, clean shutdown and reopening. Linux also exercises its supported signal forwarding. See the [platform and pin record](../compatibility.md) and the [stability evidence](phase9-stability.md).
 
 ## Stock runtime results
 

@@ -4,7 +4,8 @@ Endstone Optimizer 0.9.0 targets Endstone 0.11.17 and Bedrock Dedicated Server 1
 
 - [Runtime provenance and platform support](compatibility.md)
 - [CPU scaling on the Windows reference machine](benchmarks/phase9-core-scaling.md)
-- [Runtime comparison](benchmarks/phase9-runtime-comparison.md)
+- [Benchmark results](benchmarks/phase9-results.md)
+- [Runtime migration and comparison](benchmarks/phase9-runtime-migration.md)
 - [Stress and recovery](benchmarks/phase9-extreme-stress.md)
 - [Memory and monitoring cost](benchmarks/phase9-memory.md)
 - [Stability and saved-world reopening](benchmarks/phase9-stability.md)
