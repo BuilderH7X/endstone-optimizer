@@ -6,6 +6,22 @@ The runtime target is Endstone 0.11.17, BDS 1.26.70.3 and stable Script API 2.11
 
 Five alternating pairs on hosted Ubuntu 24.04 exported 36,000 rows. Median peak RSS declined from 76.83 MiB in Phase 9 to 73.81 MiB. Requested allocation bytes declined from 151,151,424 to 144,860,016, with equivalent report contents after normalizing timing fields. This measures the Optimizer report exporter. [Method, allocation counts and tests](../phase10.md#report-export)
 
+## Windows runtime operating modes
+
+Windows 11 build 26300 and Ryzen 5 7600X with six physical cores, twelve logical processors and 31.1 GiB RAM. Each mode ran three separate seeded ten-pack trials with 10 seconds of warm-up, 45 seconds of measurement and one-second sampling. The second trial block reversed the mode order. Each recorded a clean stop and zero measurement errors. Endstone modes held a sampled minimum of 20 TPS. Bare BDS supplied process metrics and script counters without Endstone TPS or MSPT readings.
+
+| Mode | Mean sampled MSPT, median (range) | CPU as % of one logical core, median (range) | Mean working set, median (range) |
+| --- | ---: | ---: | ---: |
+| Bare BDS | Unavailable | 9.72 (9.72–13.06) | 535.8 MiB (531.6–537.7) |
+| Stock Endstone | 4.897 (4.668–5.229) | 9.13 (8.16–9.55) | 586.1 MiB (584.0–587.8) |
+| Installed, telemetry disabled | 5.349 (4.842–6.028) | 11.11 (8.82–12.36) | 587.8 MiB (585.6–588.5) |
+| Monitoring without recording | 5.275 (5.211–5.393) | 10.80 (8.33–13.12) | 586.2 MiB (443.3–586.5) |
+| v1.0.0 recording | 4.679 (4.654–4.943) | 11.63 (11.49–14.72) | 585.7 MiB (585.4–587.4) |
+| v1.0.0 recording, incidents, entity scans and adaptive control | 4.812 (4.774–4.934) | 8.78 (7.40–11.53) | 588.2 MiB (586.4–588.4) |
+| v0.9.0 recording | 4.820 (4.708–5.119) | 8.47 (6.28–9.97) | 587.1 MiB (586.4–589.5) |
+
+Every trial completed 109,512 to 109,692 workload operations. The median of per-trial mean Optimizer callback times was 31.9 µs in v0.9.0 recording and 31.0 µs in v1.0.0 recording. With incidents, entity scans and adaptive control it was 36.6 µs. Several MSPT ranges overlap and one monitoring-only working-set trial dropped well below the others. These data do not establish a whole-server memory or gameplay gain from installing the plugin.
+
 ## Combined workload saturation
 
 The hosted Ubuntu 24.04 runner reported an Intel Xeon Platinum 8573C, two physical cores, four logical processors and approximately 15.6 GiB RAM. Each level used three trials with a 10-second warm-up, up to 35 seconds of measurement at two-second cadence and six seconds of recovery sampling. Every 30 seconds the fixture requested a wave of four regions. The mixed packs exercised Script API entity queries, block reads, calculations and dynamic properties. Memory below is the highest sampled working set across the three trials. [Combined workload artifact and logs](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/49114361410)
@@ -20,6 +36,10 @@ The hosted Ubuntu 24.04 runner reported an Intel Xeon Platinum 8573C, two physic
 The guard stopped the last level after three consecutive samples crossed the TPS or MSPT limit. All four levels recorded zero warm-up, measured and post-measurement workload errors. The tested ceiling is specific to this load and runner.
 
 A separate fixed-work ladder using stock Endstone without Optimizer passed at 60, 64 and 65 mixed packs. At 66 packs all three trials still sampled 20 TPS, but BDS logged a Script API `ItemStack` registration error and the work counters recorded 3,320 failures overall. Throughput or TPS alone would miss this correctness limit. [Stock runtime control](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/49114370060)
+
+The scaled mixed-pack ladder sustained 50 packs at median 8.919 MSPT and minimum sampled 20 TPS. The 75-pack level logged the same Script API registration error beginning with pack 66 and recorded failures during warm-up, measurement and recovery. The ladder stopped there. [Scaled workload artifact and logs](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/49114358415)
+
+A dedicated entity fixture sustained 1,000 seeded entities at 31.757–34.071 mean sampled MSPT across the three trials. The 2,000-entity level triggered the guard and reached 13.19 minimum sampled TPS. An independent obstacle course with 250 original custom mobs sustained 20 TPS at 4.515 median mean MSPT with zero measured workload errors. These headless fixtures exercised stock BDS entity behavior. [Dense entity ladder](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/49114367269) · [Custom AI workload](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/49116100172)
 
 ## Reproduction
 

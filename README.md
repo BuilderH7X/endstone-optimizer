@@ -13,6 +13,8 @@ Native C++20 monitoring, performance diagnostics and reviewed tuning for Minecra
 | Linux x86-64 | BDS 1.26.70.3, build 53798479 on Ubuntu 24.04 |
 | Script API fixtures | Stable 2.11.0 |
 
+[![Windows x64 build](https://github.com/BuilderH7X/endstone-optimizer/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/BuilderH7X/endstone-optimizer/actions/workflows/windows.yml) [![Linux x86-64 build](https://github.com/BuilderH7X/endstone-optimizer/actions/workflows/linux.yml/badge.svg?branch=main)](https://github.com/BuilderH7X/endstone-optimizer/actions/workflows/linux.yml)
+
 ## Install
 
 1. Download your platform ZIP and verify its SHA-256 using the manifest from the same release.

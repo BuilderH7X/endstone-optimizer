@@ -19,7 +19,7 @@ Peak RSS ranged from 76.73 to 76.90 MiB for Phase 9 and from 73.74 to 73.82 MiB 
 
 The exact packaged 15cc0a34885709a4f8e78fe5fa3081409307d3e8 candidate passed the native runtime, clean install, schema reload, saved-world property, upgrade and rollback tests on Windows and Ubuntu. The release verification workflow matched both artifact run commits and rechecked the ZIP contents and SHA-256. [Windows](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/49115903061) · [Linux](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/49115902899) · [Verification](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/49116281194)
 
-[Phase 10 benchmarks and stress limits](benchmarks/phase10-results.md)
+[Phase 10 benchmarks and stress limits](benchmarks/phase10-results.md) · [Authenticated Windows candidate verification](multiplayer-verification.md#phase-10-packaged-candidate)
 
 ## Supported boundaries
 
