@@ -119,6 +119,10 @@ constexpr Rule rules[] = {
     {"getBlock", "repeated_block_read", "Review repeated block reads and mutation visibility within the callback.", 2},
     {"runCommand", "command_execution", "Profile repeated command dispatch and compare an equivalent supported Script API call.", 1},
     {"runInterval", "scheduled_polling", "Check polling cadence and assess event-driven alternatives with timing parity.", 1},
+    {"runTimeout", "deferred_callbacks", "Check whether the callbacks can share a schedule without changing execution order.", 2},
+    {"setDynamicProperty", "repeated_property_write", "Check for redundant writes and keep required persistence semantics.", 2},
+    {"filter", "repeated_filtering", "Profile collection passes and compare a fused traversal that preserves result order.", 2},
+    {"stringify", "repeated_json_serialization", "Reuse serialized data only if the input and serialization options are unchanged.", 2},
     {"subscribe", "event_subscription", "Review registrations for overlapping callbacks and lifetime cleanup.", 2},
     {"warn", "logging", "Check logging volume and retain actionable diagnostics.", 2},
 };
@@ -148,7 +152,8 @@ void inspect_source(const fs::path &path, const std::string &relative, json &sug
             if (code[i].literal || code[i].text != rule.call || code[i - 1].literal || code[i - 1].text != "." ||
                 code[i + 1].literal || code[i + 1].text != "(") continue;
             if (rule.call == "getDimension" && !world.contains(code[i - 2].text)) continue;
-            if (rule.call == "runInterval" && !system.contains(code[i - 2].text)) continue;
+            if ((rule.call == "runInterval" || rule.call == "runTimeout") && !system.contains(code[i - 2].text)) continue;
+            if (rule.call == "stringify" && code[i - 2].text != "JSON") continue;
             if (rule.call == "warn" && code[i - 2].text != "console") continue;
             if (rule.call == "getEntities" && i + 2 < code.size() && code[i + 2].text == ")") broad_query = true;
             if (!count++) first_line = code[i].line;
