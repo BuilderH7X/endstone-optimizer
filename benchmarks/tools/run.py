@@ -391,10 +391,11 @@ def trial(options, directory, variant, scenario, port):
         server.wait(r"Server started\.", timeout=120)
         startup = time.monotonic() - t0
         server.bedrock = bedrock_process(server, folder / executable)
-        recording = variant in OPTIMIZER and not options.no_recording and (variant == "C" or not options.monitoring_off)
+        telemetry_enabled = variant in OPTIMIZER and (variant == "C" or not options.monitoring_off)
+        recording = telemetry_enabled and not options.no_recording
         if variant in OPTIMIZER:
             server.wait(r"\[CORE-001\] Endstone Optimizer enabled")
-            server.request("eo status", r"Safe profile \| active modules 0 \| telemetry " + ("active" if recording else "disabled"))
+            server.request("eo status", r"Safe profile \| active modules 0 \| telemetry " + ("active" if telemetry_enabled else "disabled"))
         if spark_enabled(variant):
             server.wait(r"Enabling spark v0\.6\.3\b")
         if scenario.get("clear_tick_areas"):
@@ -579,7 +580,7 @@ def trial(options, directory, variant, scenario, port):
             "worker_threads": options.workers if spark_enabled(variant) else None,
             "slow_tick_ms": options.slow_tick_ms if spark_enabled(variant) else None},
         "profiles": captures, "profile_trigger": triggered, "thread_cpu": thread_cpu,
-        "monitoring": {"enabled": variant in OPTIMIZER and (variant == "C" or not options.monitoring_off),
+        "monitoring": {"enabled": telemetry_enabled,
                        "recorded": recording, "adaptive": variant in OPTIMIZER[1:] and options.adaptive,
                        "entity_analysis": variant in OPTIMIZER[1:] and options.entity_analysis,
                        "incidents": variant in OPTIMIZER[1:] and options.incidents},

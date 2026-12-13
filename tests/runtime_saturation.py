@@ -9,14 +9,14 @@ import sys
 from tempfile import TemporaryDirectory
 
 
-def run_ladder(runtime, plugin, out, name, levels):
+def run_ladder(runtime, plugin, out, ladder, levels):
+    scenario = {"combined": "world-mixed-cycle", "computation": "script-heavy",
+                "distributed": "entity-query-distributed", "custom-ai": "entity-ai-obstacles"}.get(ladder, "script-mixed")
     for index, (packs, weight, entities, fixed) in enumerate(levels):
-        case = out / (f"{name}-{weight}mobs" if name == "custom-ai" else f"{name}-{packs}p-{entities}e")
+        case = out / (f"{ladder}-{weight}mobs" if ladder == "custom-ai" else f"{ladder}-{packs}p-{entities}e")
         case.mkdir()
         with TemporaryDirectory(prefix="trial-", dir=case) as temporary:
             attempt = Path(temporary) / "bench"
-            scenario = {"combined": "world-mixed-cycle", "computation": "script-heavy",
-                        "distributed": "entity-query-distributed", "custom-ai": "entity-ai-obstacles"}.get(name, "script-mixed")
             command = [
                 sys.executable, "benchmarks/tools/run.py", "--runtime", runtime, "--plugin", plugin,
                 "--out", attempt, "--scenario", scenario, "--packs", str(packs),
@@ -30,13 +30,15 @@ def run_ladder(runtime, plugin, out, name, levels):
             result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                     check=False, encoding="utf-8", errors="replace")
             (case / "runner.log").write_text(result.stdout, encoding="utf-8")
+            if (attempt / "environment.json").is_file():
+                shutil.copyfile(attempt / "environment.json", case / "environment.json")
             records = sorted(attempt.glob("*/trial.json"))
             trials = []
             for record in records:
                 trial_output = case / record.parent.name
                 trial_output.mkdir()
-                for name in ("samples.csv", "trial.json", "workload-phases.json"):
-                    shutil.copyfile(record.parent / name, trial_output / name)
+                for filename in ("samples.csv", "trial.json", "workload-phases.json"):
+                    shutil.copyfile(record.parent / filename, trial_output / filename)
                 trial = json.loads(record.read_text(encoding="utf-8"))
                 world = record.parent / "server/worlds/eo-bench"
                 trial["saved_world_bytes"] = sum(file.stat().st_size for file in world.rglob("*") if file.is_file())
@@ -54,7 +56,7 @@ def run_ladder(runtime, plugin, out, name, levels):
                 for row in trials
             )
             results = {
-                "ladder": name, "packs": packs, "weight": weight, "fixed_total": fixed,
+                "ladder": ladder, "scenario": scenario, "packs": packs, "weight": weight, "fixed_total": fixed,
                 "requested_entities": entities, "sustained": passed, "runner_exit": result.returncode,
                 "trials": [
                     {key: row[key] for key in (
