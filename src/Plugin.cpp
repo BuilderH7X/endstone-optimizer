@@ -346,6 +346,8 @@ private:
         result["optimized_engine_operations"] = nullptr;
         result["parallel"] = {{"schema_version", 1}, {"topology", topology_}, {"optimizer_workers", 0},
                               {"engine_worker_budget", nullptr}};
+        result["evidence"] = {{"schema_version", 1}, {"measurement_category", "sampled_runtime_monitoring"},
+                              {"runtime_build_id", nullptr}, {"stock_engine_workers_observed", nullptr}};
         result["entity_snapshots_overwritten"] = entity_history_dropped_;
         return result;
     }

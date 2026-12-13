@@ -283,6 +283,10 @@ def main():
                     raise RuntimeError(f"Unexpected Endstone loader version: {runtime['endstone']}")
                 if parallel["optimizer_workers"] or parallel["engine_worker_budget"] is not None:
                     raise RuntimeError("Research build advertised an active engine worker budget")
+                if args.version == "0.9.0" and document["optimization"]["evidence"] != {
+                        "schema_version": 1, "measurement_category": "sampled_runtime_monitoring",
+                        "runtime_build_id": None, "stock_engine_workers_observed": None}:
+                    raise RuntimeError("Unexpected optimization evidence schema")
                 if topology["schema_version"] != 1 or not topology["os_online_logical"]:
                     raise RuntimeError(f"Cannot verify topology output: {topology}")
                 print(f"Verified startup topology {topology}", flush=True)
