@@ -19,7 +19,7 @@ SCRIPT_API = "2.11.0"
 MAX_PACKS = 200
 
 
-def generate(mode, index, destination):
+def generate(mode, index, destination, *, tick_limit=76000):
     if mode not in MODES or not 1 <= index <= MAX_PACKS:
         raise ValueError("Invalid pack mode or index")
     channel = mode.replace("-", "_") + f"_{index:02}"
@@ -41,12 +41,15 @@ def generate(mode, index, destination):
     entry = "lifecycle.js" if mode == "entity-lifecycle" else "main.js"
     if mode in SCRIPT_MODES:
         entry = "script_api.js"
+    script = (ROOT / "pack" / entry).read_text(encoding="utf-8")
+    if tick_limit > 76000 and mode in SCRIPT_MODES:
+        script = script.replace("ticks > 76000", f"ticks > {tick_limit}")
     files = {
         "manifest.json": json.dumps(manifest, indent=2),
         "scripts/config.js": f"export const mode = {json.dumps(mode)};\n"
                              f"export const channel = {json.dumps(channel)};\n"
                              f"export const entityType = {json.dumps(entity)};",
-        "scripts/main.js": (ROOT / "pack" / entry).read_text(encoding="utf-8"),
+        "scripts/main.js": script,
     }
     if mode in ("custom-entity-ai", "mixed-workload", "entity-lifecycle"):
         components = {

@@ -85,6 +85,10 @@ def optimizer_binary(options, variant):
     return options.plugin
 
 
+def fixture_tick_limit(options):
+    return max(76000, 20 * (options.duration + int(getattr(options, "warmup", 0)) + 120))
+
+
 def stage(options, destination, variant, scenario, port, executable):
     upstream = {"behavior_packs", "data", "definitions", "resource_packs", "world_templates",
                 "version.txt", "profanity_filter.wlist", executable}
@@ -107,7 +111,7 @@ def stage(options, destination, variant, scenario, port, executable):
         modes = scenario.get("pack_modes", [scenario["mode"]])
         for index in range(1, options.packs + 1):
             mode = modes[(index - 1) % len(modes)]
-            packs.append(generate(mode, index, destination / "behavior_packs"))
+            packs.append(generate(mode, index, destination / "behavior_packs", tick_limit=fixture_tick_limit(options)))
         if getattr(options, "official_pack_tool", None):
             source = destination.parent / "original-packs"
             source.mkdir()
@@ -338,8 +342,8 @@ def measure(server, process, variant, seconds, interval, trigger=None, complete=
                 reason = "free disk space fell below 3 GiB"
             elif len(rows) >= 3 and all(row["tps"] < 18 or row["mspt"] >= 50 for row in rows[-3:]):
                 reason = "three consecutive TPS/MSPT samples crossed the limit"
+            rows[-1]["safety_stop"] = reason
             if reason:
-                rows[-1]["safety_stop"] = reason
                 break
         if trigger:
             trigger(mspt, now - start)
@@ -446,7 +450,7 @@ def trial(options, directory, variant, scenario, port):
             if scenario.get("pack_modes") and not options.fixed_work:
                 weight = max(1, weight - index % 3)
             is_phase4 = any(pack["channel"].startswith(mode.replace("-", "_") + "_") for mode in SCRIPT_MODES)
-            start_commands.append((pack["channel"], f"start {weight} {76000 if is_phase4 else 12000}"))
+            start_commands.append((pack["channel"], f"start {weight} {fixture_tick_limit(options) if is_phase4 else 12000}"))
         pack_events(server, start_commands, "started", batch_events)
         stop_commands = [(channel, "stop") for channel in channels]
         mark_commands = [(channel, "mark") for channel in channels]
@@ -718,6 +722,8 @@ def main():
         parser.error("Repeat count, timing, pack count, weight or port outside bounds")
     multi_pack_fixed = (scenario.get("mode") in ("script-entity", "dimension-repeated", "dimension-reused") or
                         (options.fixed_work and scenario.get("mode") == "script-dimension"))
+    if options.duration > 3600 and any(mode not in SCRIPT_MODES for mode in scenario.get("pack_modes", [scenario.get("mode")])):
+        parser.error("Extended duration requires stable Script API benchmark fixtures")
     if options.stress_limits and ("A" in options.variants or options.work_ticks is not None):
         parser.error("Stress limits require an Endstone throughput trial")
     if options.work_ticks is not None and (not 1 <= options.work_ticks <= 2400 or not options.packs
