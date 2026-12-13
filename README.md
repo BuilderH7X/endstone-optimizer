@@ -1,18 +1,50 @@
+![Endstone Optimizer project banner](branding/project-banner.png)
+
 # Endstone Optimizer
 
-Endstone Optimizer is an independent C++20 plugin for Minecraft Bedrock Dedicated Server and Endstone. Version 0.9.0 targets Endstone 0.11.17 and Bedrock 26.70 with the performance advisor, reviewed settings, native pack inspection, official Windows pack optimization, and experimental Overworld preparation. See [Phase 9](docs/phase9.md). The prerelease provides monitoring and native optimization research with zero active engine optimization modules and zero engine workers. Local profiling, flame graphs and opt-in entity observations remain available.
+Native C++20 monitoring, performance diagnostics and reviewed tuning for Minecraft Bedrock Dedicated Server. BuilderH7X maintains this independent community plugin for Endstone.
+
+[Published downloads and SHA-256 checksums](https://github.com/BuilderH7X/endstone-optimizer/releases) · [Documentation](docs/README.md) · [Apache-2.0](LICENSE)
+
+| Runtime | Verified target |
+| --- | --- |
+| Endstone | 0.11.17 |
+| Windows x64 | BDS 1.26.70.3, build 53798458 |
+| Linux x86-64 | BDS 1.26.70.3, build 53798479 on Ubuntu 24.04 |
+| Script API fixtures | Stable 2.11.0 |
 
 ## Install
 
-1. Use Endstone **0.11.17** with Bedrock **26.70** on Windows x64. See the [compatibility record](docs/compatibility.md).
-2. Copy `endstone_optimizer.dll` into your Endstone server's `plugins/` directory and restart the server.
-3. Run `eo status` in the server console. Edit `plugins/optimizer/config.json` and use `eo reload` to apply valid changes.
+1. Download your platform ZIP and verify its SHA-256 using the manifest from the same release.
+2. Stop Endstone and copy `endstone_optimizer.dll` or `endstone_optimizer.so` into the server's `plugins/` directory.
+3. Start the server and run `eo version` and `eo status` in the console.
 
-Linux x86-64 has a hosted build and an optional runtime smoke job. See the compatibility record for measured runtime coverage. The plugin runs without Endstone Manager or client modifications.
+The server runtime is installed separately. Optimizer works independently of Endstone Manager and needs no client mod. [Install, upgrade, rollback and troubleshooting](docs/installation.md)
 
-## Build and test
+## Features
 
-Use CMake 3.29+, Ninja and LLVM 18+. On Windows use an x64 Visual Studio developer shell with clang-cl, lld-link and the Windows SDK. Linux needs Clang 18, LLD and libc++/libc++abi development archives. The build fetches a checksum-pinned Endstone SDK and commit-pinned header dependencies.
+- Sample TPS and MSPT, inspect hardware and process metrics, and export CSV, JSON, Markdown and optional HTML. [Reports](docs/reports.md)
+- Keep Safe by default. Balanced proposes reviewed stock BDS settings. Extreme can suggest view or simulation changes that affect gameplay. [Profiles and tuning](docs/advisor.md)
+- Use native `optimizer-tools` to inspect authorized add-ons and check source suggestions against profile evidence. [Add-on advisor](docs/addon-performance-advisor.md)
+- Convert copies of authorized packs using Mojang's converter on verified Windows BDS. Linux supports native inspection and tuning. [Pack conversion](docs/pack-optimization.md)
+- Prepare Overworld chunks during maintenance with the experimental command. [World preparation](docs/world-pregeneration.md)
+
+Try `eo hardware`, `eo advisor analyze`, `eo tune recommend` and `eo report html`. [Commands and configuration](docs/configuration.md)
+
+## Measured results
+
+| Scope | Result in the tested fixture |
+| --- | --- |
+| Stock BDS worker settings | Automatic reached 1,400 loaded chunks in 4.05 s versus 17.03 s with one worker. [Phase 9 core scaling](docs/benchmarks/phase9-core-scaling.md) |
+| Modified add-on source | Dimension reference and immutable JSON reuse reduced sampled MSPT by about 11.5% and 19.6%, respectively, in separate equal-work fixtures. [Phase 9 paired comparisons](docs/benchmarks/phase9-runtime-migration.md) |
+| Optimizer export | The Phase 7 exporter reduced standalone 36,000-row peak RSS by 22.9%. Phase 10 measured further reductions with equivalent report output. [Phase 7](docs/benchmarks/phase7-memory.md) · [Phase 10](docs/phase10.md) |
+| Headless stability | Phase 9 two- and four-hour Ubuntu runs maintained a minimum sampled 20 TPS and reopened their saved worlds. [Endurance](docs/benchmarks/phase9-stability.md) |
+
+Active engine modules and Optimizer engine workers are both **zero**. Individual tick distributions and unsupported engine counters remain unavailable. [Known limits and experimental features](docs/optimization-modules.md)
+
+## Build and contribute
+
+Use CMake 3.29+, Ninja and LLVM 18+. Windows uses an x64 Visual Studio developer shell with clang-cl, lld-link and the Windows SDK. Linux uses the `linux-clang` preset with Clang, LLD, libc++ and libc++abi. Python 3.11+ runs the offline tests.
 
 ```sh
 cmake --preset windows-clang
@@ -20,29 +52,6 @@ cmake --build build/windows
 ctest --test-dir build/windows --output-on-failure
 ```
 
-On Linux use the `linux-clang` preset and `build/linux`. Python 3.11+ enables the pack generator test. Endstone's SDK selects the platform filename.
+[Development history](docs/development-history.md) · [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md) · [Third-party notices](THIRD-PARTY-NOTICES.txt)
 
-## Commands
-
-| Access | Commands |
-| --- | --- |
-| `endstoneoptimizer.read` (default everyone) | `/eo help`, `status`, `version`, `tps`, `stats`, `modules`, `compatibility`, `ticks [histogram]`, `memory`, `threads` |
-| `endstoneoptimizer.admin` (default operator) | `/eo benchmark start`, `stop`, `status`, `/eo report [html]`, `/eo profile status`, `/eo spikes`, `/eo hotspots`, `/eo addons`, `/eo optimize status`, `/eo entities stats`, `/eo report optimization`, `/eo debug on\|off`, `/eo reload` |
-
-Commands shown after the first entry on each row use the `/eo` prefix. The console omits the leading slash. To opt into recording, set `benchmark.enabled` to `true` and reload. Reports appear under `plugins/optimizer/reports/` as CSV, JSON, and Markdown. History is bounded and exports omit player names and addresses. The report identifies individual tick statistics as unavailable.
-
-## Phase 8 tools
-
-Use `eo advisor analyze` for observed performance findings and `eo tune recommend` for reviewed configuration proposals. The release includes `optimizer-tools` for offline settings and pack inspection. [Phase 8 guide](docs/phase8.md)
-
-## Benchmark
-
-See the [Phase 8 results](docs/benchmarks/phase8-results.md), [Phase 7 results](docs/benchmarks/phase7-results.md), [Phase 6 results](docs/benchmarks/phase6-results.md), [Phase 5 results](docs/benchmarks/phase5-results.md), [Phase 4 results](docs/benchmarks/phase4-results.md), [Phase 3 results](docs/benchmarks/phase3-results.md), [Phase 1 baseline](docs/benchmarks/phase1-baseline.md) and [original workload packs](benchmarks/packs/README.md). Keep benchmark packs and their test worlds isolated. Monitoring overhead is reported in microseconds per sampled callback. Server CPU is reported as a percentage of one logical core.
-
-## Development
-
-[Phase 7 research](docs/phase7.md) · [Phase 6 research](docs/phase6.md) · [Phase 5 research](docs/phase5.md) · [Phase 4 research](docs/phase4.md) · [Phase 3 architecture](docs/phase3.md) · [Module status](docs/optimization-modules.md) · [Phase 2 architecture](docs/phase2.md) · [Profiling](docs/profiling.md) · [Reports](docs/reports.md) · [Phase 1 design and verification](docs/phase1.md)
-
-Future phases cover entity and AI processing, scripting, chunks, scheduling, memory and networking, compatibility, large workloads, and release engineering. See [contributing](CONTRIBUTING.md) for acceptance criteria and [security](SECURITY.md) for reporting.
-
-Original source uses the [Apache License 2.0](LICENSE). [Third-party notices](THIRD-PARTY-NOTICES.txt) cover SDK and build dependencies.
+Artwork supplied by BuilderH7X. Minecraft belongs to Mojang/Microsoft. Endstone is maintained by EndstoneMC.

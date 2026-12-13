@@ -6,8 +6,7 @@ from pathlib import Path
 import re
 import shutil
 from types import SimpleNamespace
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
 from zipfile import ZipFile
 
 from integration_smoke import PINNED_BDS, generate, sha256, stage, start, wait_for_spawn_fixture
@@ -17,7 +16,7 @@ PREVIOUS = {
     "windows-x64": ("endstone-optimizer-v0.9.0-windows-x64.zip",
                     "e0a111ad5efcaa1008490b794048e9f703beb3dd633874c5713e940f594a0544"),
     "linux-x86-64": ("endstone-optimizer-v0.9.0-linux-x86-64-ci.zip",
-                     "9b9ba2ae233738d295dc6c06d1888cc530c83845eb4e174e6fc78b56478d62c"),
+                     "9b9ba2ae233738d295dc46c06d1888cc530c83845eb4e174e6fc78b56478d62c"),
 }
 
 
@@ -41,11 +40,7 @@ def main():
     name, previous_digest = PREVIOUS[platform]
     old_zip = directory / name
     url = f"https://github.com/BuilderH7X/endstone-optimizer/releases/download/v0.9.0/{name}"
-    # Ask GitHub for a fresh redirect instead of reusing a cached signed asset URL.
-    query = urlencode({"download": "1", "run": os.environ.get("GITHUB_RUN_ID", "local"),
-                       "attempt": os.environ.get("GITHUB_RUN_ATTEMPT", "1")})
-    request = Request(f"{url}?{query}", headers={"Accept": "application/octet-stream"})
-    with urlopen(request, timeout=45) as source:
+    with urlopen(url, timeout=45) as source:
         data = source.read(32 * 1024 * 1024 + 1)
     if len(data) > 32 * 1024 * 1024:
         raise RuntimeError("Previous package exceeded download limit")

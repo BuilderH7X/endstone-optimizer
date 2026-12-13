@@ -6,7 +6,7 @@
 | Linux x86-64, Endstone 0.11.17, Bedrock 26.70 | Build 53798479 on hosted Ubuntu 24.04. Scope covers isolated native plugin and headless runtime fixtures. |
 | Other reported versions | Outside the validated scope. Public telemetry may remain available if the SDK loader accepts the plugin. |
 
-## Phase 9 pins
+## Runtime pins introduced in Phase 9
 
 Endstone tag `v0.11.17` resolves to commit `8504e04d2660d616a33fbe0730419e357f27d840`. SDK codeload archive SHA-256 is `b02ca7f1016875d80c517353617607bcd0a79d9a97639ce0ad88311a18790ec5`. SDK API and plugin ABI line remain **0.11**. Windows uses the clang-cl MSVC ABI and hosted Linux uses Clang with libc++. [Endstone release](https://github.com/EndstoneMC/endstone/releases/tag/v0.11.17)
 

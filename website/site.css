@@ -64,7 +64,7 @@ h3 { font-size: 1.34rem; letter-spacing: -.035em; }
 .runtime span { color: var(--muted); font: .67rem var(--mono); letter-spacing: .06em; margin-bottom: .32rem; }
 .runtime strong { color: var(--cream); font-size: .91rem; }
 .hero-art { position: relative; padding: 16px; border: 1px solid #5f3975; border-radius: 26px; background: #1a1028; box-shadow: 0 26px 65px #07050c7a, inset 0 0 32px #be78f223; }
-.art-frame { overflow: hidden; border-radius: 19%; background: #000; }
+.art-frame { overflow: hidden; }
 .hero-art figcaption { display: flex; justify-content: space-between; color: var(--muted); padding: .85rem .18rem 0; font: .76rem var(--mono); }
 .section { scroll-margin-top: 2rem; padding: 63px 0; border-top: 1px solid var(--line); }
 .section-head { display: flex; justify-content: space-between; gap: 2rem; align-items: end; margin-bottom: 2rem; }

@@ -1,0 +1,16 @@
+name: Bug report
+description: Report a reproducible issue in an Optimizer installation
+body:
+  - type: input
+    id: versions
+    attributes:
+      label: Optimizer, Endstone, BDS and operating system versions
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What happened and how to reproduce it
+      description: Use a disposable world and remove account identifiers, credentials and private paths from logs.
+    validations:
+      required: true

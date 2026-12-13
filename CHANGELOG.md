@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0
+
+- Ships a native monitoring and diagnostics toolkit for the pinned Windows and Linux runtimes, with reviewed tuning and optional add-on analysis.
+- Streams CSV on the report worker and rejects oversized or incomplete configuration inputs.
+- Adds the supplied project branding, a benchmark showcase, and reproducible ZIP verification with clean install, upgrade and rollback checks.
+- Production engine module and Optimizer engine worker counts remain zero.
+
 ## 0.9.0
 
 - Pins Endstone 0.11.17, Bedrock 1.26.70.3 and stable Script API 2.11.0 for Windows and hosted Linux verification.
