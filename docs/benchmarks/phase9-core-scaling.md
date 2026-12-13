@@ -1,6 +1,6 @@
 # Phase 9 — Stock Bedrock worker settings
 
-Windows reference host with a Ryzen 5 7600X (six physical cores, twelve logical processors and 31.1 GiB RAM). Stock Endstone 0.11.17 and Bedrock 1.26.70.3 build 53798458, with online authentication and an empty allowlist. Each setting had three fresh seeded worlds, 5 s warm-up and 30 s sampling. The second repetition reversed the order. The test requested the same eight separated ticking areas and sampled status once per second.
+Windows 11 build 26300 reference host with a Ryzen 5 7600X (six physical cores, twelve logical processors and 31.1 GiB RAM). Stock Endstone 0.11.17 and Bedrock 1.26.70.3 build 53798458, with online authentication and an empty allowlist. Each setting had three fresh seeded worlds, 5 s warm-up and 30 s sampling. The second repetition reversed the order. The test requested the same eight separated ticking areas and sampled status once per second.
 
 | BDS max-threads | Median seconds to 1,400 loaded chunks | Range in seconds | Median mean sampled MSPT |
 | ---: | ---: | ---: | ---: |
