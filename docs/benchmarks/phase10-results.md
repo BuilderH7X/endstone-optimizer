@@ -69,6 +69,12 @@ The native candidate ran on Ubuntu 24.04 with BDS build 53798479 and Endstone 0.
 
 Peak RSS reflects each complete Bedrock process under its own workload and residency conditions. Mixed cases recorded callbacks still in flight at the measurement boundary. The authenticated test covers one Windows client. [Client verification](../multiplayer-verification.md)
 
+## Stock workers and pack format follow-up
+
+The Windows reference finished 24 stock Bedrock worker trials. Each worker cap had three trials and each reached 1,400 loaded chunks at 20 sampled TPS. The median time was 18.02 seconds for one worker and 5.01 seconds for automatic workers. Six, eight and twelve workers each had a 5.03-second median. These are Bedrock settings on the six-physical-core, twelve-logical-processor host. Optimizer engine worker count is zero. [Earlier worker trials](phase9-core-scaling.md)
+
+Three alternating pairs then compared five small loose packs with their copies converted by the official Windows tool. Every trial completed 540 calls per pack with matching checksum 292140, 20 sampled TPS and zero measured failures. Median readiness was 6.110 seconds for loose and 6.220 for archived, with overlapping ranges. The archive result provides no evidence of a startup speedup for these fixtures. [Converter scope](../pack-optimization.md)
+
 ## Reproduction
 
 Run on a disposable, downloaded runtime with the verified binary identity and follow the [benchmark methodology](methodology.md). The headless stress suite is available in the Linux workflow or through `tests/runtime_saturation.py`. Use the matrix's overhead group with both the current and previous plugin paths for the seven operating modes. Its advisor group compares normal recording and explicit advice requests, with enough warm-up for the advisor's observation window. The matrix also has worker-cap, dimension reference, immutable serialization, loose-versus-archived pack, and request-driven advisor comparisons. Run these sequentially on a quiet reference host for comparable timings. [Benchmark scripts](../../benchmarks/tools)
