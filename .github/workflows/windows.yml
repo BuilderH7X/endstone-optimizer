@@ -12,6 +12,10 @@ on:
         description: Verify extracted release files and clean install, upgrade and rollback
         type: boolean
         default: false
+      advisor_evidence:
+        description: Compare explicit advisor requests with ordinary monitoring
+        type: boolean
+        default: false
       native_memory_evidence:
         description: Compare disabled monitoring and sample workload allocations
         type: boolean
@@ -63,6 +67,19 @@ jobs:
           }
           & $python tests/integration_smoke.py --provision --runtime runs/windows-bds --plugin build/windows/endstone_optimizer.dll --out runs/windows-test --port 31890 --spark $spark --script-profile --dimension-sdk-probe build/windows/endstone_dimension_sdk_probe.dll --actor-scan --pack-tools build/windows/optimizer-tools.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Optional advisor workload evidence
+        if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke && inputs.advisor_evidence
+        run: |
+          & .phase5-runtime/Scripts/python.exe benchmarks/tools/phase8_matrix.py advisor --runtime runs/windows-bds  --plugin build/windows/endstone_optimizer.dll --out runs/advisor-evidence
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke && inputs.advisor_evidence
+        with:
+          name: advisor-evidence
+          path: |
+            runs/advisor-evidence/*/environment.json
+            runs/advisor-evidence/*/results.json
+          if-no-files-found: error
       - name: Optional memory workload evidence
         if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke && inputs.native_memory_evidence
         run: |
