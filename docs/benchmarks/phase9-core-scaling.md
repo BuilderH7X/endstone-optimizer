@@ -15,4 +15,20 @@ Windows 11 build 26300 reference host with a Ryzen 5 7600X (six physical cores, 
 
 Each trial observed a peak of 1,475 loaded Overworld chunks and a minimum sampled 20.00 TPS. Automatic was about 76% quicker than the one-worker setting for this milestone. Both automatic and six were within one sampling interval. This reproduces the earlier advantage of avoiding a low worker cap for this workload. The largest configured setting was 12, with all twelve logical processors available to the process. The setting does not measure actual internal concurrency, main-thread CPU, workload affinity, or client chunk delivery.
 
-Reproduce with `benchmarks/tools/phase8_matrix.py threads`. See the [Phase 8 results](phase8-results.md).
+## Process affinity
+
+A separate 21-trial sweep used stock automatic workers and constrained the owned Bedrock process before the measured chunk workload. The one- through six-core cases used one logical processor per physical core. The eight- and twelve-logical-processor cases added SMT siblings. Results are medians across three trials and ranges in seconds.
+
+| Available CPU allocation | Median | Range |
+| --- | ---: | ---: |
+| 1 physical core | 19.06 | 18.13–22.06 |
+| 2 physical cores | 9.06 | 9.05–9.07 |
+| 3 physical cores | 7.03 | 6.03–7.04 |
+| 4 physical cores | 5.04 | 5.01–5.05 |
+| 6 physical cores | 4.04 | 4.04–4.07 |
+| 8 logical processors | 4.07 | 4.04–5.01 |
+| 12 logical processors | 4.04 | 4.03–5.03 |
+
+Every trial observed 1,475 loaded chunks and a sampled minimum of 20.00 TPS. Six physical cores, eight logical processors and twelve logical processors were close within the one-second sampling resolution. There was no reference host with an allocation larger than twelve.
+
+Reproduce the worker-cap test with `benchmarks/tools/phase8_matrix.py threads`. See the [Phase 8 results](phase8-results.md).

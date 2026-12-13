@@ -18,6 +18,8 @@ The 15-, 30- and 60-minute cases completed on a shared hosted runner. Each case 
 | 30 min | Ten mixed packs, 60 region waves | 4,321,320 | 7.470 | 20.00 | 1,296 MiB |
 | 60 min | Five mixed packs, 60 region waves | 2,880,040 | 2.959 | 20.00 | 1,077 MiB |
 
+Two independent longer runs used five mixed packs and one region wave per minute. The two-hour case completed 5,760,205 work items at 2.838 mean sampled MSPT and 1,422 MiB peak sampled RSS. The four-hour case completed 11,520,085 items at 2.656 MSPT and 2,064 MiB peak sampled RSS. Both held a minimum sampled 20.00 TPS, recorded zero workload failures, saved and shut down cleanly, and ran 3,612 more operations in reopened world copies. The eight-hour target was optional. [Two-hour run](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/49073530714) · [Four-hour run](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/49073532702)
+
 The end-of-window markers recorded pending callbacks on the mixed workloads. Pending callbacks at a sample boundary are distinct from an operation failure. The results cover playerless fixtures, saved-world reopening and scoped local APIs. Multiplayer sessions and client chunk or resource-pack delivery need an authenticated client.
 
 The Windows smoke verified the pinned BDS build 53798458, same-world reopens with the loose and baked workload, and recovery from an unwritable report destination. Linux repeated the report failure and verified that EOF kept the ready server running and SIGTERM sent to the launcher reached the owned Bedrock child. [Windows runtime smoke](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/49074257679) · [Linux EOF and report recovery](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/49074259907)

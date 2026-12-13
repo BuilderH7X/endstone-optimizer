@@ -92,7 +92,7 @@ def fixture_tick_limit(options):
 
 def stage(options, destination, variant, scenario, port, executable):
     upstream = {"behavior_packs", "data", "definitions", "resource_packs", "world_templates",
-                "version.txt", "profanity_filter.wlist", executable}
+                "version.txt", "profanity_filter.wlist", "packetlimitconfig.json", executable}
     shutil.copytree(options.runtime, destination, ignore=lambda folder, names:
                     [] if Path(folder) != options.runtime else [name for name in names if name not in upstream])
     props = properties(port, options.seed)

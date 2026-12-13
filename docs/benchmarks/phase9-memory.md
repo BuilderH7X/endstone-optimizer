@@ -28,4 +28,10 @@ Each cell shows a 90-second trial with ten mixed Script API packs, a ten-second 
 
 On this fixture, cycling added roughly 70–82 MiB of private commit, including 82 MiB on bare Bedrock. Fixed runs added about 23 MiB in each configuration. The telemetry callback averaged 25.09 µs fixed and 25.05 µs cycling with monitoring active. These single comparisons show the memory correlation and the approximate callback cost. They do not establish a whole-server performance improvement or the lifetime of those allocations.
 
+## Ten-minute cycling and feature controls
+
+Sequential hosted Windows trials with ten mixed packs and repeated region cycling completed approximately 1.44 million operations per run. Private commit grew 242.8 MiB on bare BDS, 235.4 MiB on stock Endstone and 235.4 MiB with Optimizer monitoring. Sampled MSPT averaged 5.215 on stock Endstone and 5.915 with Optimizer. One trial per configuration does not establish an overhead regression or a memory plateau.
+
+Separate 45-second controls with the feature toggles had minimum sampled 20.00 TPS in every case. Across the normal controls, sampled mean MSPT ranged from 4.16 to 4.39. Under the twenty-pack, 250-entity cycling workload, it ranged from 29.06 to 31.61. Recording callbacks averaged about 13 µs without the optional diagnostics. With diagnostics the averages were 29.30 µs normal and 88.10 µs under pressure. With diagnostics and the adaptive option they were 22.71 µs and 84.26 µs. The trial does not establish an adaptive speedup or measure isolated on-demand advisor execution. [Hosted feature controls and memory comparison](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/49075848150)
+
 Run `benchmarks/tools/phase8_matrix.py memory` with the Phase 9 executable and package. See [Phase 8 memory measurements](phase8-results.md#memory-and-monitoring-overhead) for the historical comparison.
