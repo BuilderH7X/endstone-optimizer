@@ -19,7 +19,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import psutil
-from packs import ROOT, SCRIPT_MODES, distribute, generate
+from packs import MAX_PACKS, ROOT, SCRIPT_MODES, distribute, generate
 from capture import capture, spark_enabled, script_enabled, stage_spark
 
 SCENARIOS = json.loads((ROOT / "scenarios/phase1.json").read_text())
@@ -696,7 +696,7 @@ def main():
         scenario["entities"] = options.entities
     limit = {"custom-entity-ai": 250, "entity-lifecycle": 8}.get(scenario.get("mode"), 64)
     if not (1 <= options.repeats <= 20 and 0 <= options.warmup <= 180 and 1 <= options.duration <= 3600
-            and options.interval >= 1 and 0 <= options.packs <= 50 and 1 <= scenario.get("weight", 1) <= limit
+            and options.interval >= 1 and 0 <= options.packs <= MAX_PACKS and 1 <= scenario.get("weight", 1) <= limit
             and 1024 <= options.port and options.port + 2 * options.repeats * len(options.variants) <= 65535):
         parser.error("Repeat count, timing, pack count, weight or port outside bounds")
     multi_pack_fixed = (scenario.get("mode") in ("script-entity", "dimension-repeated", "dimension-reused") or

@@ -16,10 +16,11 @@ SCRIPT_MODES = ("script-dimension", "script-entity", "script-block", "script-pro
 MODES += SCRIPT_MODES
 NAMESPACE = uuid.UUID("182825c6-6ab1-499a-8e2d-84cf9d787370")
 SCRIPT_API = "2.11.0"
+MAX_PACKS = 100
 
 
 def generate(mode, index, destination):
-    if mode not in MODES or not 1 <= index <= 50:
+    if mode not in MODES or not 1 <= index <= MAX_PACKS:
         raise ValueError("Invalid pack mode or index")
     channel = mode.replace("-", "_") + f"_{index:02}"
     entity = f"eobench:{channel}_mob"
@@ -88,7 +89,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--mode", choices=MODES)
-    parser.add_argument("--count", type=int, choices=range(1, 51), default=1)
+    parser.add_argument("--count", type=int, choices=range(1, MAX_PACKS + 1), default=1)
     args = parser.parse_args()
     for mode in [args.mode] if args.mode else MODES:
         for index in range(1, args.count + 1):

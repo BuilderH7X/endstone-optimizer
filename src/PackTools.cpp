@@ -336,7 +336,8 @@ json optimize_packs(const fs::path &bds, const fs::path &input, const fs::path &
     {
         std::ofstream plan(configuration, std::ios::binary);
         plan.exceptions(std::ios::failbit | std::ios::badbit);
-        plan << json{{"input_directory", utf8(staged)}, {"output_directory", utf8(output)}, {"verbose_logging", false}};
+        plan << json{{"input_directory", utf8(staged)}, {"output_directory", utf8(output)},
+                     {"mode", "brarchive"}, {"verbose_logging", false}};
         plan.close();
     }
     bake(executable, root, configuration);
