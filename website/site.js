@@ -42,8 +42,8 @@ const cases = {
     category: "Headless stability", title: "Sustained workload and saved-world reopening",
     method: "Hosted Ubuntu 24.04 · BDS 1.26.70.3, Endstone 0.11.17 · Five mixed packs with cyclic world regions.",
     rows: [["Two-hour run", 2, "2 h"], ["Four-hour run", 4, "4 h"]],
-    note: "Both recorded a minimum sampled 20.00 TPS, zero measured workload failures, clean shutdown and successful reopening.",
-    path: "phase9-stability.md"
+    note: "Both candidate runs recorded a minimum sampled 20 TPS and reopened saved copies. The four-hour run completed 11.52 million operations with zero measured workload failures.",
+    source: repo + "/blob/main/docs/benchmarks/phase10-results.md#endurance-and-saved-world-reopening"
   }
 };
 
@@ -52,9 +52,9 @@ function renderBenchmark(result) {
   document.querySelector("#bench-heading").textContent = result.title;
   document.querySelector("#bench-method").textContent = result.method;
   document.querySelector("#bench-note").textContent = result.note;
-  document.querySelector("#bench-source").href = result.path
+  document.querySelector("#bench-source").href = result.source ?? (result.path
     ? evidence + result.path
-    : repo + "/blob/main/docs/phase10.md#report-export";
+    : repo + "/blob/main/docs/phase10.md#report-export");
   const maximum = Math.max(...result.rows.map((row) => row[1]));
   const bars = document.querySelector("#bench-bars");
   bars.replaceChildren(...result.rows.map(([name, value, label], index) => {
