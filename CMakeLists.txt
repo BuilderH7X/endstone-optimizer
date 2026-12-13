@@ -12,8 +12,9 @@ FetchContent_Declare(expected-lite
     GIT_REPOSITORY https://github.com/martinmoene/expected-lite.git
     GIT_TAG 182165b584dad130afaf4bcd25b8629799baea38)
 FetchContent_Declare(endstone
-    URL https://codeload.github.com/EndstoneMC/endstone/tar.gz/refs/tags/v0.11.17
-    URL_HASH SHA256=b02ca7f1016875d80c517353617607bcd0a79d9a97639ce0ad88311a18790ec5)
+    GIT_REPOSITORY https://github.com/EndstoneMC/endstone.git
+    GIT_TAG 8504e04d2660d616a33fbe0730419e357f27d840
+    GIT_SUBMODULES "")
 FetchContent_Declare(json
     GIT_REPOSITORY https://github.com/nlohmann/json.git
     GIT_TAG 55f93686c01528224f448c19128836e7df245f72)
