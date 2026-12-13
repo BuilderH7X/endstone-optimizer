@@ -1,10 +1,10 @@
 # Endstone Optimizer
 
-Endstone Optimizer is an independent C++20 plugin for Minecraft Bedrock Dedicated Server and Endstone. Version 0.8.0 adds a performance advisor, reviewed settings, native pack inspection, official Windows pack optimization, and experimental Overworld preparation. The prerelease provides monitoring and native optimization research with zero active engine optimization modules and zero engine workers. Local profiling, flame graphs and opt-in entity observations remain available.
+Endstone Optimizer is an independent C++20 plugin for Minecraft Bedrock Dedicated Server and Endstone. Version 0.9.0 targets Endstone 0.11.17 and Bedrock 26.70 with the performance advisor, reviewed settings, native pack inspection, official Windows pack optimization, and experimental Overworld preparation. See [Phase 9](docs/phase9.md). The prerelease provides monitoring and native optimization research with zero active engine optimization modules and zero engine workers. Local profiling, flame graphs and opt-in entity observations remain available.
 
 ## Install
 
-1. Use Endstone **0.11.16** with Bedrock **26.65** on Windows x64. See the [compatibility record](docs/compatibility.md).
+1. Use Endstone **0.11.17** with Bedrock **26.70** on Windows x64. See the [compatibility record](docs/compatibility.md).
 2. Copy `endstone_optimizer.dll` into your Endstone server's `plugins/` directory and restart the server.
 3. Run `eo status` in the server console. Edit `plugins/optimizer/config.json` and use `eo reload` to apply valid changes.
 

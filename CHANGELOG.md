@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0
+
+- Pins Endstone 0.11.17, Bedrock 1.26.70.3 and stable Script API 2.11.0 for Windows and hosted Linux verification.
+- Explicitly selects the validated archive mode in Mojang's pack converter and reopens an isolated world with the resulting pack.
+- Extends the read-only add-on advisor and adds guarded stress and paired runtime fixtures.
+- Preserves versioned local exports for optional Manager integration.
+- The supported runtime reports zero active engine optimization modules and zero Optimizer engine workers.
+
 ## 0.8.0
 
 - Added a native performance advisor with baseline export, reviewable hardware settings, three profiles, and opt-in throttling of optional entity scans.

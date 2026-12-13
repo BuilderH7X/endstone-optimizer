@@ -2,9 +2,22 @@
 
 | Environment | Status |
 | --- | --- |
-| Windows x64, Endstone 0.11.16, Bedrock 26.65 | Native plugin runtime tested |
-| Linux x86-64, Endstone 0.11.16, Bedrock 26.65 | Hosted Ubuntu 24.04 smoke has verified native plugin loading and local Spark and Script Profiler imports. |
+| Windows x64, Endstone 0.11.17, Bedrock 26.70 | Build 53798458. Native plugin, pack conversion, stable Script API and profiling exercised. |
+| Linux x86-64, Endstone 0.11.17, Bedrock 26.70 | Build 53798479 on hosted Ubuntu 24.04. Scope covers isolated native plugin and headless runtime fixtures. |
 | Other reported versions | Outside the validated scope. Public telemetry may remain available if the SDK loader accepts the plugin. |
+
+## Phase 9 pins
+
+Endstone tag `v0.11.17` resolves to commit `8504e04d2660d616a33fbe0730419e357f27d840`. SDK codeload archive SHA-256 is `b02ca7f1016875d80c517353617607bcd0a79d9a97639ce0ad88311a18790ec5`. SDK API and plugin ABI line remain **0.11**. Windows uses the clang-cl MSVC ABI and hosted Linux uses Clang with libc++. [Endstone release](https://github.com/EndstoneMC/endstone/releases/tag/v0.11.17)
+
+| Bedrock 1.26.70.3 | Build | Official archive SHA-256 | Executable SHA-256 |
+| --- | ---: | --- | --- |
+| Windows x64 | 53798458 | `f6ab4f35d22a74bfe2cb578fe071d58a99ff37bda49baff455319dfd6a9cc82c` | `d3a63550e2a8c414941cfed0db71460ecf02b5abb62ce63d65eb9a44b6f684dd` |
+| Linux x86-64 | 53798479 | `495b0440c31fe2eb721fe9a3c57144456dda202e70c464fac96dc501670560fb` | `99974bcda94f033a3b715e159a2b6b55da684a9fbe2eb9dfec1d4506f5ed46d7` |
+
+The installed loader reports Minecraft `26.70`. The Windows executable reported branch `r/26_u7` and commit `35c6d72d7d56c0a74fe8c0b884e18194c54d87f7`. Stable Script API 2.11.0 ran in the isolated fixtures. Bedrock packages are provisioned from upstream and are outside the Optimizer artifacts. [Bedrock archive metadata](https://raw.githubusercontent.com/EndstoneMC/bedrock-server-data/ef2a55e45b2a7b2dd2f4a44b822d656f3f22985c/release/1.26.70/metadata.json) · [Script API changelog](https://learn.microsoft.com/en-us/minecraft/creator/scriptapi/minecraft/server/changelog?view=minecraft-bedrock-stable)
+
+## Historical coverage through Phase 8
 
 - Endstone tag `v0.11.16` resolves to commit `23cb5758bdc070888cb89ecd1541ef25c4305b5c`. SDK archive SHA-256 is `8441b2aafd289111a4002b50f49472adbc67250785f374bf3903eaa980295b3c`. SDK API/ABI line is **0.11**. [Endstone release](https://github.com/EndstoneMC/endstone/releases/tag/v0.11.16)
 - The actual Windows BDS startup banner identified **1.26.65.1**, build **53624742**, branch **r/26_u6**, commit **cdafb75c90a160d7dd40adc9769f2485a4a76a05**. Its executable SHA-256 was `1dd638ca380b1f30156a814e7bf568932f04f977b504601817961f782609dc4e`. Endstone's API reports **26.65**. Binary identity comes from the isolated benchmark runner, since the public API supplies product versions.
