@@ -1,6 +1,10 @@
 # Authenticated Bedrock verification
 
-Phase 9 headless tests kept online authentication enabled and the allowlist empty. The Windows reference machine has a Bedrock 26.70 client installed. An authorized connected session has yet to be observed.
+On Windows, one authorized Bedrock 26.70 client joined the isolated server with online authentication and an explicit allowlist entry. Server-side observations verified spawn, movement and a return after a graceful server restart. The restarted server logged that it loaded the official BDS packet-limit configuration. The console confirmed an Overworld teleport and verified the presence of the items issued to the connected player.
+
+The first scripted run after that restart recorded block-query failures while the fixture's spawn terrain unloaded. After adding and verifying a temporary ticking area, the restarted mixed workload completed 5,398 operations with zero failures at the recorded checkpoint. The server sampled 20.00 TPS and 2.79 MSPT with the player online. No public benchmark logs contain the player identifiers. The verification scope is one consenting client. Multi-client saturation, client resource-pack delivery and a prolonged authenticated soak remain unverified.
+
+## Reproduce the connected test
 
 1. Start a disposable server on the verified Bedrock 1.26.70.3 build with Endstone 0.11.17 and the candidate Optimizer. Give it a new world name and a separate port. Keep online authentication, the allowlist, and the default connection protections enabled. Add only the consenting test gamertags.
 2. From an authorized matching Bedrock client, join over the intended private test network. Record the server startup and authentication logs. Check that the client receives chunks while moving into fresh terrain.

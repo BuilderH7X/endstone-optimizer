@@ -146,6 +146,8 @@ def main():
             if build != expected_build:
                 raise RuntimeError("Unexpected BDS build")
             print(f"Test BDS build {build}", flush=True)
+            if os.name == "nt" and args.version == "0.9.0":
+                server.wait(r"Packet limit config updated", timeout=30)
             if args.dimension_sdk_probe:
                 probe = server.wait(r"EO_DIMENSION_SDK (?:lookups 12000 mismatches 0|unavailable)")
                 if probe[0].endswith("unavailable"):
