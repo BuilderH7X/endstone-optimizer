@@ -6,7 +6,8 @@ from pathlib import Path
 import re
 import shutil
 from types import SimpleNamespace
-from urllib.request import urlopen
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
 from integration_smoke import PINNED_BDS, generate, sha256, stage, start, wait_for_spawn_fixture
@@ -40,13 +41,18 @@ def main():
     name, previous_digest = PREVIOUS[platform]
     old_zip = directory / name
     url = f"https://github.com/BuilderH7X/endstone-optimizer/releases/download/v0.9.0/{name}"
-    with urlopen(url, timeout=45) as source:
+    # Ask GitHub for a fresh redirect instead of reusing a cached signed asset URL.
+    query = urlencode({"download": "1", "run": os.environ.get("GITHUB_RUN_ID", "local"),
+                       "attempt": os.environ.get("GITHUB_RUN_ATTEMPT", "1")})
+    request = Request(f"{url}?{query}", headers={"Accept": "application/octet-stream"})
+    with urlopen(request, timeout=45) as source:
         data = source.read(32 * 1024 * 1024 + 1)
     if len(data) > 32 * 1024 * 1024:
         raise RuntimeError("Previous package exceeded download limit")
     old_zip.write_bytes(data)
-    if sha256(old_zip) != previous_digest:
-        raise RuntimeError("Unverified v0.9.0 package")
+    actual_digest = sha256(old_zip)
+    if actual_digest != previous_digest:
+        raise RuntimeError(f"Unverified v0.9.0 package ({len(data)} bytes, SHA-256 {actual_digest})")
     old_plugin = directory / payload
     with ZipFile(old_zip) as previous:
         old_plugin.write_bytes(previous.read(payload))
@@ -88,8 +94,13 @@ def main():
                 server.request("tickingarea add circle 8 64 8 1 eo_upgrade true", "Added ticking area")
             wait_for_spawn_fixture(server)
             verb = "store" if label == "clean" else "verify"
-            server.request(f"scriptevent eobench:{channel} {verb}",
-                           rf"EO_PERSIST {channel} {verb} passed")
+            outcome = server.request(f"scriptevent eobench:{channel} {verb}",
+                                     rf"EO_PERSIST {channel} {verb} (passed|failed)")
+            if outcome[1] != "passed":
+                raise RuntimeError(f"Saved world property was incorrect during {label}")
+            # The fixture clears the property after verification. Persist it again for the next startup.
+            if label in {"previous", "upgrade"}:
+                server.request(f"scriptevent eobench:{channel} store", rf"EO_PERSIST {channel} store passed")
         finally:
             result = server.close()
         if not result["graceful_shutdown"]:
