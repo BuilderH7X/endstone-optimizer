@@ -12,6 +12,10 @@ on:
         description: Compare disabled monitoring and sample workload allocations
         type: boolean
         default: false
+      runtime_regression:
+        description: Run staged monitoring and repeated-region memory controls
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -95,6 +99,11 @@ jobs:
                             "sample_count": data["sample_count"]}))
           '@
           & $python -c $summarize $allocation
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Optional monitoring and repeated-region memory controls
+        if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke && inputs.runtime_regression
+        run: |
+          & .phase5-runtime/Scripts/python.exe tests/runtime_regression.py runs/windows-bds build/windows/endstone_optimizer.dll runs/runtime-regression
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Package
         run: |

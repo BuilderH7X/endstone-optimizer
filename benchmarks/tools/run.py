@@ -158,6 +158,7 @@ def stage(options, destination, variant, scenario, port, executable):
         else:
             cfg["analysis"]["extended_resources"] = options.extended
             cfg["analysis"]["incidents"] = options.incidents
+            cfg["adaptive"]["enabled"] = getattr(options, "adaptive", False)
             cfg["telemetry"]["enabled"] = not options.monitoring_off
             cfg["entity_analysis"].update(enabled=getattr(options, "entity_analysis", False),
                 shadow_validation=getattr(options, "shadow_entities", False), interval_seconds=5)
@@ -390,7 +391,7 @@ def trial(options, directory, variant, scenario, port):
         server.wait(r"Server started\.", timeout=120)
         startup = time.monotonic() - t0
         server.bedrock = bedrock_process(server, folder / executable)
-        recording = variant in OPTIMIZER and (variant == "C" or not options.monitoring_off)
+        recording = variant in OPTIMIZER and not options.no_recording and (variant == "C" or not options.monitoring_off)
         if variant in OPTIMIZER:
             server.wait(r"\[CORE-001\] Endstone Optimizer enabled")
             server.request("eo status", r"Safe profile \| active modules 0 \| telemetry " + ("active" if recording else "disabled"))
@@ -577,6 +578,10 @@ def trial(options, directory, variant, scenario, port):
             "worker_threads": options.workers if spark_enabled(variant) else None,
             "slow_tick_ms": options.slow_tick_ms if spark_enabled(variant) else None},
         "profiles": captures, "profile_trigger": triggered, "thread_cpu": thread_cpu,
+        "monitoring": {"enabled": variant in OPTIMIZER and (variant == "C" or not options.monitoring_off),
+                       "recorded": recording, "adaptive": variant in OPTIMIZER[1:] and options.adaptive,
+                       "entity_analysis": variant in OPTIMIZER[1:] and options.entity_analysis,
+                       "incidents": variant in OPTIMIZER[1:] and options.incidents},
         "measurement_type": "fixed_work" if options.work_ticks else "fixed_duration_throughput",
         "work_ticks_per_pack": options.work_ticks,
         "resident_bytes_final": rows[-1]["resident_bytes"], "resident_bytes_peak_sample": max(row["resident_bytes"] for row in rows),
@@ -643,6 +648,8 @@ def main():
     parser.add_argument("--phase3-plugin", type=Path, help="Use the published Phase 3 binary as variant C")
     parser.add_argument("--baseline-plugin", type=Path, help="Use a current-schema optimizer binary as variant C")
     parser.add_argument("--entity-analysis", action="store_true")
+    parser.add_argument("--adaptive", action="store_true", help="Allow the controller to defer optional entity scans")
+    parser.add_argument("--no-recording", action="store_true", help="Leave telemetry active without collecting a benchmark report")
     parser.add_argument("--shadow-entities", action="store_true")
     parser.add_argument("--spark-plugin", type=Path)
     parser.add_argument("--spark-interval", type=int, choices=(1, 2, 4, 10), default=4)
@@ -706,6 +713,8 @@ def main():
         parser.error("Profile capture trials are capped at 300 seconds")
     if options.allocations and (options.workers or options.slow_tick_ms):
         parser.error("Allocation capture cannot combine with thread or slow-tick filters")
+    if options.adaptive and not options.entity_analysis:
+        parser.error("--adaptive requires --entity-analysis")
     if options.shadow_entities and not options.entity_analysis:
         parser.error("--shadow-entities requires --entity-analysis")
     scenario = SCENARIOS[options.scenario].copy()

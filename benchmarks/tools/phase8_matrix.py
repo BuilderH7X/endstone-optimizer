@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("group", choices=("threads", "packs", "source", "terrain", "memory"))
+parser.add_argument("group", choices=("threads", "packs", "source", "terrain", "memory", "values"))
 parser.add_argument("--runtime", type=Path, required=True)
 parser.add_argument("--out", type=Path, required=True)
 parser.add_argument("--tool", type=Path)
@@ -50,6 +50,11 @@ elif args.group == "source":
             for mode in order("dimension-repeated", "dimension-reused", pair):
                 trial(f"{packs}-{pair}-{mode}", "--scenario", mode, "--variants", "B",
                       "--packs", packs, "--weight", 64, "--work-ticks", 140, "--warmup", 8, "--duration", 35)
+elif args.group == "values":
+    for pair in range(1, 4):
+        for mode in order("json-repeated", "json-reused", pair):
+            trial(f"{pair}-{mode}", "--scenario", mode, "--variants", "B", "--packs", 1,
+                  "--warmup", 8, "--duration", 30, "--work-ticks", 140)
 elif args.group == "terrain":
     if args.template is None:
         parser.error("The terrain comparison requires --template from a completed stock route")
