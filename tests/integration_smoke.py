@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / "benchmarks/tools"))
 from capture import local_script_profile
 from packs import generate
 from profiles import parse
-from run import BDS_VERSION, PINNED_BDS, Server, pack_event, sha256, stage, wait_for_spawn_fixture
+from run import BDS_VERSION, PINNED_BDS, Server, bedrock_process, pack_event, sha256, stage, wait_for_spawn_fixture
 
 
 def start(folder, directory, index):
@@ -322,6 +322,19 @@ def main():
                 if (advisor_doc["advisor"]["schema_version"] != 1 or not valid_tuning
                         or not advisor_doc["advisor"]["evidence"]["system_memory"]["physical_bytes"]):
                     raise RuntimeError("Advisor report schema or safe tuning failed")
+                if index == 1 and args.version == "0.9.0":
+                    reports = cfg.parent / "reports"
+                    backup = cfg.parent / "reports-fixture-backup"
+                    reports.rename(backup)
+                    reports.write_text("fixture reserves the report path", encoding="utf-8")
+                    try:
+                        checkpoint = server.sequence
+                        server.request("eo advisor export", "Report queued:")
+                        server.wait(r"BENCHMARK-005.* Report export failed", checkpoint)
+                    finally:
+                        reports.unlink()
+                        backup.rename(reports)
+                    print("Verified failed report export preserves earlier results", flush=True)
             if not document["samples"] or document["individual_ticks"] is not None:
                 raise RuntimeError("Unexpected native report contents")
             if args.version != "0.1.0":
@@ -347,6 +360,30 @@ def main():
                 raise RuntimeError("Spark local execution profile was not parsed")
             print("Parsed local Spark native execution stacks", flush=True)
         print(f"Same-world startup {index} passed | {stopped['results']} workload operations", flush=True)
+
+    if os.name == "posix" and args.version == "0.9.0":
+        server = start(folder, args.out, "eof-signal")
+        try:
+            server.wait(r"Server started\.", timeout=120)
+            server.bedrock = bedrock_process(server, folder / binary)
+            server.process.stdin.close()
+            try:
+                server.process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                pass
+            else:
+                raise RuntimeError("Closing stdin unexpectedly stopped the ready server")
+            server.process.terminate()
+            if server.process.wait(timeout=30) != 0:
+                raise RuntimeError("Endstone launcher signal forwarding did not shut down cleanly")
+            print("EOF kept the server running and SIGTERM reached the owned Bedrock child", flush=True)
+        finally:
+            if server.process.poll() is None:
+                if server.bedrock:
+                    server.bedrock.kill()
+                server.process.kill()
+                server.process.wait(timeout=10)
+            server.reader.join(timeout=10)
 
 
 if __name__ == "__main__":
