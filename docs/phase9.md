@@ -17,6 +17,6 @@ The add-on advisor produces source locations and distinguishes lexical hints fro
 
 The Windows toolkit asks the pinned Bedrock executable for `brarchive` because 26.70 defaults to `.brpak`. Linux can invoke Mojang's official converter directly. The native Linux toolkit provides inspection and tuning. Experimental Overworld preparation uses supported owner-thread chunk observation. A loaded target is evidence of coordinate availability during the fixture.
 
-A single authorized Windows client verified authentication, spawn, movement, reconnect after restart, Overworld teleport and a server-side inventory check. The [authenticated verification record](multiplayer-verification.md) describes the remaining client coverage.
+A single authorized Windows client verified authentication, spawn, movement, reconnect after restart, Overworld teleport, a Nether round trip and an inventory check. The [authenticated verification record](multiplayer-verification.md) describes the remaining client coverage.
 
 [Endstone release](https://github.com/EndstoneMC/endstone/releases/tag/v0.11.17) · [Bedrock changelog](https://www.minecraft.net/it-it/article/minecraft--bedrock-edition-26-70-changelog)
