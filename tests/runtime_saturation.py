@@ -29,9 +29,16 @@ def run_ladder(runtime, plugin, out, name, levels):
                                     check=False, encoding="utf-8", errors="replace")
             (case / "runner.log").write_text(result.stdout, encoding="utf-8")
             records = sorted(attempt.glob("*/trial.json"))
+            trials = []
             for record in records:
-                shutil.copyfile(record, case / f"{record.parent.name}.json")
-            trials = [json.loads(record.read_text(encoding="utf-8")) for record in records]
+                trial_output = case / record.parent.name
+                trial_output.mkdir()
+                for name in ("samples.csv", "trial.json", "workload-phases.json"):
+                    shutil.copyfile(record.parent / name, trial_output / name)
+                trial = json.loads(record.read_text(encoding="utf-8"))
+                world = record.parent / "server/worlds/eo-bench"
+                trial["saved_world_bytes"] = sum(file.stat().st_size for file in world.rglob("*") if file.is_file())
+                trials.append(trial)
             passed = len(trials) == 3 and result.returncode == 0 and all(
                 row["sampled_tps_min"] >= 18 and row["sampled_mspt_mean"] < 50
                 and not row["safety_stop"] and row["graceful_shutdown"] for row in trials
@@ -42,7 +49,7 @@ def run_ladder(runtime, plugin, out, name, levels):
                 "trials": [
                     {key: row[key] for key in (
                         "entity_count", "sampled_tps_min", "sampled_mspt_mean", "resident_bytes_peak_sample",
-                        "cpu_percent_one_core", "measurement_s", "safety_stop", "graceful_shutdown",
+                        "cpu_percent_one_core", "measurement_s", "safety_stop", "graceful_shutdown", "saved_world_bytes",
                     )} for row in trials
                 ],
             }

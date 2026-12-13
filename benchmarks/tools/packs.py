@@ -10,7 +10,7 @@ MODES = ("entity-query", "script-computation", "custom-entity-ai",
          "block-query", "scheduler-stress", "mixed-workload",
          "dimension-repeated", "dimension-reused", "dimension-multi",
          "query-empty-result", "query-radius", "query-box", "query-moving-centre", "query-large-result",
-         "entity-lifecycle")
+         "entity-lifecycle", "json-repeated", "json-reused")
 SCRIPT_MODES = ("script-dimension", "script-entity", "script-block", "script-properties",
                 "script-items", "script-callback", "script-mixed")
 MODES += SCRIPT_MODES
@@ -41,6 +41,8 @@ def generate(mode, index, destination, *, tick_limit=76000):
     entry = "lifecycle.js" if mode == "entity-lifecycle" else "main.js"
     if mode in SCRIPT_MODES:
         entry = "script_api.js"
+    if mode in ("json-repeated", "json-reused"):
+        entry = "value_serialization.js"
     script = (ROOT / "pack" / entry).read_text(encoding="utf-8")
     if tick_limit > 76000 and mode in SCRIPT_MODES:
         script = script.replace("ticks > 76000", f"ticks > {tick_limit}")

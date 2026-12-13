@@ -1,0 +1,4 @@
+{
+  "json-repeated": {"mode": "json-repeated", "weight": 48, "ticking_area": true},
+  "json-reused": {"mode": "json-reused", "weight": 48, "ticking_area": true}
+}
