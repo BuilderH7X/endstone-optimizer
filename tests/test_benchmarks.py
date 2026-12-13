@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks/tools"))
-from packs import MODES, ROOT, SCRIPT_API, SCRIPT_MODES, distribute, generate
+from packs import MAX_PACKS, MODES, ROOT, SCRIPT_API, SCRIPT_MODES, distribute, generate
 
 
 class BenchmarkPacks(unittest.TestCase):
@@ -19,8 +19,10 @@ class BenchmarkPacks(unittest.TestCase):
                 folder = Path(first) / pack["channel"]
                 manifest = json.loads((folder / "manifest.json").read_text())
                 self.assertTrue((folder / manifest["modules"][1]["entry"]).exists())
+            maximum = generate(MODES[0], MAX_PACKS, Path(first))
+            self.assertNotIn(maximum["pack_id"], {pack["pack_id"] for pack in metadata})
             with self.assertRaises(ValueError):
-                generate(MODES[0], 51, Path(first))
+                generate(MODES[0], MAX_PACKS + 1, Path(first))
 
     def test_phase4_packs_preserve_legacy_workload_bytes(self):
         with tempfile.TemporaryDirectory() as folder:
