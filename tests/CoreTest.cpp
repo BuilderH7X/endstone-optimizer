@@ -182,6 +182,8 @@ int main() try {
     rejects([&] { Config::parse(doc); });
     doc["telemetry"]["sample_interval_ticks"] = true;
     rejects([&] { Config::parse(doc); });
+    std::filesystem::resize_file(config_file, 1024 * 1024 + 1);
+    rejects([&] { Config::load(config_file); });
     std::ofstream(config_file) << "{";
     rejects([&] { Config::load(config_file); });
 

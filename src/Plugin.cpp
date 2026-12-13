@@ -61,7 +61,7 @@ public:
         started_ = Clock::now();
         stamp_ = std::chrono::system_clock::now().time_since_epoch().count();
         getLogger().info("========================================");
-        getLogger().info("Endstone Optimizer v" OPTIMIZER_VERSION " | More add-ons. Less lag.");
+        getLogger().info("Endstone Optimizer v" OPTIMIZER_VERSION " | Native monitoring and reviewed tuning");
         getLogger().info("[RUNTIME-001] {}", compatibility());
         if (support_ != Support::Supported)
             getLogger().warning("[COMPATIBILITY-002] Runtime outside the verified telemetry baseline");
@@ -114,7 +114,8 @@ public:
             send("/eo help | status | version | tps | stats | modules | compatibility | ticks [histogram] | memory");
             if (sender.hasPermission(admin_permission))
                 send("/eo benchmark start|stop|status | report [html|optimization] | debug on|off | reload | profile status | spikes | hotspots | addons");
-            if (sender.hasPermission(admin_permission)) send("/eo optimize status|modules|validation|conflicts | entities stats|types|dimensions|density");
+            if (sender.hasPermission(admin_permission))
+                send("Experimental diagnostics: /eo optimize status|modules|validation|conflicts | entities stats|types|dimensions|density");
             if (sender.hasPermission(admin_permission))
                 send("/eo hardware | advisor status|analyze|export | tune recommend | pregenerate status");
         } else if (action == "hardware") {

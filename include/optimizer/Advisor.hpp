@@ -1,5 +1,6 @@
 #pragma once
 
+#include "optimizer/BoundedFile.hpp"
 #include "optimizer/Core.hpp"
 
 namespace eo {
@@ -14,7 +15,6 @@ private:
     bool throttled_{};
 };
 
-std::string read_bounded(const std::filesystem::path &path, std::size_t maximum);
 using Properties = std::map<std::string, int, std::less<>>;
 Properties performance_properties(std::string_view text);
 nlohmann::json tuning_plan(const Properties &settings, const nlohmann::json &topology, std::string_view profile);

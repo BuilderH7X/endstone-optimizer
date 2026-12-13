@@ -1,4 +1,5 @@
 #include "optimizer/Analysis.hpp"
+#include "optimizer/BoundedFile.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -120,18 +121,14 @@ Config Config::parse(const json &root) {
 }
 
 Config Config::load(const std::filesystem::path &file) {
-    if (!std::filesystem::exists(file)) {
+    if (std::filesystem::symlink_status(file).type() == std::filesystem::file_type::not_found) {
         std::filesystem::create_directories(file.parent_path());
         std::ofstream out(file);
         out.exceptions(std::ios::failbit | std::ios::badbit);
         out << defaults().dump(2) << '\n';
         out.close();
     }
-    if (std::filesystem::file_size(file) > 1024 * 1024)
-        throw std::runtime_error("Configuration exceeds 1 MiB");
-    std::ifstream in(file);
-    if (!in) throw std::runtime_error("Cannot open configuration");
-    return parse(json::parse(in, nullptr, false));
+    return parse(json::parse(read_bounded(file, 1024 * 1024), nullptr, false));
 }
 
 std::string_view name(Support state) {
@@ -291,10 +288,6 @@ std::optional<std::uint64_t> RateLimit::allow(std::string_view code, Clock::time
 
 std::string write_report(Report report) {
     const auto start = Clock::now();
-    std::ostringstream csv;
-    csv << "timestamp_ms,optimizer_uptime_s,tps,average_tps,mspt,average_mspt,tick_usage,average_tick_usage,players,"
-           "cpu_time_s,resident_bytes,sample_us,statistics_us,diagnostics_us,callback_us\n";
-    csv << std::setprecision(12);
     auto document = std::move(report.metadata);
     auto rows = json::array();
     rows.get_ref<json::array_t &>().reserve(report.samples.size());
@@ -303,17 +296,6 @@ std::string write_report(Report report) {
     tps.reserve(report.samples.size());
     overhead.reserve(report.samples.size());
     for (const auto &s : report.samples) {
-        csv << s.timestamp_ms << ',' << s.uptime_s;
-        for (auto item : {s.tps, s.average_tps, s.mspt, s.average_mspt, s.tick_usage, s.average_tick_usage}) {
-            csv << ',';
-            if (item) csv << *item;
-        }
-        csv << ',' << s.players;
-        for (auto item : {s.cpu_time_s, s.resident_bytes}) {
-            csv << ',';
-            if (item) csv << *item;
-        }
-        csv << ',' << s.sample_us << ',' << s.statistics_us << ',' << s.diagnostics_us << ',' << s.callback_us << '\n';
         rows.push_back({{"timestamp_ms", s.timestamp_ms}, {"optimizer_uptime_s", s.uptime_s}, {"tps", scalar(s.tps)},
             {"average_tps", scalar(s.average_tps)}, {"mspt", scalar(s.mspt)}, {"average_mspt", scalar(s.average_mspt)},
             {"tick_usage", scalar(s.tick_usage)}, {"average_tick_usage", scalar(s.average_tick_usage)},
@@ -348,7 +330,25 @@ std::string write_report(Report report) {
     std::filesystem::create_directories(report.directory.parent_path());
     if (!std::filesystem::create_directory(report.directory))
         throw std::runtime_error("Report directory already exists");
-    write("samples.csv", std::move(csv).str());
+    std::ofstream csv(report.directory / "samples.csv", std::ios::binary);
+    csv.exceptions(std::ios::failbit | std::ios::badbit);
+    csv << "timestamp_ms,optimizer_uptime_s,tps,average_tps,mspt,average_mspt,tick_usage,average_tick_usage,players,"
+           "cpu_time_s,resident_bytes,sample_us,statistics_us,diagnostics_us,callback_us\n";
+    csv << std::setprecision(12);
+    for (const auto &s : report.samples) {
+        csv << s.timestamp_ms << ',' << s.uptime_s;
+        for (auto item : {s.tps, s.average_tps, s.mspt, s.average_mspt, s.tick_usage, s.average_tick_usage}) {
+            csv << ',';
+            if (item) csv << *item;
+        }
+        csv << ',' << s.players;
+        for (auto item : {s.cpu_time_s, s.resident_bytes}) {
+            csv << ',';
+            if (item) csv << *item;
+        }
+        csv << ',' << s.sample_us << ',' << s.statistics_us << ',' << s.diagnostics_us << ',' << s.callback_us << '\n';
+    }
+    csv.close();
     std::ostringstream markdown;
     markdown << "# Endstone Optimizer report\n\nSampled server telemetry. Individual tick metrics are unavailable.\n\n"
              << "- Samples: " << report.samples.size() << "\n- Dropped samples: " << report.dropped

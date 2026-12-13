@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
-#include <fstream>
 #include <limits>
 #include <stdexcept>
 
@@ -52,16 +51,6 @@ int parse_setting(const Setting &setting, std::string_view value) {
 
 Number mean(double sum, std::size_t count) { return count ? Number(sum / count) : std::nullopt; }
 json nullable(Number value) { return value ? json(*value) : json(nullptr); }
-}
-
-std::string read_bounded(const std::filesystem::path &path, std::size_t maximum) {
-    const auto size = std::filesystem::file_size(path);
-    if (size > maximum) throw std::runtime_error("Input exceeds the size limit");
-    std::ifstream in(path, std::ios::binary);
-    std::string data(static_cast<std::size_t>(size), '\0');
-    if (!in.read(data.data(), static_cast<std::streamsize>(data.size())) || in.peek() != std::char_traits<char>::eof())
-        throw std::runtime_error("Could not read the complete input");
-    return data;
 }
 
 void DiagnosticBudget::observe(const Sample &sample, double maximum_gap) {

@@ -24,6 +24,8 @@ jobs:
             benchmarks/ReportExport.cpp src/Analysis.cpp)
           clang++-18 "${args[@]}" runs/phase7-export/Core.cpp -o runs/phase7-export/baseline
           clang++-18 "${args[@]}" src/Core.cpp -o runs/phase7-export/candidate
+          git show fbe22c0addaa5794424375703d066235e4c1ebcf:src/Core.cpp > runs/phase7-export/Phase9.cpp
+          clang++-18 "${args[@]}" runs/phase7-export/Phase9.cpp -o runs/phase7-export/phase9
       - name: Measure and check complete export parity
         working-directory: runs/phase7-export
         run: |
@@ -38,6 +40,18 @@ jobs:
               python3 ../../benchmarks/tools/report-parity.py "$rows/$pair/baseline" "$rows/$pair/candidate"
               rm -r -- "$rows/$pair"
             done
+          done
+      - name: Compare the 36,000-row exporter with Phase 9
+        working-directory: runs/phase7-export
+        run: |
+          for pair in {1..5}; do
+            order=(phase9 candidate)
+            if (( pair % 2 == 0 )); then order=(candidate phase9); fi
+            for variant in "${order[@]}"; do
+              printf '%s %s ' "$variant" "$pair"
+              "./$variant" "phase9-comparison/$pair/$variant" 36000
+            done
+            python3 ../../benchmarks/tools/report-parity.py "phase9-comparison/$pair/phase9" "phase9-comparison/$pair/candidate"
           done
       - name: Sanitize the native export path
         run: |

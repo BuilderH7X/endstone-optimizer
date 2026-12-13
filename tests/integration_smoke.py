@@ -32,13 +32,16 @@ def main():
     parser.add_argument("--port", type=int, default=31800)
     parser.add_argument("--script-profile", action="store_true")
     parser.add_argument("--provision", action="store_true", help="Provision BDS with the pinned official Endstone launcher")
-    parser.add_argument("--version", default="0.9.0")
+    parser.add_argument("--version", default="1.0.0")
     parser.add_argument("--expected-endstone", default="0.11.17", help="Expected loader version in the isolated test")
     parser.add_argument("--spark", type=Path)
     parser.add_argument("--pack-tools", type=Path, help="Exercise the native Phase 8 offline tools")
     parser.add_argument("--dimension-sdk-probe", type=Path, help="Run the isolated C++ public SDK fixture")
     parser.add_argument("--actor-scan", action="store_true", help="Measure 200 synchronous actor scans with 100 chickens")
     args = parser.parse_args()
+    if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
+        parser.error("Expected a numeric plugin version")
+    version = tuple(map(int, args.version.split(".")))
     if args.actor_scan and not args.dimension_sdk_probe:
         parser.error("--actor-scan requires --dimension-sdk-probe")
     args.out = args.out.resolve()
@@ -68,7 +71,7 @@ def main():
 
     persistence = []
     dimension = None
-    if args.version in ("0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0"):
+    if version >= (0, 4, 0):
         persistence = [generate("script-properties", index, folder / "behavior_packs") for index in (1, 2)]
         dimension = generate("script-dimension", 1, folder / "behavior_packs")
         pack_list = folder / "worlds/eo-bench/world_behavior_packs.json"
@@ -129,7 +132,7 @@ def main():
     if args.version != "0.1.0":
         config = json.loads(cfg.read_text())
         config["analysis"].update(extended_resources=True, incidents=True, spike_mspt=1)
-        if args.version in ("0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0"):
+        if version >= (0, 3, 0):
             config["entity_analysis"].update(enabled=True, shadow_validation=True, interval_seconds=5)
         cfg.write_text(json.dumps(config), encoding="utf-8")
     for index in (1, 2):
@@ -146,14 +149,14 @@ def main():
             if build != expected_build:
                 raise RuntimeError("Unexpected BDS build")
             print(f"Test BDS build {build}", flush=True)
-            if os.name == "nt" and args.version == "0.9.0":
+            if os.name == "nt" and version >= (0, 9, 0):
                 server.wait(r"Packet limit config updated", timeout=30)
             if args.dimension_sdk_probe:
                 probe = server.wait(r"EO_DIMENSION_SDK (?:lookups 12000 mismatches 0|unavailable)")
                 if probe[0].endswith("unavailable"):
                     raise RuntimeError("The SDK dimension probe could not resolve the three vanilla dimensions")
                 print(probe[0], flush=True)
-                if args.version in ("0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0"):
+                if version >= (0, 5, 0):
                     if index == 1:
                         server.request("tickingarea add circle 8 64 8 1 eo_probe true", "Added ticking area")
                     for _ in range(80):
@@ -163,7 +166,7 @@ def main():
                         time.sleep(.25)
                     else:
                         raise RuntimeError("The probe chunk did not load")
-                    if args.version in ("0.8.0", "0.9.0"):
+                    if version >= (0, 8, 0):
                         wait_for_spawn_fixture(server)
                     for material in (("stone", "glass") if index == 1 else ("glass",)):
                         if index == 1:
@@ -174,7 +177,7 @@ def main():
                         if "combined 256" not in marker[0]:
                             raise RuntimeError(f"Public chunk snapshot check failed: {marker[0]}")
                         print(marker[0], flush=True)
-                if args.version in ("0.6.0", "0.7.0", "0.8.0", "0.9.0"):
+                if version >= (0, 6, 0):
                     checkpoint = server.sequence
                     requested = time.monotonic()
                     server.request("tickingarea add circle 1024 64 1024 1 eo_boundary true", "Added ticking area")
@@ -219,7 +222,7 @@ def main():
                 server.request("eo optimize info script-dimension", "No verified Script API dimension resolver")
                 server.request("eo optimize enable script-dimension", "Engine activation unavailable: no verified implementation")
             server.request("eo help", "/eo help")
-            if args.version in ("0.8.0", "0.9.0"):
+            if version >= (0, 8, 0):
                 server.request("eo hardware", "startup_affinity_logical")
                 server.request("eo advisor status", "Profile safe")
                 server.request("eo advisor analyze", "Advisor (collecting|observed|stale_or_unavailable)")
@@ -232,7 +235,7 @@ def main():
                 support = "Unsupported"
             server.request("eo compatibility", rf"{platform_name} x86-64 \| {support}")
             server.request("eo modules", "network v0.1.0: unavailable")
-            if args.version in ("0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0"):
+            if version >= (0, 3, 0):
                 server.request("eo optimize modules", "snapshot-grid.*research_only")
                 server.request("eo optimize info entity-query", "No verified interception")
             server.request("eo invalid", "Invalid arguments")
@@ -272,12 +275,12 @@ def main():
             server.request("eo benchmark stop", "Report queued:")
             report = server.wait(r"Report ready: (benchmark-[\d-]+)").group(1)
             document = json.loads((cfg.parent / "reports" / report / "report.json").read_text())
-            if args.version in ("0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0"):
+            if version >= (0, 3, 0):
                 state = document["optimization"]
                 if not document["entity_observations"] or state["active_engine_modules"] or not state["validation"]["matched"]:
                     raise RuntimeError("Missing entity observation or shadow-validation evidence")
                 server.request("eo entities stats", "Sampled loaded actors")
-            if args.version in ("0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0"):
+            if version >= (0, 5, 0):
                 parallel = document["optimization"]["parallel"]
                 topology = parallel["topology"]
                 runtime = document["optimization"]["runtime"]
@@ -285,14 +288,14 @@ def main():
                     raise RuntimeError(f"Unexpected Endstone loader version: {runtime['endstone']}")
                 if parallel["optimizer_workers"] or parallel["engine_worker_budget"] is not None:
                     raise RuntimeError("Research build advertised an active engine worker budget")
-                if args.version == "0.9.0" and document["optimization"]["evidence"] != {
+                if version >= (0, 9, 0) and document["optimization"]["evidence"] != {
                         "schema_version": 1, "measurement_category": "sampled_runtime_monitoring",
                         "runtime_build_id": None, "stock_engine_workers_observed": None}:
                     raise RuntimeError("Unexpected optimization evidence schema")
                 if topology["schema_version"] != 1 or not topology["os_online_logical"]:
                     raise RuntimeError(f"Cannot verify topology output: {topology}")
                 print(f"Verified startup topology {topology}", flush=True)
-            if args.version in ("0.8.0", "0.9.0"):
+            if version >= (0, 8, 0):
                 if index == 1 and args.expected_endstone == "0.11.17":
                     plan = cfg.parent / "pregeneration.json"
                     plan.write_text(json.dumps({"world": "eo-bench", "seed": 4310927, "dimension": "overworld",
@@ -328,7 +331,7 @@ def main():
                 if (advisor_doc["advisor"]["schema_version"] != 1 or not valid_tuning
                         or not advisor_doc["advisor"]["evidence"]["system_memory"]["physical_bytes"]):
                     raise RuntimeError("Advisor report schema or safe tuning failed")
-                if index == 1 and args.version == "0.9.0":
+                if index == 1 and version >= (0, 9, 0):
                     reports = cfg.parent / "reports"
                     backup = cfg.parent / "reports-fixture-backup"
                     reports.rename(backup)
@@ -348,7 +351,7 @@ def main():
                 server.request("eo profile status", "Ordinary telemetry|Spark enabled|Spark unavailable")
                 server.request("eo memory", "Process working set bytes")
                 server.request("eo spikes", "Incident [0-9]+")
-                optimization_export = args.version in ("0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0") and index == 2
+                optimization_export = version >= (0, 3, 0) and index == 2
                 server.request("eo report optimization" if optimization_export else "eo report html", "Report queued:")
                 category = "optimization" if optimization_export else "history"
                 exported = server.wait(rf"Report ready: ({category}-[\d-]+)").group(1)
@@ -367,7 +370,7 @@ def main():
             print("Parsed local Spark native execution stacks", flush=True)
         print(f"Same-world startup {index} passed | {stopped['results']} workload operations", flush=True)
 
-    if os.name == "posix" and args.version == "0.9.0":
+    if os.name == "posix" and version >= (0, 9, 0):
         server = start(folder, args.out, "eof-signal")
         try:
             server.wait(r"Server started\.", timeout=120)
