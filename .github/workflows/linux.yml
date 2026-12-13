@@ -16,6 +16,11 @@ on:
         description: Use 1, 2 and 3 minute cases to verify the endurance fixture
         type: boolean
         default: false
+      endurance_hours:
+        description: Optional isolated two- or four-hour endurance case
+        type: choice
+        options: ["0", "2", "4"]
+        default: "0"
       stress:
         description: Optional isolated saturation ladder
         type: choice
@@ -56,9 +61,12 @@ jobs:
             --dimension-sdk-probe build/linux/endstone_dimension_sdk_probe.so --actor-scan --pack-tools build/linux/optimizer-tools
       - name: Optional Endstone endurance and saved-world reopening
         if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke && inputs.endurance
+        env:
+          HOURS: ${{ inputs.endurance_hours }}
         run: |
           args=()
           if [[ '${{ inputs.endurance_quick }}' == 'true' ]]; then args=(--quick); fi
+          if [[ "$HOURS" != '0' ]]; then args=(--hours "$HOURS"); fi
           .phase2-runtime/bin/python tests/runtime_endurance.py runs/linux-bds build/linux/endstone_optimizer.so "${args[@]}"
       - name: Optional Endstone saturation ladder
         if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke && inputs.stress != 'none'

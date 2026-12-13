@@ -10,7 +10,10 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("runtime", type=Path)
 parser.add_argument("plugin", type=Path)
 parser.add_argument("--quick", action="store_true", help="Use one-, two-, and three-minute cases with saved-world reopening")
+parser.add_argument("--hours", type=int, choices=(2, 4), help="Run one extended world-cycling case")
 args = parser.parse_args()
+if args.quick and args.hours:
+    parser.error("Select either a short fixture or an extended case")
 runner = [sys.executable, "benchmarks/tools/run.py", "--runtime", args.runtime, "--plugin", args.plugin,
           "--variants", "D", "--repeats", "1", "--extended"]
 
@@ -35,6 +38,10 @@ def verify(minutes, scenario, packs, port):
             "peak_sampled_rss": trial["resident_bytes_peak_sample"],
             "waves": len(trial.get("world_region_waves", []))}
 
+
+if args.hours:
+    print(json.dumps(verify(args.hours * 60, "world-extended-cycle", 5, 32040)), flush=True)
+    sys.exit(0)
 
 with ThreadPoolExecutor(max_workers=3) as executor:
     durations = (1, 2, 3) if args.quick else (15, 30, 60)

@@ -85,6 +85,7 @@ def main():
                      ("endstone_spark.dll" if os.name == "nt" else "endstone_spark.so"))
         (spark / "config.toml").write_text("backgroundProfiler = false\nallocationRateMetrics = false\n")
     cfg = folder / "plugins/optimizer/config.json"
+    baked_pack = None
     if args.pack_tools:
         tool = args.pack_tools.resolve(strict=True)
         source_pack = folder / "behavior_packs" / packs[0]["channel"]
@@ -94,16 +95,36 @@ def main():
         reviewed_plan = subprocess.check_output([tool, "tune", "safe", folder / "server.properties"], timeout=25)
         if json.loads(reviewed_plan)["recommendations"]:
             raise RuntimeError("Safe profile generated a configuration change")
+        pack_input = args.out / "authorized-input"
+        pack_input.mkdir()
+        staged = pack_input / source_pack.name
+        shutil.copytree(source_pack, staged)
+        before = {path.relative_to(staged): sha256(path) for path in staged.rglob("*") if path.is_file()}
+        workspace = args.out / "pack-optimization"
+        output = workspace / "output"
         if os.name == "nt":
-            pack_input = args.out / "authorized-input"
-            pack_input.mkdir()
-            shutil.copytree(source_pack, pack_input / source_pack.name)
-            workspace = args.out / "pack-optimization"
             subprocess.run([tool, "optimize-packs", args.runtime / binary, pack_input, workspace],
                            check=True, timeout=75)
             bake = json.loads((workspace / "result.json").read_text())
             if not bake["original_unchanged"] or bake["bds_sha256"] != digest:
                 raise RuntimeError("Missing native pack optimization evidence")
+        else:
+            workspace.mkdir()
+            plan = workspace / "plan.json"
+            plan.write_text(json.dumps({"input_directory": str(pack_input), "output_directory": str(output),
+                                        "mode": "brarchive", "verbose_logging": False}), encoding="utf-8")
+            subprocess.run([args.runtime / binary, f"PackOptimizerConfigPath={plan}"], cwd=workspace,
+                           check=True, timeout=75)
+        baked_pack = output / source_pack.name
+        original = json.loads((staged / "manifest.json").read_text(encoding="utf-8"))
+        baked = json.loads((baked_pack / "manifest.json").read_text(encoding="utf-8"))
+        archive_version = baked["header"].pop("pack_optimization_version", None)
+        archive = baked_pack / "__brarchive/scripts.brarchive"
+        if original != baked or not isinstance(archive_version, str) or not archive.is_file() or not archive.stat().st_size:
+            raise RuntimeError("Pack archive failed manifest or integrity verification")
+        if before != {path.relative_to(staged): sha256(path) for path in staged.rglob("*") if path.is_file()}:
+            raise RuntimeError("Pack optimization changed the staged source")
+        print(f"Official brarchive volume: {archive.stat().st_size} bytes", flush=True)
     channel = packs[0]["channel"]
     if args.version != "0.1.0":
         config = json.loads(cfg.read_text())
@@ -112,9 +133,9 @@ def main():
             config["entity_analysis"].update(enabled=True, shadow_validation=True, interval_seconds=5)
         cfg.write_text(json.dumps(config), encoding="utf-8")
     for index in (1, 2):
-        if index == 2 and args.pack_tools and os.name == "nt":
+        if index == 2 and baked_pack is not None:
             source_pack.rename(args.out / "loose-pack-backup")
-            shutil.copytree(workspace / "output" / source_pack.name, source_pack)
+            shutil.copytree(baked_pack, source_pack)
             print("Reopening with the official optimized workload pack", flush=True)
         launched = time.time()
         server = start(folder, args.out, index)

@@ -712,7 +712,7 @@ def main():
     limit = {"custom-entity-ai": 250, "entity-lifecycle": 8}.get(scenario.get("mode"), 64)
     weight = scenario.get("weight", 1)
     per_pack_weight = (weight + options.packs - 1) // options.packs if options.fixed_work and options.packs > 0 else weight
-    if not (1 <= options.repeats <= 20 and 0 <= options.warmup <= 180 and 1 <= options.duration <= 3600
+    if not (1 <= options.repeats <= 20 and 0 <= options.warmup <= 180 and 1 <= options.duration <= 14400
             and options.interval >= 1 and 0 <= options.packs <= MAX_PACKS and 1 <= per_pack_weight <= limit
             and 1024 <= options.port and options.port + 2 * options.repeats * len(options.variants) <= 65535):
         parser.error("Repeat count, timing, pack count, weight or port outside bounds")
