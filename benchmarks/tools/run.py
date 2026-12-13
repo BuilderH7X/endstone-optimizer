@@ -480,6 +480,15 @@ def trial(options, directory, variant, scenario, port):
                 centres.append((x, z))
             region_waves.append({"elapsed_s": elapsed, "centres": centres})
 
+        advisor_checks = []
+
+        def before_sample(elapsed):
+            if "region_cycle_s" in scenario:
+                cycle_regions(elapsed)
+            if options.advisor_interval and elapsed >= (len(advisor_checks) + 1) * options.advisor_interval:
+                match = server.request("eo advisor analyze", r"Advisor (collecting|observed|stale_or_unavailable)")
+                advisor_checks.append({"elapsed_s": elapsed, "state": match[1]})
+
         captures = []
         triggered = None
         with ExitStack() as stack:
@@ -518,7 +527,8 @@ def trial(options, directory, variant, scenario, port):
             rows, duration, cpu, thread_cpu = measure(server, server.bedrock, variant, options.duration, options.interval,
                                                        start_capture if options.trigger_mspt else None, complete,
                                                        track_chunks=options.scenario.startswith("world-"),
-                                                       before_sample=cycle_regions if "region_cycle_s" in scenario else None,
+                                                       before_sample=before_sample if options.advisor_interval or
+                                                       "region_cycle_s" in scenario else None,
                                                        stress_limits=options.stress_limits)
             if complete is None:
                 ends = pack_events(server, mark_commands, "marked", batch_events)
@@ -584,6 +594,7 @@ def trial(options, directory, variant, scenario, port):
                        "recorded": recording, "adaptive": variant in OPTIMIZER[1:] and options.adaptive,
                        "entity_analysis": variant in OPTIMIZER[1:] and options.entity_analysis,
                        "incidents": variant in OPTIMIZER[1:] and options.incidents},
+        "advisor_checks": advisor_checks,
         "measurement_type": "fixed_work" if options.work_ticks else "fixed_duration_throughput",
         "work_ticks_per_pack": options.work_ticks,
         "resident_bytes_final": rows[-1]["resident_bytes"], "resident_bytes_peak_sample": max(row["resident_bytes"] for row in rows),
@@ -651,6 +662,8 @@ def main():
     parser.add_argument("--baseline-plugin", type=Path, help="Use a current-schema optimizer binary as variant C")
     parser.add_argument("--entity-analysis", action="store_true")
     parser.add_argument("--adaptive", action="store_true", help="Allow the controller to defer optional entity scans")
+    parser.add_argument("--advisor-interval", type=int, default=0,
+                        help="Run explicit advisor analyses every N seconds during sampling")
     parser.add_argument("--no-recording", action="store_true", help="Leave telemetry active without collecting a benchmark report")
     parser.add_argument("--shadow-entities", action="store_true")
     parser.add_argument("--spark-plugin", type=Path)
@@ -715,6 +728,9 @@ def main():
         parser.error("Profile capture trials are capped at 300 seconds")
     if options.allocations and (options.workers or options.slow_tick_ms):
         parser.error("Allocation capture cannot combine with thread or slow-tick filters")
+    if options.advisor_interval and (not 1 <= options.advisor_interval < options.duration or options.monitoring_off or
+                                     any(variant not in OPTIMIZER[1:] for variant in options.variants)):
+        parser.error("Advisor sampling requires current optimizer variants with monitoring enabled and a shorter interval")
     if options.adaptive and not options.entity_analysis:
         parser.error("--adaptive requires --entity-analysis")
     if options.shadow_entities and not options.entity_analysis:

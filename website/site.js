@@ -31,6 +31,13 @@ const cases = {
     note: "Peak RSS fell 22.9% inside the export fixture. The comparison measures export memory rather than server memory.",
     path: "phase7-memory.md"
   },
+  streaming: {
+    category: "Optimizer internal memory", title: "Streaming CSV on the report worker",
+    method: "Hosted Ubuntu 24.04, Clang 18 and libc++ · Five alternating 36,000-row exports per version. Lower is better.",
+    rows: [["Phase 9 exporter", 76.83, "76.83 MiB"], ["Phase 10 exporter", 73.81, "73.81 MiB"]],
+    note: "Median peak RSS was about 4% lower in the native exporter fixture with equivalent report contents.",
+    path: null
+  },
   stability: {
     category: "Headless stability", title: "Sustained workload and saved-world reopening",
     method: "Hosted Ubuntu 24.04 · BDS 1.26.70.3, Endstone 0.11.17 · Five mixed packs with cyclic world regions.",
@@ -45,7 +52,9 @@ function renderBenchmark(result) {
   document.querySelector("#bench-heading").textContent = result.title;
   document.querySelector("#bench-method").textContent = result.method;
   document.querySelector("#bench-note").textContent = result.note;
-  document.querySelector("#bench-source").href = evidence + result.path;
+  document.querySelector("#bench-source").href = result.path
+    ? evidence + result.path
+    : repo + "/blob/main/docs/phase10.md#report-export";
   const maximum = Math.max(...result.rows.map((row) => row[1]));
   const bars = document.querySelector("#bench-bars");
   bars.replaceChildren(...result.rows.map(([name, value, label], index) => {

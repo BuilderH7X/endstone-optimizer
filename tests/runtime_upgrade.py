@@ -70,7 +70,7 @@ def main():
                                    ("1.0.0", candidate / payload, "upgrade"),
                                    ("0.9.0", old_plugin, "rollback")):
         shutil.copy2(binary, folder / "plugins" / payload)
-        if label == "upgrade":
+        if label == "previous":
             config.write_text('{"schema_version":2,"telemetry":{"history_capacity":320}}\n', encoding="utf-8")
         snapshot = config.read_bytes() if config.exists() else None
         server = start(folder, directory, label)
@@ -83,7 +83,7 @@ def main():
                 raise RuntimeError("Clean install did not create the current configuration")
             if snapshot is not None and config.read_bytes() != snapshot:
                 raise RuntimeError("Startup overwrote existing configuration")
-            if label in {"upgrade", "rollback"}:
+            if label != "clean":
                 server.request("eo reload", "Configuration reloaded")
             if label == "clean":
                 server.request("tickingarea add circle 8 64 8 1 eo_upgrade true", "Added ticking area")

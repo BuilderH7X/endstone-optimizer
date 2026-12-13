@@ -4,7 +4,7 @@
 
 Native C++20 monitoring, performance diagnostics and reviewed tuning for Minecraft Bedrock Dedicated Server. BuilderH7X maintains this independent community plugin for Endstone.
 
-[Published downloads and SHA-256 checksums](https://github.com/BuilderH7X/endstone-optimizer/releases) · [Documentation](docs/README.md) · [Apache-2.0](LICENSE)
+[Project website](https://builderh7x.github.io/endstone-optimizer/) · [Published downloads and SHA-256 checksums](https://github.com/BuilderH7X/endstone-optimizer/releases) · [Documentation](docs/README.md) · [Apache-2.0](LICENSE)
 
 | Runtime | Verified target |
 | --- | --- |
