@@ -16,6 +16,11 @@ on:
         description: Use 1, 2 and 3 minute cases to verify the endurance fixture
         type: boolean
         default: false
+      stress:
+        description: Optional isolated saturation ladder
+        type: choice
+        options: [none, scaled, fixed, entity, combined]
+        default: none
 permissions:
   contents: read
 jobs:
@@ -55,6 +60,18 @@ jobs:
           args=()
           if [[ '${{ inputs.endurance_quick }}' == 'true' ]]; then args=(--quick); fi
           .phase2-runtime/bin/python tests/runtime_endurance.py runs/linux-bds build/linux/endstone_optimizer.so "${args[@]}"
+      - name: Optional Endstone saturation ladder
+        if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke && inputs.stress != 'none'
+        env:
+          LADDER: ${{ inputs.stress }}
+        run: |
+          .phase2-runtime/bin/python tests/runtime_saturation.py runs/linux-bds build/linux/endstone_optimizer.so runs/saturation "$LADDER"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke && inputs.stress != 'none'
+        with:
+          name: saturation-${{ inputs.stress }}
+          path: runs/saturation/
+          if-no-files-found: error
       - name: Package
         run: |
           mkdir dist

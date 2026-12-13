@@ -301,7 +301,7 @@ def bedrock_process(server, binary):
 
 
 def measure(server, process, variant, seconds, interval, trigger=None, complete=None,
-            track_chunks=False, before_sample=None):
+            track_chunks=False, before_sample=None, stress_limits=False):
     rows = []
     start = time.monotonic()
     first_cpu = cpu_seconds(process)
@@ -330,6 +330,17 @@ def measure(server, process, variant, seconds, interval, trigger=None, complete=
                      "threads": process.num_threads()})
         if track_chunks:
             rows[-1]["overworld_loaded_chunks"] = chunks
+        if stress_limits:
+            reason = None
+            if memory.rss > 3 * 1024**3:
+                reason = "resident memory exceeded 3 GiB"
+            elif shutil.disk_usage(Path.cwd()).free < 3 * 1024**3:
+                reason = "free disk space fell below 3 GiB"
+            elif len(rows) >= 3 and all(row["tps"] < 18 or row["mspt"] >= 50 for row in rows[-3:]):
+                reason = "three consecutive TPS/MSPT samples crossed the limit"
+            if reason:
+                rows[-1]["safety_stop"] = reason
+                break
         if trigger:
             trigger(mspt, now - start)
         due = min(deadline, start + len(rows) * interval)
@@ -499,7 +510,8 @@ def trial(options, directory, variant, scenario, port):
             rows, duration, cpu, thread_cpu = measure(server, server.bedrock, variant, options.duration, options.interval,
                                                        start_capture if options.trigger_mspt else None, complete,
                                                        track_chunks=options.scenario.startswith("world-"),
-                                                       before_sample=cycle_regions if "region_cycle_s" in scenario else None)
+                                                       before_sample=cycle_regions if "region_cycle_s" in scenario else None,
+                                                       stress_limits=options.stress_limits)
             if complete is None:
                 ends = pack_events(server, mark_commands, "marked", batch_events)
             elif not complete():
@@ -569,6 +581,7 @@ def trial(options, directory, variant, scenario, port):
         "final_sampled_dimensions": observed_dimensions, "cpu_percent_one_core": cpu,
         "resident_bytes_mean": statistics.mean(row["resident_bytes"] for row in rows),
         "sampled_tps_mean": statistics.mean(tps) if tps else None, "sampled_tps_min": min(tps) if tps else None,
+        "safety_stop": rows[-1].get("safety_stop"),
         "sampled_mspt_mean": statistics.mean(mspt) if mspt else None,
         "sampled_mspt_median": statistics.median(mspt) if mspt else None,
         "individual_tick_statistics": None,
@@ -642,6 +655,8 @@ def main():
     parser.add_argument("--warmup", type=float, default=60)
     parser.add_argument("--duration", type=int, default=120)
     parser.add_argument("--interval", type=float, default=5)
+    parser.add_argument("--stress-limits", action="store_true",
+                        help="Stop measurement at sustained saturation or the memory/disk guard")
     parser.add_argument("--recovery-seconds", type=int, default=0,
                         help="Sample Endstone TPS/MSPT after stopping the workload and its recording")
     parser.add_argument("--seed", type=int, default=4310926)
@@ -695,12 +710,16 @@ def main():
     if options.entities is not None:
         scenario["entities"] = options.entities
     limit = {"custom-entity-ai": 250, "entity-lifecycle": 8}.get(scenario.get("mode"), 64)
+    weight = scenario.get("weight", 1)
+    per_pack_weight = (weight + options.packs - 1) // options.packs if options.fixed_work and options.packs > 0 else weight
     if not (1 <= options.repeats <= 20 and 0 <= options.warmup <= 180 and 1 <= options.duration <= 3600
-            and options.interval >= 1 and 0 <= options.packs <= MAX_PACKS and 1 <= scenario.get("weight", 1) <= limit
+            and options.interval >= 1 and 0 <= options.packs <= MAX_PACKS and 1 <= per_pack_weight <= limit
             and 1024 <= options.port and options.port + 2 * options.repeats * len(options.variants) <= 65535):
         parser.error("Repeat count, timing, pack count, weight or port outside bounds")
     multi_pack_fixed = (scenario.get("mode") in ("script-entity", "dimension-repeated", "dimension-reused") or
                         (options.fixed_work and scenario.get("mode") == "script-dimension"))
+    if options.stress_limits and ("A" in options.variants or options.work_ticks is not None):
+        parser.error("Stress limits require an Endstone throughput trial")
     if options.work_ticks is not None and (not 1 <= options.work_ticks <= 2400 or not options.packs
                                            or options.trigger_mspt or (options.packs != 1 and not multi_pack_fixed)
                                            or scenario.get("pack_modes") or scenario.get("mode") in

@@ -16,7 +16,7 @@ SCRIPT_MODES = ("script-dimension", "script-entity", "script-block", "script-pro
 MODES += SCRIPT_MODES
 NAMESPACE = uuid.UUID("182825c6-6ab1-499a-8e2d-84cf9d787370")
 SCRIPT_API = "2.11.0"
-MAX_PACKS = 100
+MAX_PACKS = 200
 
 
 def generate(mode, index, destination):
