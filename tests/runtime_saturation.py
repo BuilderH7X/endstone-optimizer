@@ -11,12 +11,12 @@ from tempfile import TemporaryDirectory
 
 def run_ladder(runtime, plugin, out, name, levels):
     for index, (packs, weight, entities, fixed) in enumerate(levels):
-        case = out / f"{name}-{packs}p-{entities}e"
+        case = out / (f"{name}-{weight}mobs" if name == "custom-ai" else f"{name}-{packs}p-{entities}e")
         case.mkdir()
         with TemporaryDirectory(prefix="trial-", dir=case) as temporary:
             attempt = Path(temporary) / "bench"
             scenario = {"combined": "world-mixed-cycle", "computation": "script-heavy",
-                        "distributed": "entity-query-distributed"}.get(name, "script-mixed")
+                        "distributed": "entity-query-distributed", "custom-ai": "entity-ai-obstacles"}.get(name, "script-mixed")
             command = [
                 sys.executable, "benchmarks/tools/run.py", "--runtime", runtime, "--plugin", plugin,
                 "--out", attempt, "--scenario", scenario, "--packs", str(packs),
@@ -40,6 +40,7 @@ def run_ladder(runtime, plugin, out, name, levels):
                 trial = json.loads(record.read_text(encoding="utf-8"))
                 world = record.parent / "server/worlds/eo-bench"
                 trial["saved_world_bytes"] = sum(file.stat().st_size for file in world.rglob("*") if file.is_file())
+                trial["owned_entities"] = sum(row["live_entities"] for row in trial["workload"].values())
                 trials.append(trial)
             errors = []
             for log in sorted(attempt.glob("*/server.log")):
@@ -59,7 +60,7 @@ def run_ladder(runtime, plugin, out, name, levels):
                     {key: row[key] for key in (
                         "entity_count", "sampled_tps_min", "sampled_mspt_mean", "resident_bytes_peak_sample",
                         "cpu_percent_one_core", "measurement_s", "safety_stop", "graceful_shutdown", "saved_world_bytes",
-                        "workload_phases",
+                        "workload_phases", "owned_entities",
                     )} for row in trials
                 ],
             }
@@ -75,7 +76,7 @@ def main():
     parser.add_argument("runtime", type=Path)
     parser.add_argument("plugin", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("ladder", choices=("scaled", "fixed", "entity", "combined", "computation", "distributed"))
+    parser.add_argument("ladder", choices=("scaled", "fixed", "entity", "combined", "computation", "distributed", "custom-ai"))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     pack_counts = (1, 5, 10, 20, 30, 50, 75, 100, 150, 200)
@@ -85,6 +86,7 @@ def main():
         "fixed": [(count, 200, 0, True) for count in pack_counts if count >= 5],
         "entity": [(1, 12, count, False) for count in entity_counts],
         "distributed": [(1, 12, count, False) for count in entity_counts],
+        "custom-ai": [(1, count, 0, False) for count in (50, 100, 250)],
         "computation": [(count, 2, 0, False) for count in pack_counts],
         "combined": [(packs, 12, entities, False) for packs, entities in zip((5, 10, 20, 50), entity_counts)],
     }
