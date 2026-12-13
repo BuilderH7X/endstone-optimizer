@@ -24,7 +24,7 @@ on:
       stress:
         description: Optional isolated saturation ladder
         type: choice
-        options: [none, scaled, fixed, entity, combined, computation, distributed, custom-ai]
+        options: [none, scaled, fixed, entity, combined, computation, distributed, custom-ai, item-boundary]
         default: none
 permissions:
   contents: read

@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 def run_ladder(runtime, plugin, out, ladder, levels):
     scenario = {"combined": "world-mixed-cycle", "computation": "script-heavy",
                 "distributed": "entity-query-distributed", "custom-ai": "entity-ai-obstacles"}.get(ladder, "script-mixed")
+    variant = "B" if ladder == "item-boundary" else "D"
     for index, (packs, weight, entities, fixed) in enumerate(levels):
         case = out / (f"{ladder}-{weight}mobs" if ladder == "custom-ai" else f"{ladder}-{packs}p-{entities}e")
         case.mkdir()
@@ -20,7 +21,7 @@ def run_ladder(runtime, plugin, out, ladder, levels):
             command = [
                 sys.executable, "benchmarks/tools/run.py", "--runtime", runtime, "--plugin", plugin,
                 "--out", attempt, "--scenario", scenario, "--packs", str(packs),
-                "--weight", str(weight), "--entities", str(entities), "--variants", "D",
+                "--weight", str(weight), "--entities", str(entities), "--variants", variant,
                 "--extended", "--repeats", "3", "--port", str(32100 + index * 8),
                 "--warmup", "10", "--duration", "35", "--interval", "2",
                 "--stress-limits", "--recovery-seconds", "6",
@@ -56,7 +57,7 @@ def run_ladder(runtime, plugin, out, ladder, levels):
                 for row in trials
             )
             results = {
-                "ladder": ladder, "scenario": scenario, "packs": packs, "weight": weight, "fixed_total": fixed,
+                "ladder": ladder, "scenario": scenario, "variant": variant, "packs": packs, "weight": weight, "fixed_total": fixed,
                 "requested_entities": entities, "sustained": passed, "runner_exit": result.returncode,
                 "trials": [
                     {key: row[key] for key in (
@@ -78,7 +79,7 @@ def main():
     parser.add_argument("runtime", type=Path)
     parser.add_argument("plugin", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("ladder", choices=("scaled", "fixed", "entity", "combined", "computation", "distributed", "custom-ai"))
+    parser.add_argument("ladder", choices=("scaled", "fixed", "entity", "combined", "computation", "distributed", "custom-ai", "item-boundary"))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     pack_counts = (1, 5, 10, 20, 30, 50, 75, 100, 150, 200)
@@ -89,6 +90,7 @@ def main():
         "entity": [(1, 12, count, False) for count in entity_counts],
         "distributed": [(1, 12, count, False) for count in entity_counts],
         "custom-ai": [(1, count, 0, False) for count in (50, 100, 250)],
+        "item-boundary": [(count, 200, 0, True) for count in (60, 64, 65, 66)],
         "computation": [(count, 2, 0, False) for count in pack_counts],
         "combined": [(packs, 12, entities, False) for packs, entities in zip((5, 10, 20, 50), entity_counts)],
     }
