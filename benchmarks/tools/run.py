@@ -346,7 +346,7 @@ def measure(server, process, variant, seconds, interval, trigger=None, complete=
                 reason = "resident memory exceeded 3 GiB"
             elif shutil.disk_usage(Path.cwd()).free < 3 * 1024**3:
                 reason = "free disk space fell below 3 GiB"
-            elif len(rows) >= 3 and all(row["tps"] < 18 or row["mspt"] >= 50 for row in rows[-3:]):
+            elif variant != "A" and len(rows) >= 3 and all(row["tps"] < 18 or row["mspt"] >= 50 for row in rows[-3:]):
                 reason = "three consecutive TPS/MSPT samples crossed the limit"
             rows[-1]["safety_stop"] = reason
             if reason:

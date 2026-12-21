@@ -234,7 +234,7 @@ def time_legacy_pregeneration(server, folder):
     return {"loaded_targets": 1, "wall_s": elapsed, "state": "loaded_targets_observed"}
 
 
-def sustain(server, seconds, scripts):
+def sustain(server, seconds, scripts, bds_only=False):
     commands = []
     if scripts:
         server.request("tickingarea add circle 0 64 0 2 eo_sustain_spawn true", "Added ticking area")
@@ -244,8 +244,8 @@ def sustain(server, seconds, scripts):
             commands = [(pack["channel"], f"start {40 if pack['mode'] == 'custom-entity-ai' else 4} {(seconds + 45) * 20}")
                         for pack in scripts]
             pack_events(server, commands, "started", batch=True)
-        rows, actual, cpu, threads = measure(server, server.bedrock, "B", seconds, 2,
-                                               track_chunks=True, stress_limits=True)
+        rows, actual, cpu, threads = measure(server, server.bedrock, "A" if bds_only else "B", seconds, 2,
+                                               track_chunks=not bds_only, stress_limits=True)
         return {"duration_s": actual, "cpu_percent_one_core": cpu, "top_threads": threads, "samples": rows,
                 "pack_results": pack_events(server, [(channel, "mark") for channel, _ in commands],
                                             "marked", batch=True)}
@@ -290,14 +290,14 @@ def soak(server, minutes, scripts, progress_file, memory_mode=None):
     target = minutes * 60
     segments = []
     baseline = linux_memory(server.bedrock) if memory_mode else None
-    has_history = memory_mode not in ("stock", "off")
+    has_history = memory_mode not in ("bds", "stock", "off")
     while time.monotonic() - start < target:
         remaining = target - (time.monotonic() - start)
         if remaining < 15:
             time.sleep(remaining)
             break
         segment_started = time.monotonic() - start
-        segment = sustain(server, min(300, math.ceil(remaining)), scripts)
+        segment = sustain(server, min(300, math.ceil(remaining)), scripts, bds_only=memory_mode == "bds")
         segment["started_s"] = segment_started
         segment["history_samples"] = (int(server.request("eo stats", r"History samples (\d+)")[1])
                                       if has_history else None)
@@ -353,6 +353,9 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
         env["EO_STARTUP_TRACE"] = "1"
     command = [sys.executable, "-u", "-m", "endstone", "--no-interactive", "--yes",
                "--server-folder", str(folder)]
+    if memory_mode == "bds":
+        env["LD_LIBRARY_PATH"] = str(folder)
+        command = [str(folder / binary.name)]
     if cpus:
         mask = ",".join(map(str, cpus))
         if os.name == "nt":
@@ -406,7 +409,8 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
     try:
         server.wait(rf"Version: {re.escape(bds)}\b", timeout=180)
         build = server.wait(BUILD.pattern).group(1)
-        server.wait(rf"This server is running Endstone version: {re.escape(endstone)}\b")
+        if memory_mode != "bds":
+            server.wait(rf"This server is running Endstone version: {re.escape(endstone)}\b")
         if optimizer_version:
             server.wait(rf"Endstone Optimizer v{re.escape(optimizer_version)}\b")
             server.wait(r"\[CORE-001\] Endstone Optimizer enabled")
@@ -440,7 +444,8 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
                                      "observed_server_port_sockets": len(sockets),
                                      "observed_loopback_only": all(s.laddr.ip in ("127.0.0.1", "::1") for s in sockets)
                                      if sockets else None}
-        status = server.request("status", r"Current TPS: ([\d.]+).*? MSPT: ([\d.]+)ms")
+        status = (None if memory_mode == "bds" else
+                  server.request("status", r"Current TPS: ([\d.]+).*? MSPT: ([\d.]+)ms"))
         regions = None if region_world is None else observe_regions(server, region_world == "reopened")
         legacy = time_legacy_pregeneration(server, folder) if legacy_pregen else None
         sustained = sustain(server, sustained_seconds, scripts) if sustained_seconds else None
@@ -473,7 +478,7 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
     return {"build": build, "profile": mode, "events": events, "ready_resources": ready_resources,
             "launcher_created_s": launcher_created_s, "console_ready_s": console_ready,
             "player_ready_s": None, "samples": list(samples), "dropped_samples": dropped_samples,
-            "tps": float(status[1]), "mspt": float(status[2]), "region_probe": regions,
+            "tps": float(status[1]) if status else None, "mspt": float(status[2]) if status else None, "region_probe": regions,
             "legacy_pregeneration": legacy, "sustained": sustained, "file_io": file_io,
             "soak": {"elapsed_s": soak_result["elapsed_s"], "target_s": soak_result["target_s"]} if soak_result else None,
             "report_cost": reports, "transport_probe": transport_observation, **shutdown}
@@ -517,6 +522,7 @@ def main():
     parser.add_argument("--package-config", type=Path)
     parser.add_argument("--soak-minutes", type=int, choices=[3, 15, 120, 240])
     parser.add_argument("--memory-control", action="store_true")
+    parser.add_argument("--bds-only", action="store_true")
     args = parser.parse_args()
     if importlib.metadata.version("endstone") != args.endstone:
         parser.error(f"Install the pinned Endstone {args.endstone} runtime")
@@ -532,6 +538,8 @@ def main():
         parser.error("Cache experiments require Linux, the stock variant and no syscall trace")
     if args.report_cost and (args.variants != ["off"] or args.endstone != "0.11.18"):
         parser.error("Live report timing requires the development plugin with startup profiling off")
+    if args.bds_only and (not args.memory_control or args.variants != ["stock"] or args.region_probe):
+        parser.error("Standalone BDS requires the stock memory control without the Endstone region probe")
     if args.memory_control and (sys.platform != "linux" or not args.soak_minutes):
         parser.error("Memory controls require a Linux soak")
     if args.soak_minutes and (args.endstone != "0.11.18" or len(args.variants) != 1 or len(args.packs) != 1
@@ -554,7 +562,7 @@ def main():
                   "executable_sha256": sha256(binary), "plugin_sha256": sha256(args.plugin),
                   "platform": platform.platform(), "machine": platform.machine(),
                   "logical_cpus": os.cpu_count(), "affinity": cpus, "max_threads": args.max_threads,
-                  "schema_version": 1, "file_cache": "uncontrolled", "seed": 4310926}
+                  "schema_version": 1, "file_cache": "uncontrolled", "seed": 4310926, "bds_only": args.bds_only}
     write_json(output / "environment.json", provenance)
     trials = []
     cache_probe = args.cache_probe.resolve(strict=True) if args.cache_probe else None
@@ -569,7 +577,8 @@ def main():
                 opts = SimpleNamespace(runtime=runtime, plugin=args.plugin.resolve(), seed=provenance["seed"],
                                        world_template=None, packs=0, duration=30, extended=False,
                                        incidents=False, monitoring_off=False, bds_max_threads=args.max_threads)
-                stage(opts, folder, "B" if variant == "stock" else "D", {}, args.port, binary.name)
+                stage_variant = "A" if args.bds_only else "B" if variant == "stock" else "D"
+                stage(opts, folder, stage_variant, {}, args.port, binary.name)
                 if args.package_config and variant != "stock":
                     shutil.copyfile(args.package_config, folder / "plugins/optimizer/config.json")
                 if args.soak_minutes and variant != "stock":
@@ -620,7 +629,8 @@ def main():
                                     args.sustained_seconds if world == "fresh" else 0, scripts,
                                     args.max_threads, args.trace_file_io, args.report_cost and world == "fresh",
                                     args.transport_probe, args.soak_minutes if world == "fresh" else 0,
-                                    output / "soak-progress.json", variant if args.memory_control else None)
+                                    output / "soak-progress.json",
+                                    ("bds" if args.bds_only else variant) if args.memory_control else None)
                     report.update(repeat=repeat + 1, packs=count, variant=variant, world=world, cache_mode=cache_mode, **cache,
                                   pack_digests=[(pack["kind"], pack["sha256"]) for pack in packs])
                     trials.append(report)

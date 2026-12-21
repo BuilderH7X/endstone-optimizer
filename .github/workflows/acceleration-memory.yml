@@ -1,10 +1,11 @@
 name: Acceleration memory controls
 on:
-  push:
-    branches: [codex/v1.1.0-acceleration]
-    paths: [.github/workflows/acceleration-memory.yml]
   workflow_dispatch:
     inputs:
+      target:
+        type: choice
+        options: [paired, standalone]
+        default: paired
       minutes:
         type: choice
         options: ['3', '120']
@@ -36,19 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {mode: stock, packs: 10, replicate: 1}
-          - {mode: off, packs: 10, replicate: 1}
-          - {mode: light, packs: 10, replicate: 1}
-          - {mode: detailed, packs: 10, replicate: 1}
-          - {mode: stock, packs: 10, replicate: 2}
-          - {mode: off, packs: 10, replicate: 2}
-          - {mode: light, packs: 10, replicate: 2}
-          - {mode: detailed, packs: 10, replicate: 2}
-          - {mode: stock, packs: 0, replicate: 1}
-          - {mode: light, packs: 0, replicate: 1}
-          - {mode: stock, packs: 25, replicate: 1}
-          - {mode: light, packs: 25, replicate: 1}
+        include: ${{ fromJSON(inputs.target == 'standalone' && '[{"mode":"stock","packs":10,"replicate":1},{"mode":"stock","packs":10,"replicate":2},{"mode":"stock","packs":0,"replicate":1},{"mode":"stock","packs":25,"replicate":1}]' || '[{"mode":"stock","packs":10,"replicate":1},{"mode":"off","packs":10,"replicate":1},{"mode":"light","packs":10,"replicate":1},{"mode":"detailed","packs":10,"replicate":1},{"mode":"stock","packs":10,"replicate":2},{"mode":"off","packs":10,"replicate":2},{"mode":"light","packs":10,"replicate":2},{"mode":"detailed","packs":10,"replicate":2},{"mode":"stock","packs":0,"replicate":1},{"mode":"light","packs":0,"replicate":1},{"mode":"stock","packs":25,"replicate":1},{"mode":"light","packs":25,"replicate":1}]') }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -63,11 +52,14 @@ jobs:
       - name: Measure native process memory and reopen the saved world
         env:
           MINUTES_REQUESTED: ${{ inputs.minutes || '120' }}
+          TARGET: ${{ inputs.target }}
           MODE: ${{ matrix.mode }}
           PACKS: ${{ matrix.packs }}
         run: |
           python -m pip install endstone==0.11.18 psutil==7.2.2
-          python benchmarks/tools/startup.py --out runs/memory --plugin build/linux/endstone_optimizer.so --variants "$MODE" --packs "$PACKS" --repeats 1 --cpu-count 2 --soak-minutes "$MINUTES_REQUESTED" --memory-control
+          extra=()
+          if [[ "$TARGET" == standalone ]]; then extra=(--bds-only); fi
+          python benchmarks/tools/startup.py --out runs/memory --plugin build/linux/endstone_optimizer.so --variants "$MODE" --packs "$PACKS" --repeats 1 --cpu-count 2 --soak-minutes "$MINUTES_REQUESTED" --memory-control "${extra[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
