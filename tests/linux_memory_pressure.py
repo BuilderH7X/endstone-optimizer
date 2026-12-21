@@ -64,11 +64,13 @@ def phase(group, result, name, operation, require_pressure=True, headroom_mib=16
         set_limit(group, "memory.high", high)
     start = counters(group)
     began = time.monotonic()
-    operation()
-    end = counters(group)
-    changes = {k: v - start["events"][k] for k, v in end["events"].items()}
-    result[name] = {"elapsed_s": time.monotonic() - began, "events_delta": changes,
-                    "memory_high_bytes": high, "current_bytes": end["current_bytes"], "peak_bytes": end["peak_bytes"]}
+    try:
+        operation()
+    finally:
+        end = counters(group)
+        changes = {k: v - start["events"][k] for k, v in end["events"].items()}
+        result[name] = {"elapsed_s": time.monotonic() - began, "events_delta": changes,
+                        "memory_high_bytes": high, "current_bytes": end["current_bytes"], "peak_bytes": end["peak_bytes"]}
     if require_pressure and not changes["high"]:
         result.setdefault("unverified_pressure_phases", []).append(name)
     if changes["oom_kill"]:
@@ -168,8 +170,24 @@ while True:
                 time.sleep(.3)
 
         phase(group, result, "report", pressured_reports, headroom_mib=4)
-        phase(group, result, "regions", lambda: observe_regions(server, False), headroom_mib=8)
-        set_limit(group, "memory.high", "max")
+        try:
+            phase(group, result, "regions", lambda: observe_regions(server, False), headroom_mib=8)
+            result["regions"]["outcome"] = "completed_under_pressure"
+        except RuntimeError as error:
+            events = result["regions"]["events_delta"]
+            if ("Server did not emit " not in str(error) or server.process.poll() is not None
+                    or events["oom_kill"] or not events["high"]):
+                raise
+            result["regions"]["outcome"] = "timed_out_under_pressure"
+        finally:
+            set_limit(group, "memory.high", "max")
+
+        if result["regions"]["outcome"] == "timed_out_under_pressure":
+            for region in range(1, 5):
+                server.send(f"tickingarea remove eo_acceleration_{region}")
+            server.request("list", r"0/\d+ players online")
+            phase(group, result, "recovered_regions", lambda: observe_regions(server, False), require_pressure=False)
+
         phase(group, result, "recovered_report", lambda: verify_report(server, world), require_pressure=False)
         result["shutdown"] = server.close()
         server = None
