@@ -6,7 +6,7 @@ on:
     inputs:
       benchmark:
         type: choice
-        options: [none, smoke, matrix, affinity, stable, chunks, legacy-chunks, sustained, startup-io]
+        options: [none, smoke, matrix, affinity, stable, chunks, legacy-chunks, sustained, startup-io, startup-cache]
         default: none
 permissions:
   contents: read
@@ -66,6 +66,12 @@ jobs:
           plugin=build/linux/endstone_optimizer.so
           python benchmarks/tools/startup.py --out runs/stage1/io-control --plugin "$plugin" --variants light --repeats 3 --packs 0 50
           python benchmarks/tools/startup.py --out runs/stage1/io-traced --plugin "$plugin" --variants light --repeats 3 --packs 0 50 --trace-file-io
+      - name: Compare cold executable pages with explicit prefetch
+        if: inputs.benchmark == 'startup-cache' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          python -m pip install endstone==0.11.18
+          python benchmarks/tools/startup.py --out runs/stage1/executable-cache --plugin build/linux/endstone_optimizer.so --variants stock --repeats 5 --packs 0 50 --cache-probe build/linux/optimizer-startup-cache-probe
       - name: ASan and UBSan
         if: runner.os == 'Linux' && (github.event_name == 'push' || inputs.benchmark == 'smoke')
         run: |

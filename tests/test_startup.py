@@ -44,6 +44,13 @@ class StartupTests(unittest.TestCase):
         self.assertEqual((3, 4, 2), (fresh["median_s"], fresh["p95_s"], fresh["n"]))
         self.assertIsNone(reopened["stdev_s"])
 
+    def test_cache_comparison_includes_prefetch_cost(self):
+        common = {"packs": 0, "variant": "stock", "world": "fresh",
+                  "events": {"server_ready_reported": {"elapsed_s": 1}}}
+        cold, warm = aggregate([common | {"cache_mode": "cold"},
+                                common | {"cache_mode": "warm", "prefetch_s": .2}])
+        self.assertEqual((1, 1.2), (cold["median_s"], warm["median_s"]))
+
     def test_mixed_payloads_are_repeatable(self):
         with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
             left, right = Path(first), Path(second)

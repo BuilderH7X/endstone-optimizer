@@ -11,6 +11,7 @@ import re
 import shutil
 import statistics
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -369,11 +370,12 @@ def aggregate(trials):
     result = []
     groups = {}
     for trial in trials:
-        group = (trial["packs"], trial["variant"], trial["world"])
-        groups.setdefault(group, []).append(trial["events"]["server_ready_reported"]["elapsed_s"])
-    for (packs, variant, world), values in sorted(groups.items()):
+        group = (trial["packs"], trial["variant"], trial["world"], trial.get("cache_mode", "normal"))
+        ready = trial["events"]["server_ready_reported"]["elapsed_s"]
+        groups.setdefault(group, []).append(ready + trial.get("prefetch_s", 0))
+    for (packs, variant, world, cache_mode), values in sorted(groups.items()):
         values.sort()
-        result.append({"packs": packs, "variant": variant, "world": world, "n": len(values),
+        result.append({"packs": packs, "variant": variant, "world": world, "cache_mode": cache_mode, "n": len(values),
                        "median_s": statistics.median(values), "min_s": values[0], "max_s": values[-1],
                        "p95_s": values[math.ceil(len(values) * .95) - 1],
                        "stdev_s": statistics.stdev(values) if len(values) > 1 else None})
@@ -396,6 +398,7 @@ def main():
     parser.add_argument("--legacy-pregen", action="store_true")
     parser.add_argument("--sustained-seconds", type=int, default=0)
     parser.add_argument("--trace-file-io", action="store_true")
+    parser.add_argument("--cache-probe", type=Path, help="Compare cold and explicitly prewarmed BDS executable pages")
     args = parser.parse_args()
     if importlib.metadata.version("endstone") != args.endstone:
         parser.error(f"Install the pinned Endstone {args.endstone} runtime")
@@ -407,6 +410,8 @@ def main():
         parser.error("Sustained trials have a 300 second limit")
     if args.trace_file_io and (sys.platform != "linux" or not shutil.which("strace")):
         parser.error("File tracing requires Linux and strace")
+    if args.cache_probe and (sys.platform != "linux" or args.variants != ["stock"] or args.trace_file_io):
+        parser.error("Cache experiments require Linux, the stock variant and no syscall trace")
     bds, archive_hashes = RUNTIMES[args.endstone]
     archive_hash = archive_hashes[os.name]
     cpus = None
@@ -425,11 +430,15 @@ def main():
                   "schema_version": 1, "file_cache": "uncontrolled", "seed": 4310926}
     write_json(output / "environment.json", provenance)
     trials = []
+    cache_probe = args.cache_probe.resolve(strict=True) if args.cache_probe else None
     for repeat in range(args.repeats):
         for count in args.packs:
             order = args.variants[repeat % len(args.variants):] + args.variants[:repeat % len(args.variants)]
-            for variant in order:
-                folder = output / f"trial-{repeat + 1}-{count}-{variant}"
+            modes = ("cold", "warm") if repeat % 2 == 0 else ("warm", "cold")
+            if not cache_probe:
+                modes = ("normal",)
+            for variant, cache_mode in ((variant, mode) for variant in order for mode in modes):
+                folder = output / f"trial-{repeat + 1}-{count}-{variant}-{cache_mode}"
                 opts = SimpleNamespace(runtime=runtime, plugin=args.plugin.resolve(), seed=provenance["seed"],
                                        world_template=None, packs=0, duration=30, extended=False,
                                        incidents=False, monitoring_off=False, bds_max_threads=args.max_threads)
@@ -440,13 +449,30 @@ def main():
                 scripts = [pack for pack in packs if pack["kind"] == "script"]
                 mode = "off" if variant == "stock" else variant
                 optimizer_version = None if variant == "stock" else ("1.0.0" if args.endstone == "0.11.17" else "1.1.0-dev")
-                for world in ("fresh", "reopened"):
+                worlds = ("fresh",) if cache_probe else ("fresh", "reopened")
+                for world in worlds:
+                    cache = {}
+                    if cache_probe:
+                        target = folder / binary.name
+                        resident, total = map(int, subprocess.check_output(
+                            [cache_probe, "cold", target], text=True, timeout=15).split())
+                        if resident > total * .05:
+                            raise RuntimeError("File-specific eviction left more than 5% resident")
+                        cache = {"resident_before_prefetch": resident, "total_pages": total}
+                        if cache_mode == "warm":
+                            started = time.monotonic()
+                            resident, _ = map(int, subprocess.check_output(
+                                [cache_probe, "warm", target], text=True, timeout=15).split())
+                            cache["prefetch_s"] = time.monotonic() - started
+                            if resident < total * .95:
+                                raise RuntimeError("The prefetch experiment warmed less than 95% of the executable")
+                        cache["resident_before_launch"] = resident
                     report = launch(folder, folder / f"{world}.log", binary, mode, optimizer_version,
                                     cpus, bds, args.endstone, world if args.region_probe else None,
                                     args.legacy_pregen and world == "fresh",
                                     args.sustained_seconds if world == "fresh" else 0, scripts,
                                     args.max_threads, args.trace_file_io)
-                    report.update(repeat=repeat + 1, packs=count, variant=variant, world=world,
+                    report.update(repeat=repeat + 1, packs=count, variant=variant, world=world, cache_mode=cache_mode, **cache,
                                   pack_digests=[(pack["kind"], pack["sha256"]) for pack in packs])
                     trials.append(report)
                     print(json.dumps({key: report[key] for key in ("build", "variant", "world", "packs", "tps", "mspt")}
