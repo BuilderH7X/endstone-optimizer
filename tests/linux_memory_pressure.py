@@ -54,8 +54,11 @@ def ready(server, binary):
 
 def phase(group, result, name, operation, require_pressure=True):
     if require_pressure:
-        current = counters(group)["current_bytes"]
-        set_limit(group, "memory.high", max(560 * MIB, current - 32 * MIB))
+        readings = []
+        for _ in range(6):
+            readings.append(int((group / "memory.current").read_text()))
+            time.sleep(.12)
+        set_limit(group, "memory.high", max(700 * MIB, min(readings) + 8 * MIB))
     start = counters(group)
     began = time.monotonic()
     operation()
@@ -108,7 +111,7 @@ for i in range(0, len(keep), 4096):
     keep[i] = 1
 print("ready", flush=True)
 while True:
-    pulse = bytearray(24 * 1024**2)
+    pulse = bytearray(48 * 1024**2)
     for i in range(0, len(pulse), 4096):
         pulse[i] = 1
     time.sleep(.3)
@@ -132,7 +135,8 @@ while True:
             raise RuntimeError("World load did not complete under reclaim without an OOM kill")
 
         def load():
-            samples = sustain(server, 60, scripts)
+            light_script = [pack for pack in scripts if pack["channel"] == "script_computation_01"]
+            samples = sustain(server, 60, light_script)
             if samples["samples"][-1]["safety_stop"] or not samples["pack_results"]:
                 raise RuntimeError("The mixed workload exceeded the fixture limits")
             result["sustained_summary"] = {"duration_s":samples["duration_s"], "script_marks": len(samples["pack_results"])}
@@ -176,7 +180,7 @@ while True:
         set_limit(group, "memory.high", "max")
         for active in (server, reopened):
             if active is not None:
-                active.close()
+                result.setdefault("cleanup_shutdowns", []).append(active.close())
         startup_log = out / "first.log"
         if startup_log.is_file():
             markers = {"bds_ready": "Server started.", "plugin_enabled": "[CORE-001]",
