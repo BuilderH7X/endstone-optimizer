@@ -52,15 +52,16 @@ def ready(server, binary):
     server.bedrock = bedrock_process(server, binary)
 
 
-def phase(group, result, name, operation, require_pressure=True, headroom_mib=16):
-    high = None
-    if require_pressure:
+def phase(group, result, name, operation, require_pressure=True, headroom_mib=16, soft_limit=None):
+    high = soft_limit
+    if require_pressure and high is None:
         set_limit(group, "memory.high", "max")
         readings = []
         for _ in range(6):
             readings.append(int((group / "memory.current").read_text()))
             time.sleep(.12)
         high = max(710 * MIB, min(readings) + headroom_mib * MIB)
+    if high is not None:
         set_limit(group, "memory.high", high)
     start = counters(group)
     began = time.monotonic()
@@ -163,13 +164,14 @@ while True:
             pack_event(server, computation, "stop", "stopped")
         def pressured_reports():
             before = counters(group)["events"]["high"]
-            for _ in range(5):
+            for _ in range(8):
                 verify_report(server, world)
                 if counters(group)["events"]["high"] > before:
                     return
                 time.sleep(.3)
 
-        phase(group, result, "report", pressured_reports, headroom_mib=4)
+        # Keep the limit that just caused reclaim during the sustained workload.
+        phase(group, result, "report", pressured_reports, soft_limit=result["sustained"]["memory_high_bytes"])
         try:
             phase(group, result, "regions", lambda: observe_regions(server, False), headroom_mib=8)
             result["regions"]["outcome"] = "completed_under_pressure"
