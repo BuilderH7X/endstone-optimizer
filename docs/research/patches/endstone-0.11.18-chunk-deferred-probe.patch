@@ -1,0 +1,38 @@
+diff --git a/src/endstone/core/command/command_map.cpp b/src/endstone/core/command/command_map.cpp
+index 187530bf6..7373300b8 100644
+--- a/src/endstone/core/command/command_map.cpp
++++ b/src/endstone/core/command/command_map.cpp
+@@ -60,5 +60,5 @@ public:
+     ChunkResearchCommand() : EndstoneCommand("eochunkresearch")
+     {
+-        setDescription("Inspect or submit a save for one loaded research chunk.");
++        setDescription("Inspect, request, or submit a save for one research chunk.");
+         setUsages("/eochunkresearch <mode: string> <x: int> <z: int>");
+         setPermissions("endstone.command.status");
+@@ -73,5 +73,5 @@ public:
+         }
+         int x{}, z{};
+-        if (args.size() != 3 || (args[0] != "state" && args[0] != "save") ||
++        if (args.size() != 3 || (args[0] != "state" && args[0] != "save" && args[0] != "deferred") ||
+             !parse(args[1], x) || !parse(args[2], z)) {
+             return false;
+@@ -90,5 +90,11 @@ public:
+         auto &source = static_cast<EndstoneDimension *>(dimension)->getHandle().getChunkSource();
+         const ChunkPos position(x, z);
+-        auto chunk = source.getExistingChunk(position);
++        const bool deferred = args[0] == "deferred";
++        if (deferred && std::exchange(requested_, true)) {
++            sender.sendErrorMessage("Only one deferred request is allowed per research server process.");
++            return true;
++        }
++        auto chunk = deferred ? source.getOrLoadChunk(position, ChunkSource::LoadMode::Deferred, false)
++                              : source.getExistingChunk(position);
+         const auto state = chunk ? chunk->getState() : ChunkState::Unloaded;
+         const bool before = source.isChunkSaved(position);
+@@ -102,4 +108,6 @@ public:
+
+ private:
++    mutable bool requested_ = false;
++
+     static bool parse(const std::string &arg, int &value)
+     {

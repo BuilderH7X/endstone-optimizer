@@ -71,6 +71,12 @@ def wait_readable(server, x, z):
     raise RuntimeError(f"Planned chunk ({x}, {z}) did not become readable")
 
 
+def mark_fixture_column(server, x, z):
+    # Positive control for deliberate block writes in the disposable world.
+    # Y=311 is above natural terrain for this fixed fixture. Keep existing blocks.
+    server.request(f"setblock {16*x+8} 311 {16*z+8} gold_block keep", r"Block placed", timeout=5)
+
+
 def save_for_backup(server):
     server.send("save hold")
     began = time.monotonic()
@@ -88,19 +94,25 @@ def save_for_backup(server):
         server.request("save resume", r"(?i)resum", timeout=10)
 
 
+def native_state_pattern(x, z):
+    return (rf"EO_CHUNK_RESEARCH {x} {z} "
+            r"state=(\d+) before=(true|false) eligible=(true|false) submitted=(true|false) after=(true|false)")
+
+
 def request_native_save(server, x, z):
-    prefix = rf"EO_CHUNK_RESEARCH {x} {z} "
-    state = prefix + r"state=(\d+) before=(true|false) eligible=(true|false) submitted=(true|false) after=(true|false)"
+    state = native_state_pattern(x, z)
     deadline = time.monotonic() + 30
+    highest_state = 0
     while time.monotonic() < deadline:
         result = server.request(f"eochunkresearch state {x} {z}", state, timeout=5)
+        highest_state = max(highest_state, int(result[1]))
         if result[2] == "true":
-            return "already_reported_saved"
+            return "already_reported_saved", highest_state
         if result[3] == "true":
             saved = server.request(f"eochunkresearch save {x} {z}", state, timeout=5)
-            return "submitted" if saved[4] == "true" else "not_submitted"
+            return ("submitted" if saved[4] == "true" else "not_submitted"), highest_state
         time.sleep(.2)
-    return "never_loaded"
+    return "never_loaded", highest_state
 
 
 def run_probe(args):
@@ -108,9 +120,12 @@ def run_probe(args):
     from run import Server, bedrock_process, sha256 as file_digest, stage, write_json
 
     runtime_version = version("endstone")
-    if (not args.native_save and runtime_version != "0.11.18") or (
-        args.native_save and runtime_version != "0.11.18+chunkprobe.1"
-    ):
+    expected_version = "0.11.18"
+    if args.native_save:
+        expected_version = "0.11.18+chunkprobe.1"
+    if args.native_deferred:
+        expected_version = "0.11.18+chunkprobe.3"
+    if runtime_version != expected_version:
         raise RuntimeError(f"Unexpected installed Endstone build for this experiment: {runtime_version}")
     executable = "bedrock_server.exe" if sys.platform == "win32" else "bedrock_server"
     if file_digest(args.runtime / executable) != args.executable_sha256:
@@ -129,7 +144,7 @@ def run_probe(args):
     save_results = defaultdict(int)
     env = os.environ.copy()
     env.pop("ENDSTONE_CHUNK_RESEARCH", None)
-    if args.native_save:
+    if args.native_save or args.native_deferred:
         env["ENDSTONE_CHUNK_RESEARCH"] = "1"
     areas = list(rectangles(coordinates))
     coverage = [(x, z) for x1, z1, x2, z2 in areas for z in range(z1, z2 + 1) for x in range(x1, x2 + 1)]
@@ -137,12 +152,18 @@ def run_probe(args):
         raise RuntimeError("Temporary areas must cover each planned coordinate exactly once")
     if args.hold_areas and len(areas) > 10:
         raise RuntimeError(f"Held coverage needs {len(areas)} areas, above the stock limit of ten")
+    if args.restart_after_areas is not None and not 0 < args.restart_after_areas < len(areas):
+        raise RuntimeError("The restart must split the planned areas into two nonempty batches")
     args.out.mkdir(parents=True)
     stage(options, folder, "B", {}, args.port, executable)
     with (folder / "server.properties").open("a") as properties:
         properties.write("server-ip=127.0.0.1\n")
     held_names = []
-    for mode in ("baseline", "generate", "reopen"):
+    batches = {"generate": areas}
+    if args.restart_after_areas is not None:
+        split = args.restart_after_areas
+        batches = {"checkpoint": areas[:split], "generate": areas[split:]}
+    for mode in ("baseline", *batches, "reopen"):
         server = Server(command, folder, args.out / f"{mode}.log", env)
         try:
             server.wait(r"Version: 1\.26\.71\.1\b", timeout=120)
@@ -155,10 +176,20 @@ def run_probe(args):
             elif mode == "reopen":
                 for name in reversed(held_names):
                     server.request(f"tickingarea remove {name}", "Removed ticking area")
-            elif mode == "generate":
+            elif args.native_deferred:
+                x, z = coordinates[0]
+                pattern = native_state_pattern(x, z)
+                initial = server.request(f"eochunkresearch state {x} {z}", pattern, timeout=5)
                 started = time.monotonic()
-                elapsed = []
-                for index, (x1, z1, x2, z2) in enumerate(areas):
+                requested = server.request(f"eochunkresearch deferred {x} {z}", pattern, timeout=10)
+                outcome, peak = request_native_save(server, x, z)
+                results["deferred"] = {"initial_state": int(initial[1]), "request_state": int(requested[1]),
+                                       "highest_polled_state": peak, "outcome": outcome,
+                                       "observation_s": time.monotonic() - started}
+            else:
+                started = time.monotonic()
+                elapsed = results.setdefault("area_wall_s", [])
+                for index, (x1, z1, x2, z2) in enumerate(batches[mode]):
                     begin = time.monotonic()
                     name = f"eo_disk_probe_{index}"
                     server.request(f"tickingarea add {16*x1} 64 {16*z1} {16*x2} 64 {16*z2} {name} true",
@@ -167,8 +198,11 @@ def run_probe(args):
                         for z in range(z1, z2 + 1):
                             for x in range(x1, x2 + 1):
                                 wait_readable(server, x, z)
+                                if args.mark_fixture:
+                                    mark_fixture_column(server, x, z)
                                 if args.native_save:
-                                    save_results[request_native_save(server, x, z)] += 1
+                                    outcome, _ = request_native_save(server, x, z)
+                                    save_results[outcome] += 1
                         if args.backup_snapshot and not args.hold_areas:
                             results.setdefault("backup_snapshot_s", []).append(save_for_backup(server))
                     finally:
@@ -177,8 +211,7 @@ def run_probe(args):
                         else:
                             server.request(f"tickingarea remove {name}", "Removed ticking area")
                     elapsed.append(time.monotonic() - begin)
-                results["readable_s"] = time.monotonic() - started
-                results["area_wall_s"] = elapsed
+                results["readable_s"] = results.get("readable_s", 0) + time.monotonic() - started
                 if args.backup_snapshot and args.hold_areas:
                     results["backup_snapshot_s"] = [save_for_backup(server)]
                 if args.settle_seconds:
@@ -196,17 +229,22 @@ def run_probe(args):
     before = results["baseline"].pop("selected")
     after = results["generate"].pop("selected")
     reopened = results["reopen"].pop("selected")
+    checkpoint = results.get("checkpoint", {}).pop("selected", {})
     results |= {"pinned_executable_sha256": args.executable_sha256, "count": args.count,
                 "spawn_blocks": [-2048, 110, -2048], "platform": sys.platform,
-                "areas": len(areas), "held_through_stop": args.hold_areas,
+                "areas": 0 if args.native_deferred else len(areas), "held_through_stop": args.hold_areas,
                 "settle_seconds": args.settle_seconds, "native_save_results": dict(save_results),
-                "endstone_runtime": runtime_version,
+                "endstone_runtime": runtime_version, "mark_fixture": args.mark_fixture,
+                "restart_after_areas": args.restart_after_areas,
                 "new_selected_columns": len(after.keys() - before.keys()),
                 "preserved_previous_columns": all(after.get(k) == v for k, v in before.items()),
+                "preserved_checkpoint_columns": all(after.get(k) == v for k, v in checkpoint.items()),
                 "reopen_exact_subchunks": after == reopened}
     write_json(args.out / "result.json", results)
     print(json.dumps(results, indent=2))
-    if len(after) != args.count or not (results["reopen_exact_subchunks"] and results["preserved_previous_columns"]):
+    if len(after) != args.count or not all(results[key] for key in (
+        "reopen_exact_subchunks", "preserved_previous_columns", "preserved_checkpoint_columns"
+    )):
         raise RuntimeError("Selected saved coverage or reopened terrain bytes did not match")
 
 
@@ -217,12 +255,16 @@ if __name__ == "__main__":
     parser.add_argument("--tool", type=Path)
     parser.add_argument("--reader", type=Path)
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--count", type=int, choices=[100, 500, 1000, 5000], default=100)
+    parser.add_argument("--count", type=int, choices=[1, 100, 500, 1000, 5000], default=100)
     parser.add_argument("--port", type=int, default=41926)
     parser.add_argument("--hold-areas", action="store_true")
     parser.add_argument("--settle-seconds", type=int, choices=range(0, 361), default=0, metavar="0..360")
     parser.add_argument("--backup-snapshot", action="store_true")
-    parser.add_argument("--native-save", action="store_true")
+    native_mode = parser.add_mutually_exclusive_group()
+    native_mode.add_argument("--native-save", action="store_true")
+    native_mode.add_argument("--native-deferred", action="store_true")
+    parser.add_argument("--mark-fixture", action="store_true")
+    parser.add_argument("--restart-after-areas", type=int)
     parser.add_argument("--inspect-copy", type=Path)
     args = parser.parse_args()
     if args.inspect_copy:
@@ -230,6 +272,11 @@ if __name__ == "__main__":
     else:
         if not all((args.runtime, args.executable_sha256, args.tool, args.reader, args.out)):
             parser.error("The fixture requires a pinned runtime, tool, LevelDB reader, and isolated output directory")
+        if args.restart_after_areas is not None and args.hold_areas:
+            parser.error("Remove each temporary ticking area before a checkpoint restart")
+        if args.native_deferred and (args.count != 1 or args.hold_areas or args.backup_snapshot or
+                                     args.mark_fixture or args.restart_after_areas is not None or args.settle_seconds):
+            parser.error("Use --count 1 and no ticking-area or block-edit options for a deferred request")
         args.out = args.out.resolve()
         args.runtime = args.runtime.resolve(strict=True)
         run_probe(args)

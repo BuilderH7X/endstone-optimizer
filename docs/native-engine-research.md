@@ -21,13 +21,39 @@ The owner requires genuine BDS acceleration and actual configurable spawn-center
 | 100, hold through shutdown and request a backup snapshot | 100 | 8.20 s | 4 |
 | 100, hold through shutdown and wait an additional 320 s | 100 | 8.20 s | 19 |
 | 500, remove each area after checks | 500 | 48.47 s | 78 |
+| 1,000, remove each area after checks | 1,000 | 96.88 s | 184 |
+| 100, explicit native save submissions and hold through shutdown | 100 | 21.02 s | 5 |
+| 100, deliberate block edits and a split across a graceful restart | 100 | 17.58 s | 100 |
 
-Each pre-generation database contained zero target columns. The original 100-chunk trial saved **2 of 100**. The stored target subchunk bytes were unchanged after reopening. All five trials failed the full-coverage requirement. The backup snapshot reached the documented ready state in 0.62 s and resumed normally. That response did not establish complete generation or storage coverage. [BDS save command](https://learn.microsoft.com/en-us/minecraft/creator/commands/commands/save?view=minecraft-bedrock-stable)
+Each pre-generation database contained zero target columns. The original 100-chunk trial saved **2 of 100**. The stored target subchunk bytes were unchanged after reopening. All unmodified-terrain trials in the table failed the full-coverage requirement. The backup snapshot reached the documented ready state in 0.62 s and resumed normally. That response did not establish complete generation or storage coverage. [BDS save command](https://learn.microsoft.com/en-us/minecraft/creator/commands/commands/save?view=minecraft-bedrock-stable)
 
-The [console-only research patch](research/patches/endstone-0.11.18-chunk-save-probe.patch) uses the pinned source's `getExistingChunk`, `isChunkSaved` and `saveLiveChunk` operations for one fully loaded Overworld coordinate at a time on the server thread. It requires an explicit environment flag and zero connected players. Its return value records a save submission, with disk readback as the independent persistence check. The patch has no released SDK guarantee for generation or saving.
+The [console-only research patch](research/patches/endstone-0.11.18-chunk-save-probe.patch) uses the pinned source's `getExistingChunk`, `isChunkSaved` and `saveLiveChunk` operations for one fully loaded Overworld coordinate at a time on the server thread. It requires an explicit environment flag and zero connected players. The local Windows wheel `0.11.18+chunkprobe.1` has SHA-256 `3756611f177daf038e23b6af9a7357f26d27563271fc9d1618b68033e855d184`. The source reported 97 save submissions and already reported three columns saved. The disk contained five selected columns after shutdown, which rules out those returns as proof of durable coverage. The source declarations do not define a released generation or save contract for this path.
+
+As a positive control, the stock server placed one gold block at Y=311 in each target column in its own disposable world. The first two areas stored ten columns before a graceful stop. After a restart, the last area brought coverage to 100 columns with all ten checkpoint hashes intact. All 100 columns retained their subchunk bytes after a final reopening. This validates the storage probe and checkpoint against deliberate world edits. That operation changes terrain and is reserved for the test fixture. [Stock block placement command](https://learn.microsoft.com/en-us/minecraft/creator/commands/commands/setblock?view=minecraft-bedrock-stable)
+
+The [deferred request probe](research/patches/endstone-0.11.18-chunk-deferred-probe.patch) layers on the save probe and observes one `getOrLoadChunk(Deferred, false)` call without a temporary ticking area. It uses the same console, empty-server and primary-thread checks and drops the returned reference when the command returns. Reopening the database remains the durability check.
 
 The production exact-count planner is unchanged. A verified path still needs deterministic coverage on fresh and existing worlds, documented save and cancellation semantics, and recovery before live integration. Temporary ticking areas do not establish non-ticking retention. Proposed public contracts are in the [chunk API proposal](chunk-api-proposal.md).
 
 ## Phase E queue component
 
-The [isolated source patch](research/patches/endstone-0.11.18-chunk-queue-node-reuse.patch) reuses the existing tree node when a queued chunk task's priority changes. The mutex, ordering key and task lifetime are unchanged. The sequence value is unique within the real queue for each task lifetime. The test compiles the original and patched queue sources directly, measures reprioritization under a deterministic workload, and checks cancellations, priority ordering and equal-priority FIFO against an independent expected sequence. This component work has yet to demonstrate an end-to-end gain in BDS.
+The [isolated source patch](research/patches/endstone-0.11.18-chunk-queue-node-reuse.patch) reuses the existing tree node when a queued chunk task's priority changes. The mutex, ordering key and task lifetime are unchanged. The sequence value is unique within the real queue for each task lifetime. The test compiles the original and patched queue sources directly, measures reprioritization under a deterministic workload, and checks cancellations, priority ordering and equal-priority FIFO against an independent expected sequence.
+
+Linux GCC 14 measured 24.55 ms stock and 21.33 ms with node reuse across 31 alternating pairs. The median paired change was −13.01%. The allocation-count pass dropped from 8,192 allocations to zero and the candidate passed AddressSanitizer and UndefinedBehaviorSanitizer. This component work has yet to demonstrate an end-to-end gain in BDS. [Exact-source Linux result and raw samples](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/50855400036)
+
+## Phase D startup attribution
+
+The existing 320-trial matrix contains five light-mode repetitions per platform, world state and add-on count. Local reanalysis of observed timestamps isolated the following median intervals. All numbers are milliseconds.
+
+| Host and world | Add-ons | Process launch to readiness | Optimizer load callback | Pack-stack log to readiness |
+| --- | ---: | ---: | ---: | ---: |
+| Linux, fresh | 0 | 1,228 | 0.03 | 529 |
+| Linux, fresh | 50 | 1,416 | 0.08 | 744 |
+| Linux, reopened | 0 | 1,190 | 0.03 | 524 |
+| Linux, reopened | 50 | 1,360 | 0.04 | 694 |
+| Windows, fresh | 0 | 3,344 | 0.27 | 1,505 |
+| Windows, fresh | 50 | 4,073 | 0.33 | 2,096 |
+| Windows, reopened | 0 | 3,167 | 0.34 | 1,562 |
+| Windows, reopened | 50 | 3,434 | 0.27 | 1,913 |
+
+The later interval expanded with 50 add-ons on both hosts. It includes multiple BDS operations. The log markers do not independently time manifest parsing, registries, world opening, scripting or chunk work. A faster Optimizer load callback would address less than one millisecond of these medians. No startup work was removed or cached based on the aggregate syscall counts. [Startup matrix](acceleration-stage-1.md#repeated-startup-results)

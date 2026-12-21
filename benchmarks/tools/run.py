@@ -35,6 +35,13 @@ PINNED_BDS = {
     "nt": ("53798458", "d3a63550e2a8c414941cfed0db71460ecf02b5abb62ce63d65eb9a44b6f684dd"),
     "posix": ("53798479", "99974bcda94f033a3b715e159a2b6b55da684a9fbe2eb9dfec1d4506f5ed46d7"),
 }
+PINNED_RUNTIME_PROFILES = {
+    BDS_VERSION: PINNED_BDS,
+    "1.26.71.1": {
+        "nt": ("54583804", "b291c6ad67f821e3fedef46a0b6f11a18c9168de7b4f321c7db8d69ad3680cd0"),
+        "posix": ("54583820", "e8acca93e468e523677c2958c9c93c1aab8e26e85c38a7cced9aa1c85514c765"),
+    },
+}
 STATUS = re.compile(r"Current TPS: ([\d.]+) .*? MSPT: ([\d.]+)ms")
 MARKER = re.compile(r"EO_BENCH (\w+) (started|marked|stopped|expired) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)")
 DIMENSION = re.compile(r'- Dimension "([^"]+)": (\d+) loaded chunks, (\d+) entities')
@@ -96,6 +103,8 @@ def stage(options, destination, variant, scenario, port, executable):
     shutil.copytree(options.runtime, destination, ignore=lambda folder, names:
                     [] if Path(folder) != options.runtime else [name for name in names if name not in upstream])
     props = properties(port, options.seed)
+    if getattr(options, "loopback", False):
+        props["server-ip"] = "127.0.0.1"
     if (max_threads := getattr(options, "bds_max_threads", None)) is not None:
         props["max-threads"] = max_threads
     (destination / "server.properties").write_text(
@@ -370,7 +379,7 @@ def measure(server, process, variant, seconds, interval, trigger=None, complete=
 
 def trial(options, directory, variant, scenario, port):
     executable = "bedrock_server.exe" if os.name == "nt" else "bedrock_server"
-    expected_build, expected_digest = PINNED_BDS[os.name]
+    expected_build, expected_digest = PINNED_RUNTIME_PROFILES[options.bds_version][os.name]
     runtime_digest = sha256(options.runtime / executable)
     if runtime_digest != expected_digest:
         raise ValueError("Benchmark runtime executable differs from the pinned BDS binary")
@@ -388,7 +397,7 @@ def trial(options, directory, variant, scenario, port):
     t0 = time.monotonic()
     server = Server(command, folder, directory / "server.log", env)
     try:
-        runtime = server.wait(rf"Version: ({re.escape(BDS_VERSION)})\b", timeout=120).group(1)
+        runtime = server.wait(rf"Version: ({re.escape(options.bds_version)})\b", timeout=120).group(1)
         build = server.wait(r"Build ID: (\d+)").group(1)
         if build != expected_build:
             raise RuntimeError("Running BDS build differs from the pinned benchmark build")
@@ -658,6 +667,8 @@ def equivalent(first, second):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime", type=Path, required=True)
+    parser.add_argument("--bds-version", choices=PINNED_RUNTIME_PROFILES, default=BDS_VERSION)
+    parser.add_argument("--loopback", action="store_true", help="Bind the disposable server to localhost")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--plugin", type=Path)
     parser.add_argument("--phase1-plugin", type=Path)
