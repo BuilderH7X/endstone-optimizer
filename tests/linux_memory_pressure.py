@@ -87,6 +87,8 @@ def main():
     group = args.group.resolve(strict=True)
     if group.parent != Path("/sys/fs/cgroup") or not group.name.startswith("eo-preview-pressure-"):
         parser.error("Use the disposable group created for this fixture")
+    if (group / "cgroup.procs").read_text().strip():
+        parser.error("The disposable cgroup must start empty")
     out = args.out.resolve()
     out.mkdir(parents=True)
     bds, archive = RUNTIMES["0.11.18"]

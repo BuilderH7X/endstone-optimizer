@@ -14,12 +14,35 @@ permissions:
   contents: read
 jobs:
   build:
+    outputs:
+      cells: ${{ steps.select.outputs.cells }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - id: select
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          target = os.environ["TARGET"]
+          modes = {
+              "paired": ("stock", "off", "light", "detailed"),
+              "standalone": ("stock",),
+              "allocator": ("stock", "light"),
+          }[target]
+          repeats = (1,) if target == "allocator" else (1, 2)
+          rows = [(mode, 10, n) for mode in modes for n in repeats]
+          supplemental = {"paired": ("stock", "light"), "standalone": ("stock",), "allocator": ()}
+          rows += [(mode, packs, 1) for mode in supplemental[target] for packs in (0, 25)]
+          cells = [{"mode": mode, "packs": packs, "replicate": n} for mode, packs, n in rows]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"cells={json.dumps(cells)}", file=output)
+          PY
       - env:
           TARGET: ${{ inputs.target }}
         run: |
@@ -45,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.target == 'standalone' && '[{"mode":"stock","packs":10,"replicate":1},{"mode":"stock","packs":10,"replicate":2},{"mode":"stock","packs":0,"replicate":1},{"mode":"stock","packs":25,"replicate":1}]' || inputs.target == 'allocator' && '[{"mode":"stock","packs":10,"replicate":1},{"mode":"light","packs":10,"replicate":1}]' || '[{"mode":"stock","packs":10,"replicate":1},{"mode":"off","packs":10,"replicate":1},{"mode":"light","packs":10,"replicate":1},{"mode":"detailed","packs":10,"replicate":1},{"mode":"stock","packs":10,"replicate":2},{"mode":"off","packs":10,"replicate":2},{"mode":"light","packs":10,"replicate":2},{"mode":"detailed","packs":10,"replicate":2},{"mode":"stock","packs":0,"replicate":1},{"mode":"light","packs":0,"replicate":1},{"mode":"stock","packs":25,"replicate":1},{"mode":"light","packs":25,"replicate":1}]') }}
+        include: ${{ fromJSON(needs.build.outputs.cells) }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
