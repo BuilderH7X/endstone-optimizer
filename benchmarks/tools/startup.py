@@ -26,7 +26,8 @@ from zipfile import ZipFile
 import psutil
 
 from packs import NAMESPACE, generate
-from run import Server, bedrock_process, sha256, stage, write_json
+from run import (Server, bedrock_process, measure, pack_events, sha256, stage,
+                 wait_for_spawn_fixture, write_json)
 
 RUNTIMES = {
     "0.11.18": ("1.26.71.1", {
@@ -86,9 +87,11 @@ def resource_pack(destination, index):
     return {"pack_id": pack_id, "version": version, "sha256": digest.hexdigest(), "kind": "resource"}
 
 
-def add_workload(folder, count):
+def add_workload(folder, count, entity_stress=False):
     behavior, resources = [], []
     modes = ["script-computation", "script-properties", "script-block"]
+    if entity_stress:
+        modes.append("custom-entity-ai")
     for index in range(1, count + 1):
         kind = index % 3
         if kind == 0:
@@ -96,7 +99,7 @@ def add_workload(folder, count):
         else:
             mode = modes[(index // 3) % len(modes)] if kind == 1 else "custom-entity-ai"
             pack = generate(mode, index, folder / "behavior_packs", with_script=(kind == 1))
-            behavior.append(pack | {"kind": "script" if kind == 1 else "behavior"})
+            behavior.append(pack | {"kind": "script" if kind == 1 else "behavior", "mode": mode})
     world = folder / "worlds/eo-bench"
     for name, packs in (("behavior", behavior), ("resource", resources)):
         if packs:
@@ -106,7 +109,7 @@ def add_workload(folder, count):
         permissions = folder / "config/default/permissions.json"
         permissions.parent.mkdir(parents=True, exist_ok=True)
         write_json(permissions, {"allowed_modules": ["@minecraft/server"]})
-    return [(pack["kind"], pack["sha256"]) for pack in behavior + resources]
+    return behavior + resources
 
 
 def provision(folder, bds, archive_hash):
@@ -222,8 +225,31 @@ def time_legacy_pregeneration(server, folder):
     return {"loaded_targets": 1, "wall_s": elapsed, "state": "loaded_targets_observed"}
 
 
+def sustain(server, seconds, scripts):
+    commands = []
+    if scripts:
+        server.request("tickingarea add circle 0 64 0 2 eo_sustain_spawn true", "Added ticking area")
+    try:
+        if scripts:
+            wait_for_spawn_fixture(server)
+            commands = [(pack["channel"], f"start {40 if pack['mode'] == 'custom-entity-ai' else 4} {(seconds + 45) * 20}")
+                        for pack in scripts]
+            pack_events(server, commands, "started", batch=True)
+        rows, actual, cpu, threads = measure(server, server.bedrock, "B", seconds, 2,
+                                               track_chunks=True, stress_limits=True)
+        return {"duration_s": actual, "cpu_percent_one_core": cpu, "top_threads": threads, "samples": rows,
+                "pack_results": pack_events(server, [(channel, "mark") for channel, _ in commands],
+                                            "marked", batch=True)}
+    finally:
+        if scripts:
+            try:
+                pack_events(server, [(pack["channel"], "stop") for pack in scripts], "stopped", batch=True)
+            finally:
+                server.request("tickingarea remove eo_sustain_spawn", "Removed ticking area")
+
+
 def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, region_world=None,
-           legacy_pregen=False):
+           legacy_pregen=False, sustained_seconds=0, scripts=()):
     env = os.environ.copy()
     env.pop("EO_STARTUP_TRACE", None)
     trace_plugin = optimizer_version == "1.1.0-dev" and mode != "off"
@@ -232,7 +258,11 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
     command = [sys.executable, "-u", "-m", "endstone", "--no-interactive", "--yes",
                "--server-folder", str(folder)]
     if cpus:
-        command[:0] = ["taskset", "-c", ",".join(map(str, cpus))]
+        mask = ",".join(map(str, cpus))
+        if os.name == "nt":
+            command[2:4] = [str(Path(__file__).with_name("affinity_launch.py")), mask]
+        else:
+            command[:0] = ["taskset", "-c", mask]
     events, samples = {}, deque(maxlen=4096)
     dropped_samples = 0
     done = threading.Event()
@@ -289,6 +319,7 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
         status = server.request("status", r"Current TPS: ([\d.]+).*? MSPT: ([\d.]+)ms")
         regions = None if region_world is None else observe_regions(server, region_world == "reopened")
         legacy = time_legacy_pregeneration(server, folder) if legacy_pregen else None
+        sustained = sustain(server, sustained_seconds, scripts) if sustained_seconds else None
     finally:
         done.set()
         if worker.is_alive():
@@ -309,7 +340,7 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
             "launcher_created_s": launcher_created_s, "console_ready_s": console_ready,
             "player_ready_s": None, "samples": list(samples), "dropped_samples": dropped_samples,
             "tps": float(status[1]), "mspt": float(status[2]), "region_probe": regions,
-            "legacy_pregeneration": legacy, **shutdown}
+            "legacy_pregeneration": legacy, "sustained": sustained, **shutdown}
 
 
 def aggregate(trials):
@@ -341,6 +372,7 @@ def main():
     parser.add_argument("--port", type=int, default=34810)
     parser.add_argument("--region-probe", action="store_true")
     parser.add_argument("--legacy-pregen", action="store_true")
+    parser.add_argument("--sustained-seconds", type=int, default=0)
     args = parser.parse_args()
     if importlib.metadata.version("endstone") != args.endstone:
         parser.error(f"Install the pinned Endstone {args.endstone} runtime")
@@ -348,13 +380,13 @@ def main():
         parser.error("Use a valid port pair and unique workload counts and variants")
     if args.legacy_pregen and (args.endstone != "0.11.17" or args.packs != [0] or args.variants != ["off"]):
         parser.error("Legacy pregeneration requires the stable pairing, zero packs and variant off")
+    if not 0 <= args.sustained_seconds <= 300:
+        parser.error("Sustained trials have a 300 second limit")
     bds, archive_hashes = RUNTIMES[args.endstone]
     archive_hash = archive_hashes[os.name]
     cpus = None
     if args.cpu_count:
-        if not hasattr(os, "sched_getaffinity"):
-            parser.error("Pre-launch CPU affinity requires Linux")
-        cpus = sorted(os.sched_getaffinity(0))[:args.cpu_count]
+        cpus = sorted(psutil.Process().cpu_affinity())[:args.cpu_count]
         if len(cpus) != args.cpu_count:
             parser.error("The requested CPUs are unavailable")
     output = args.out.resolve()
@@ -379,15 +411,17 @@ def main():
                 stage(opts, folder, "B" if variant == "stock" else "D", {}, args.port, binary.name)
                 with (folder / "server.properties").open("a", encoding="utf-8") as properties_file:
                     properties_file.write("server-ip=127.0.0.1\n")
-                pack_digests = add_workload(folder, count)
+                packs = add_workload(folder, count, entity_stress=bool(args.sustained_seconds))
+                scripts = [pack for pack in packs if pack["kind"] == "script"]
                 mode = "off" if variant == "stock" else variant
                 optimizer_version = None if variant == "stock" else ("1.0.0" if args.endstone == "0.11.17" else "1.1.0-dev")
                 for world in ("fresh", "reopened"):
                     report = launch(folder, folder / f"{world}.log", binary, mode, optimizer_version,
                                     cpus, bds, args.endstone, world if args.region_probe else None,
-                                    args.legacy_pregen and world == "fresh")
+                                    args.legacy_pregen and world == "fresh",
+                                    args.sustained_seconds if world == "fresh" else 0, scripts)
                     report.update(repeat=repeat + 1, packs=count, variant=variant, world=world,
-                                  pack_digests=pack_digests)
+                                  pack_digests=[(pack["kind"], pack["sha256"]) for pack in packs])
                     trials.append(report)
                     print(json.dumps({key: report[key] for key in ("build", "variant", "world", "packs", "tps", "mspt")}
                                      | {"ready_s": report["events"]["server_ready_reported"]["elapsed_s"]}), flush=True)

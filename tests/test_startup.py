@@ -37,8 +37,8 @@ class StartupTests(unittest.TestCase):
                 (target / "worlds/eo-bench").mkdir(parents=True)
             packs = add_workload(left, 50)
             self.assertEqual(packs, add_workload(right, 50))
-            self.assertEqual(50, len({digest for _, digest in packs}))
-            self.assertEqual({"script", "behavior", "resource"}, {kind for kind, _ in packs})
+            self.assertEqual(50, len({pack["sha256"] for pack in packs}))
+            self.assertEqual({"script", "behavior", "resource"}, {pack["kind"] for pack in packs})
             resources = json.loads((left / "worlds/eo-bench/world_resource_packs.json").read_text())
             self.assertEqual(16, len(resources))
 
