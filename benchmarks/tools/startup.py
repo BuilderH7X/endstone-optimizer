@@ -49,6 +49,7 @@ MARKERS = {
 }
 PLUGIN_MARKER = re.compile(r"EO_STARTUP v1 (plugin_(?:load|enable)_(?:begin|end))(?: (\d+))?$")
 BUILD = re.compile(r"Build ID: (\d+)")
+CHUNK_COUNT = r'- Dimension "Overworld": (\d+) loaded chunks'
 
 
 def resource_pack(destination, index):
@@ -164,7 +165,53 @@ def snapshot(process, detailed=False):
         return result
 
 
-def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone):
+def observe_regions(server, reopened):
+    def resources():
+        server.send("status")
+        loaded = int(server.wait(CHUNK_COUNT, after=checkpoint)[1])
+        return snapshot(server.bedrock, detailed=True) | {"loaded_overworld_chunks": loaded}
+
+    checkpoint = server.sequence
+    baseline = resources()
+    ladder = []
+    active = []
+    try:
+        for index, (x, z) in enumerate(((-513, -512), (-257, 256), (256, -257), (512, 512)), 1):
+            name = f"eo_acceleration_{index}"
+            started = time.monotonic()
+            server.request(f"tickingarea add circle {x} 64 {z} 1 {name} true", "Added ticking area")
+            active.append(name)
+            accepted = time.monotonic()
+            success = rf"Successfully found the block at {x},64,{z}\."
+            wrong = rf"The block at {x},64,{z} is .*?\(expected: .*?\)"
+            block_pattern = success + "|" + wrong + "|Cannot test for block outside of the world"
+            until = accepted + 30
+            while time.monotonic() < until:
+                answer = server.request(f"testforblock {x} 64 {z} glass", block_pattern, timeout=5)[0]
+                if re.search(success, answer) or re.search(wrong, answer):
+                    break
+                time.sleep(.2)
+            else:
+                raise RuntimeError("Ticking area center remained unreadable")
+            readable = time.monotonic()
+            if reopened and not re.search(success, answer):
+                raise RuntimeError("A saved test block did not survive world reopening")
+            if not reopened:
+                server.send(f"setblock {x} 64 {z} minecraft:glass")
+                server.request(f"testforblock {x} 64 {z} glass", success)
+            checkpoint = server.sequence
+            ladder.append({"active_ticking_areas": index, "request_accepted_s": accepted - started,
+                           "center_readable_s": readable - started, **resources()})
+    finally:
+        for name in reversed(active):
+            server.request(f"tickingarea remove {name}", "Removed ticking area")
+    time.sleep(2)
+    checkpoint = server.sequence
+    return {"baseline": baseline, "ladder": ladder, "two_seconds_after_removal": resources(),
+            "saved_test_blocks_verified": reopened}
+
+
+def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, region_world=None):
     env = os.environ.copy()
     env.pop("EO_STARTUP_TRACE", None)
     trace_plugin = optimizer_version == "1.1.0-dev" and mode != "off"
@@ -223,6 +270,7 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone):
         server.request("list", r"\b0/\d+ players online\b")
         console_ready = time.monotonic() - started
         status = server.request("status", r"Current TPS: ([\d.]+).*? MSPT: ([\d.]+)ms")
+        regions = None if region_world is None else observe_regions(server, region_world == "reopened")
     finally:
         done.set()
         if worker.is_alive():
@@ -237,7 +285,7 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone):
     return {"build": build, "profile": mode, "events": events, "ready_resources": ready_resources,
             "launcher_created_s": launcher_created_s, "console_ready_s": console_ready,
             "player_ready_s": None, "samples": list(samples), "dropped_samples": dropped_samples,
-            "tps": float(status[1]), "mspt": float(status[2]), **shutdown}
+            "tps": float(status[1]), "mspt": float(status[2]), "region_probe": regions, **shutdown}
 
 
 def aggregate(trials):
@@ -267,6 +315,7 @@ def main():
     parser.add_argument("--max-threads", type=int, choices=[1, 2, 3, 4, 6, 8, 16])
     parser.add_argument("--cpu-count", type=int, choices=[1, 2, 3, 4, 6])
     parser.add_argument("--port", type=int, default=34810)
+    parser.add_argument("--region-probe", action="store_true")
     args = parser.parse_args()
     if importlib.metadata.version("endstone") != args.endstone:
         parser.error(f"Install the pinned Endstone {args.endstone} runtime")
@@ -289,7 +338,7 @@ def main():
                   "executable_sha256": sha256(binary), "plugin_sha256": sha256(args.plugin),
                   "platform": platform.platform(), "machine": platform.machine(),
                   "logical_cpus": os.cpu_count(), "affinity": cpus, "max_threads": args.max_threads,
-                  "file_cache": "uncontrolled", "seed": 4310926}
+                  "schema_version": 1, "file_cache": "uncontrolled", "seed": 4310926}
     write_json(output / "environment.json", provenance)
     trials = []
     for repeat in range(args.repeats):
@@ -308,7 +357,7 @@ def main():
                 optimizer_version = None if variant == "stock" else ("1.0.0" if args.endstone == "0.11.17" else "1.1.0-dev")
                 for world in ("fresh", "reopened"):
                     report = launch(folder, folder / f"{world}.log", binary, mode, optimizer_version,
-                                    cpus, bds, args.endstone)
+                                    cpus, bds, args.endstone, world if args.region_probe else None)
                     report.update(repeat=repeat + 1, packs=count, variant=variant, world=world,
                                   pack_digests=pack_digests)
                     trials.append(report)

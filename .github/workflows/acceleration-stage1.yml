@@ -6,7 +6,7 @@ on:
     inputs:
       benchmark:
         type: choice
-        options: [none, smoke, matrix, affinity, stable]
+        options: [none, smoke, matrix, affinity, stable, chunks]
         default: none
 permissions:
   contents: read
@@ -65,7 +65,7 @@ jobs:
           # Ubuntu libc++ can report a mismatch in exception destruction (llvm-project#59432).
           ASAN_OPTIONS=alloc_dealloc_mismatch=0 UBSAN_OPTIONS=halt_on_error=1 ctest --test-dir build/sanitized -R '^optimizer-core$' --output-on-failure
       - name: Real BDS startup and world reopening
-        if: github.event_name == 'push' || inputs.benchmark == 'smoke' || inputs.benchmark == 'matrix' || (inputs.benchmark == 'affinity' && runner.os == 'Linux')
+        if: github.event_name == 'push' || inputs.benchmark == 'smoke' || inputs.benchmark == 'matrix' || inputs.benchmark == 'chunks' || (inputs.benchmark == 'affinity' && runner.os == 'Linux')
         shell: bash
         env:
           BENCHMARK: ${{ inputs.benchmark }}
@@ -74,6 +74,8 @@ jobs:
           python -m pip install endstone==0.11.18 psutil==7.2.2
           if [[ "$BENCHMARK" == matrix ]]; then
             python benchmarks/tools/startup.py --out runs/stage1/matrix --plugin "$PLUGIN" --packs 0 10 25 50
+          elif [[ "$BENCHMARK" == chunks ]]; then
+            python benchmarks/tools/startup.py --out runs/stage1/chunks --plugin "$PLUGIN" --repeats 3 --variants detailed --region-probe
           elif [[ "$BENCHMARK" == affinity ]]; then
             mkdir -p runs/stage1
             for cpu in 1 2 3 4 6; do
