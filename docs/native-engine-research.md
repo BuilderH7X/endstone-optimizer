@@ -88,6 +88,8 @@ The later interval expanded with 50 add-ons on both hosts. It includes multiple 
 
 ## Owner review
 
+The recovered native profiling matrix shows rising tick cost in the mixed pack workload. Its wall-time captures expose wait and module weights without establishing named on-CPU hotspots. [Profiling evidence and limits](native-profiling-ledger.md#recovered-hosted-results)
+
 | Requirement | Status | Evidence still needed |
 | --- | --- | --- |
 | Genuine BDS acceleration | Open. Queue patch rejected for production in this pass | Five live Windows pairs saw higher sampled MSPT despite the Linux component improvement |

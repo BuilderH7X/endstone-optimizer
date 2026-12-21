@@ -4,8 +4,13 @@ import argparse
 from collections import defaultdict
 import json
 from pathlib import Path
+import re
 
 from profiles import parse
+
+
+WAIT_FRAME = re.compile(r"^(?:Nt|Zw)(?:DelayExecution|WaitFor(?:SingleObject|MultipleObjects|AlertByThreadId))$")
+WAIT_MODULES = {"ntdll.dll"}
 
 
 def module_group(name):
@@ -21,7 +26,8 @@ def module_group(name):
 
 def summarize(path):
     capture = parse(path)
-    threads = defaultdict(lambda: {"stack_roots": 0, "exclusive_weight": defaultdict(float)})
+    threads = defaultdict(lambda: {"stack_roots": 0, "exclusive_weight": defaultdict(float),
+                                   "frame_evidence_weight": defaultdict(float)})
     for thread in capture["threads"]:
         thread_name = thread["name"].split(" (#", 1)[0].strip().lower()
         group = "server_thread" if thread_name in ("server thread", "mc_server") else "other_threads"
@@ -29,6 +35,15 @@ def summarize(path):
         counts["stack_roots"] += 1
         for row in thread["hotspots"]:
             counts["exclusive_weight"][module_group(row["module"])] += row["self"]
+            if capture["kind"] == "allocation":
+                evidence = "allocation_sample"
+            elif row["module"].lower() in WAIT_MODULES and WAIT_FRAME.fullmatch(row["name"]):
+                evidence = "known_wait_leaf"
+            elif row["confidence"] == "unresolved":
+                evidence = "unresolved_leaf"
+            else:
+                evidence = "other_leaf"
+            counts["frame_evidence_weight"][evidence] += row["self"]
     return {"unit": capture["unit"], "capture_kind": capture["kind"], "threads": threads}
 
 

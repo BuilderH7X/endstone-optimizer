@@ -24,4 +24,23 @@ The local Windows pilot completed one 24-second sample per workload. Idle measur
 
 The [hosted profiling pass](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/50916519303) runs at historical experiment commit `20c8cc5d76b6769e75fd55af992642ee04577bcf`. Its exporter groups all-thread Windows `MC_SERVER` frames with the other threads. Interpret that artifact as process-wide module evidence. The local exporter now recognizes both tested server-thread names.
 
+## Recovered hosted results
+
+Both jobs finished at historical commit `20c8cc5d76b6769e75fd1b908fec5a95733f4ea08`. All six cases per platform have 26 finite status samples, the expected Windows build 54583804 or Linux build 54583820, and graceful shutdown. These are single profiled runs. There is no matched profiler-off run to quantify sampling overhead. Hosted artifacts omit the raw stacks and drop counters. Reprocessing them cannot recover lost thread attribution, symbol completeness, or dropped-sample rates. [Windows data](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/50916519303/artifacts/17487253864) · [Linux data](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/50916519303/artifacts/17488765484)
+
+| Workload | Windows median sampled MSPT | Linux median sampled MSPT | Windows / Linux CPU, % of one core |
+| --- | ---: | ---: | ---: |
+| Idle | 0.540 | 0.390 | 0.0 / 2.81 |
+| Chunk cycling | 0.660 | 0.665 | 88.70 / 68.12 |
+| Mixed, 10 packs | 4.770 | 3.800 | 26.26 / 29.08 |
+| Mixed, 25 packs | 9.655 | 7.055 | 27.58 / 35.88 |
+| Mixed, 50 packs | 18.615 | 12.270 | 57.27 / 47.04 |
+| Allocation capture, 25 packs | 10.735 | 8.025 | 27.28 / 40.00 |
+
+The different allocation capture mode yielded 1.115 billion weighted sampled bytes on Windows and 0.857 billion on Linux. Those values are neither counts of allocations nor a performance delta. All-thread wall-time stacks include parked workers. The zero Windows idle CPU delta is a reported measurement and does not establish zero server work.
+
+The raw local Windows captures were reprocessed without rerunning the matrix. In the correctly identified server thread, known wait leaves accounted for 13,012 of 23,868 weighted ms at idle, 9,223 of 23,447 during chunk cycling, and 10,319 of 24,982 with ten packs. Unresolved leaf weights were 4,012, 6,384 and 5,669 ms respectively. The rest includes OS, profiler, nearest-export and engine frames. This is a lower bound on identifiable waits, and the remaining weight cannot be treated as on-CPU time. No individual engine hotspot passed attribution. The 25/50-pack script-heavy cases have greater measured tick cost and are the next targets for a true on-CPU capture with paired unprofiled controls. Measure exclusive CPU and calls per tick before selecting a native implementation.
+
+The existing startup pilot placed the script module entry shortly after the pack-stack log, with the world-load callback after server readiness. The remaining pre-readiness interval still combines world, registry and chunk work. Separate those spans before proposing a startup optimization. [Timed startup evidence](chunk-persistence.md#fastboot-boundary-check)
+
 The production patch gate is an attributed engine cost and a sound ownership and invalidation contract. The chunk origin and durable-save gates still need supported generation and storage completion events. Upstream PR 527 supplies loading and area ownership concepts, with no demonstrated origin or durable-save fence on the pinned runtime. RAM retention remains gated on a bounded non-ticking lease. [Upstream proposal](https://github.com/EndstoneMC/endstone/pull/527) · [Required API contract](chunk-api-proposal.md)
