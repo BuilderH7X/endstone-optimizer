@@ -4,7 +4,7 @@ on:
     inputs:
       target:
         type: choice
-        options: [paired, standalone]
+        options: [paired, standalone, allocator]
         default: paired
       minutes:
         type: choice
@@ -20,15 +20,23 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: |
+      - env:
+          TARGET: ${{ inputs.target }}
+        run: |
           sudo apt-get update
           sudo apt-get install -y clang-18 lld-18 libc++-18-dev libc++abi-18-dev
           cmake --preset linux-clang -DOPTIMIZER_ENDSTONE_SDK=0.11.18
           cmake --build build/linux --target optimizer --parallel
+          mkdir -p runs/memory-binaries
+          cp build/linux/endstone_optimizer.so runs/memory-binaries/
+          if [[ "$TARGET" == allocator ]]; then
+            cmake --build build/linux --target allocator_sdk_probe --parallel
+            cp build/linux/endstone_allocator_sdk_probe.so runs/memory-binaries/
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: memory-fixture-plugin
-          path: build/linux/endstone_optimizer.so
+          path: runs/memory-binaries/*.so
           if-no-files-found: error
   control:
     needs: build
@@ -37,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.target == 'standalone' && '[{"mode":"stock","packs":10,"replicate":1},{"mode":"stock","packs":10,"replicate":2},{"mode":"stock","packs":0,"replicate":1},{"mode":"stock","packs":25,"replicate":1}]' || '[{"mode":"stock","packs":10,"replicate":1},{"mode":"off","packs":10,"replicate":1},{"mode":"light","packs":10,"replicate":1},{"mode":"detailed","packs":10,"replicate":1},{"mode":"stock","packs":10,"replicate":2},{"mode":"off","packs":10,"replicate":2},{"mode":"light","packs":10,"replicate":2},{"mode":"detailed","packs":10,"replicate":2},{"mode":"stock","packs":0,"replicate":1},{"mode":"light","packs":0,"replicate":1},{"mode":"stock","packs":25,"replicate":1},{"mode":"light","packs":25,"replicate":1}]') }}
+        include: ${{ fromJSON(inputs.target == 'standalone' && '[{"mode":"stock","packs":10,"replicate":1},{"mode":"stock","packs":10,"replicate":2},{"mode":"stock","packs":0,"replicate":1},{"mode":"stock","packs":25,"replicate":1}]' || inputs.target == 'allocator' && '[{"mode":"stock","packs":10,"replicate":1},{"mode":"light","packs":10,"replicate":1}]' || '[{"mode":"stock","packs":10,"replicate":1},{"mode":"off","packs":10,"replicate":1},{"mode":"light","packs":10,"replicate":1},{"mode":"detailed","packs":10,"replicate":1},{"mode":"stock","packs":10,"replicate":2},{"mode":"off","packs":10,"replicate":2},{"mode":"light","packs":10,"replicate":2},{"mode":"detailed","packs":10,"replicate":2},{"mode":"stock","packs":0,"replicate":1},{"mode":"light","packs":0,"replicate":1},{"mode":"stock","packs":25,"replicate":1},{"mode":"light","packs":25,"replicate":1}]') }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -59,6 +67,7 @@ jobs:
           python -m pip install endstone==0.11.18 psutil==7.2.2
           extra=()
           if [[ "$TARGET" == standalone ]]; then extra=(--bds-only); fi
+          if [[ "$TARGET" == allocator ]]; then extra=(--allocator-probe build/linux/endstone_allocator_sdk_probe.so); fi
           python benchmarks/tools/startup.py --out runs/memory --plugin build/linux/endstone_optimizer.so --variants "$MODE" --packs "$PACKS" --repeats 1 --cpu-count 2 --soak-minutes "$MINUTES_REQUESTED" --memory-control "${extra[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

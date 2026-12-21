@@ -285,11 +285,20 @@ def linux_memory(process):
     return {"rollup_bytes": rollup, "mapping_totals": mappings}
 
 
-def soak(server, minutes, scripts, progress_file, memory_mode=None):
+def allocator_sample(server):
+    match = server.request("eomallocprobe", r"EO_ALLOCATOR (\{.*\}|unavailable)")
+    if match[1] == "unavailable":
+        raise RuntimeError("The pinned mimalloc statistics API is unavailable")
+    return json.loads(match[1])
+
+
+def soak(server, minutes, scripts, progress_file, memory_mode=None, allocator_probe=False):
     start = time.monotonic()
     target = minutes * 60
     segments = []
     baseline = linux_memory(server.bedrock) if memory_mode else None
+    if allocator_probe:
+        baseline["mimalloc"] = allocator_sample(server)
     has_history = memory_mode not in ("bds", "stock", "off")
     while time.monotonic() - start < target:
         remaining = target - (time.monotonic() - start)
@@ -303,6 +312,8 @@ def soak(server, minutes, scripts, progress_file, memory_mode=None):
                                       if has_history else None)
         if memory_mode:
             segment["memory"] = linux_memory(server.bedrock)
+        if allocator_probe:
+            segment["memory"]["mimalloc"] = allocator_sample(server)
         segments.append(segment)
         elapsed = time.monotonic() - start
         write_json(progress_file, {"target_s": target, "elapsed_s": elapsed, "segments": segments,
@@ -345,7 +356,7 @@ def measure_report_cost(server, folder):
 
 def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, region_world=None,
            legacy_pregen=False, sustained_seconds=0, scripts=(), workers=None, trace_file_io=False,
-           report_cost=False, transport_probe=None, soak_minutes=0, soak_progress=None, memory_mode=None):
+           report_cost=False, transport_probe=None, soak_minutes=0, soak_progress=None, memory_mode=None, allocator_probe=False):
     env = os.environ.copy()
     env.pop("EO_STARTUP_TRACE", None)
     trace_plugin = optimizer_version == "1.1.0-dev" and mode != "off"
@@ -449,7 +460,7 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
         regions = None if region_world is None else observe_regions(server, region_world == "reopened")
         legacy = time_legacy_pregeneration(server, folder) if legacy_pregen else None
         sustained = sustain(server, sustained_seconds, scripts) if sustained_seconds else None
-        soak_result = soak(server, soak_minutes, scripts, soak_progress, memory_mode) if soak_minutes else None
+        soak_result = soak(server, soak_minutes, scripts, soak_progress, memory_mode, allocator_probe) if soak_minutes else None
         reports = measure_report_cost(server, folder) if report_cost else None
     finally:
         done.set()
@@ -523,6 +534,7 @@ def main():
     parser.add_argument("--soak-minutes", type=int, choices=[3, 15, 120, 240])
     parser.add_argument("--memory-control", action="store_true")
     parser.add_argument("--bds-only", action="store_true")
+    parser.add_argument("--allocator-probe", type=Path)
     args = parser.parse_args()
     if importlib.metadata.version("endstone") != args.endstone:
         parser.error(f"Install the pinned Endstone {args.endstone} runtime")
@@ -538,6 +550,8 @@ def main():
         parser.error("Cache experiments require Linux, the stock variant and no syscall trace")
     if args.report_cost and (args.variants != ["off"] or args.endstone != "0.11.18"):
         parser.error("Live report timing requires the development plugin with startup profiling off")
+    if args.allocator_probe and (not args.memory_control or args.bds_only):
+        parser.error("The allocator probe requires an Endstone memory control")
     if args.bds_only and (not args.memory_control or args.variants != ["stock"] or args.region_probe):
         parser.error("Standalone BDS requires the stock memory control without the Endstone region probe")
     if args.memory_control and (sys.platform != "linux" or not args.soak_minutes):
@@ -579,6 +593,10 @@ def main():
                                        incidents=False, monitoring_off=False, bds_max_threads=args.max_threads)
                 stage_variant = "A" if args.bds_only else "B" if variant == "stock" else "D"
                 stage(opts, folder, stage_variant, {}, args.port, binary.name)
+                if args.allocator_probe:
+                    plugins = folder / "plugins"
+                    plugins.mkdir(exist_ok=True)
+                    shutil.copyfile(args.allocator_probe, plugins / "endstone_allocator_sdk_probe.so")
                 if args.package_config and variant != "stock":
                     shutil.copyfile(args.package_config, folder / "plugins/optimizer/config.json")
                 if args.soak_minutes and variant != "stock":
@@ -630,7 +648,8 @@ def main():
                                     args.max_threads, args.trace_file_io, args.report_cost and world == "fresh",
                                     args.transport_probe, args.soak_minutes if world == "fresh" else 0,
                                     output / "soak-progress.json",
-                                    ("bds" if args.bds_only else variant) if args.memory_control else None)
+                                    ("bds" if args.bds_only else variant) if args.memory_control else None,
+                                    bool(args.allocator_probe))
                     report.update(repeat=repeat + 1, packs=count, variant=variant, world=world, cache_mode=cache_mode, **cache,
                                   pack_digests=[(pack["kind"], pack["sha256"]) for pack in packs])
                     trials.append(report)
