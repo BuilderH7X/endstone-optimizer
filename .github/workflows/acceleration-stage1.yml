@@ -6,7 +6,7 @@ on:
     inputs:
       benchmark:
         type: choice
-        options: [none, smoke, matrix, affinity, stable, chunks]
+        options: [none, smoke, matrix, affinity, stable, chunks, legacy-chunks]
         default: none
 permissions:
   contents: read
@@ -90,11 +90,12 @@ jobs:
             python benchmarks/tools/startup.py --out runs/stage1/smoke --plugin "$PLUGIN" --repeats 1
           fi
       - name: Compare the published stable binary with its stock runtime
-        if: inputs.benchmark == 'stable'
+        if: inputs.benchmark == 'stable' || inputs.benchmark == 'legacy-chunks'
         shell: bash
         env:
           PLATFORM: ${{ matrix.platform }}
           LIBRARY: ${{ matrix.library }}
+          BENCHMARK: ${{ inputs.benchmark }}
         run: |
           python -m pip install endstone==0.11.17
           if [[ "$PLATFORM" == windows ]]; then
@@ -111,7 +112,11 @@ jobs:
           python -m zipfile -e "$archive" runs/stage1-stable-input
           plugin=$(find runs/stage1-stable-input -name "$LIBRARY" -print -quit)
           test -n "$plugin"
-          python benchmarks/tools/startup.py --out runs/stage1/stable --plugin "$plugin" --endstone 0.11.17 --packs 0 10 25 50 --variants stock off
+          if [[ "$BENCHMARK" == legacy-chunks ]]; then
+            python benchmarks/tools/startup.py --out runs/stage1/legacy-chunks --plugin "$plugin" --endstone 0.11.17 --repeats 3 --variants off --legacy-pregen
+          else
+            python benchmarks/tools/startup.py --out runs/stage1/stable --plugin "$plugin" --endstone 0.11.17 --packs 0 10 25 50 --variants stock off
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && (github.event_name == 'push' || (inputs.benchmark != '' && inputs.benchmark != 'none'))
         with:

@@ -207,7 +207,23 @@ def observe_regions(server, reopened):
             "saved_test_blocks_verified": reopened}
 
 
-def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, region_world=None):
+def time_legacy_pregeneration(server, folder):
+    data = folder / "plugins/optimizer"
+    write_json(data / "pregeneration.json", {"world": "eo-bench", "seed": 4310926, "dimension": "overworld",
+               "chunk_x": -80, "chunk_z": 80, "width": 1, "depth": 1, "disk_budget_mib": 64,
+               "cpu_percent_one_core": 500, "mspt_limit": 45})
+    sequence = server.sequence
+    started = time.monotonic()
+    server.request("eo pregenerate start confirm", "waiting_for_headroom")
+    server.wait(r'PREGEN-003.*"state":"loaded_targets_observed"', after=sequence, timeout=70)
+    elapsed = time.monotonic() - started
+    if (data / "pregeneration-active").exists():
+        raise RuntimeError("Legacy pregeneration left an operation marker")
+    return {"loaded_targets": 1, "wall_s": elapsed, "state": "loaded_targets_observed"}
+
+
+def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, region_world=None,
+           legacy_pregen=False):
     env = os.environ.copy()
     env.pop("EO_STARTUP_TRACE", None)
     trace_plugin = optimizer_version == "1.1.0-dev" and mode != "off"
@@ -272,6 +288,7 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
         console_ready = time.monotonic() - started
         status = server.request("status", r"Current TPS: ([\d.]+).*? MSPT: ([\d.]+)ms")
         regions = None if region_world is None else observe_regions(server, region_world == "reopened")
+        legacy = time_legacy_pregeneration(server, folder) if legacy_pregen else None
     finally:
         done.set()
         if worker.is_alive():
@@ -291,7 +308,8 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
     return {"build": build, "profile": mode, "events": events, "ready_resources": ready_resources,
             "launcher_created_s": launcher_created_s, "console_ready_s": console_ready,
             "player_ready_s": None, "samples": list(samples), "dropped_samples": dropped_samples,
-            "tps": float(status[1]), "mspt": float(status[2]), "region_probe": regions, **shutdown}
+            "tps": float(status[1]), "mspt": float(status[2]), "region_probe": regions,
+            "legacy_pregeneration": legacy, **shutdown}
 
 
 def aggregate(trials):
@@ -322,11 +340,14 @@ def main():
     parser.add_argument("--cpu-count", type=int, choices=[1, 2, 3, 4, 6])
     parser.add_argument("--port", type=int, default=34810)
     parser.add_argument("--region-probe", action="store_true")
+    parser.add_argument("--legacy-pregen", action="store_true")
     args = parser.parse_args()
     if importlib.metadata.version("endstone") != args.endstone:
         parser.error(f"Install the pinned Endstone {args.endstone} runtime")
     if not 1024 <= args.port < 65535 or len(set(args.packs)) != len(args.packs) or len(set(args.variants)) != len(args.variants):
         parser.error("Use a valid port pair and unique workload counts and variants")
+    if args.legacy_pregen and (args.endstone != "0.11.17" or args.packs != [0] or args.variants != ["off"]):
+        parser.error("Legacy pregeneration requires the stable pairing, zero packs and variant off")
     bds, archive_hashes = RUNTIMES[args.endstone]
     archive_hash = archive_hashes[os.name]
     cpus = None
@@ -363,7 +384,8 @@ def main():
                 optimizer_version = None if variant == "stock" else ("1.0.0" if args.endstone == "0.11.17" else "1.1.0-dev")
                 for world in ("fresh", "reopened"):
                     report = launch(folder, folder / f"{world}.log", binary, mode, optimizer_version,
-                                    cpus, bds, args.endstone, world if args.region_probe else None)
+                                    cpus, bds, args.endstone, world if args.region_probe else None,
+                                    args.legacy_pregen and world == "fresh")
                     report.update(repeat=repeat + 1, packs=count, variant=variant, world=world,
                                   pack_digests=pack_digests)
                     trials.append(report)
