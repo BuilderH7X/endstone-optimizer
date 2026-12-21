@@ -55,6 +55,37 @@ Both hosted native builds passed their regression suites and four startup config
 
 Each cell has one trial. These timings are smoke evidence, with no conclusion about profiler cost or acceleration. [Smoke JSON and CSV](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/50707573237)
 
+## CPU affinity and stock workers
+
+Hosted Linux completed three fresh and three reopened trials per configuration. The CPU mask was applied to the launcher before BDS started. Stock BDS worker settings were the same across this set. The runner exposed four logical CPUs, so the four-CPU mask and unrestricted case used the same number of CPUs. A single startup status reading showed 20 TPS in each trial. [Affinity raw trials](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/50707602053)
+
+| Allowed logical CPUs | Fresh median ready | Reopened median ready | Fresh BDS CPU at ready | Fresh RSS at ready |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 1.141 s | 1.074 s | 1.12 CPU-s | 525.91 MiB |
+| 2 | 1.058 s | 1.054 s | 1.54 CPU-s | 526.70 MiB |
+| 3 | 1.131 s | 1.156 s | 1.76 CPU-s | 525.18 MiB |
+| 4 | 1.083 s | 1.095 s | 1.74 CPU-s | 524.32 MiB |
+| Unrestricted (4) | 1.075 s | 1.064 s | 1.73 CPU-s | 525.17 MiB |
+
+BDS used more than one CPU-second per elapsed second on the broader masks. Ready time was similar across this lightweight workload. These timings do not isolate worker queue latency, locking cost, or the cost of any individual thread.
+
+## Chunk observations with increasing ticking areas
+
+Three fresh and three reopened trials per platform used four separated radius-one stages. All four test blocks survived each reopen. The values below are median global loaded overworld chunks and median process RSS increase from the same trial's baseline. They combine the influence of retained chunks, ticking, terrain, neighbors and process allocation. Cleanup left a median of zero observed loaded overworld chunks two seconds after area removal on both hosts. [Region runtime artifacts](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/50707701768)
+
+| Areas | Windows fresh chunks / RSS increase | Linux fresh chunks / RSS increase | Windows reopened chunks / RSS increase | Linux reopened chunks / RSS increase |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 81 / 44.47 MiB | 81 / 44.40 MiB | 73 / 44.23 MiB | 81 / 54.29 MiB |
+| 2 | 120 / 83.00 MiB | 162 / 79.75 MiB | 119 / 80.50 MiB | 162 / 86.17 MiB |
+| 3 | 211 / 114.02 MiB | 211 / 110.66 MiB | 211 / 112.11 MiB | 211 / 121.63 MiB |
+| 4 | 274 / 146.57 MiB | 274 / 144.11 MiB | 230 / 143.39 MiB | 274 / 151.14 MiB |
+
+Median times to read the requested center ranged from 1.449–2.073 s for Windows fresh and 1.154–1.604 s for Linux fresh. After reopen they ranged from 1.371–1.885 s on Windows and 1.104–1.354 s on Linux. The console polling interval and ordinary tick scheduling are included. This measures an upper bound on visibility of one block per request. A generation throughput figure requires an independent count of newly generated chunks and completion timestamps.
+
+## Telemetry consumers
+
+The Stage 1 export identifies its schema and provenance in `environment.json`. It records elapsed seconds, callback microseconds, byte counts and independently timestamped observations. Consumers should preserve unknown fields, treat missing milestones as unobserved, and use the reported runtime, build, platform and executable digest to match comparisons. Any future live consumer should distinguish an inactive module, an experimental module and unavailable data. Generation progress, cache residency and pressure events need their own versioned records once an engine contract exists.
+
 ## Evidence and next gate
 
 Run `python tests/test_startup.py` with the benchmark dependencies installed. The opt-in GitHub Actions jobs run the startup matrix, released stable comparison, pre-launch Linux affinity tests, and disposable world region ladder. Results will distinguish profiler cost, stock worker behavior and unresolved engine attribution.
