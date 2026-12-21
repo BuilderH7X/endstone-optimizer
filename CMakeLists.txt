@@ -67,6 +67,8 @@ if(BUILD_TESTING)
     add_executable(optimizer_tests tests/CoreTest.cpp)
     target_link_libraries(optimizer_tests PRIVATE optimizer_core)
     add_test(NAME optimizer-core COMMAND optimizer_tests)
+    add_executable(optimizer-report-concurrency benchmarks/ReportConcurrency.cpp)
+    target_link_libraries(optimizer-report-concurrency PRIVATE optimizer_core)
     find_package(Python3 3.11 QUIET COMPONENTS Interpreter)
     if(Python3_FOUND)
         add_test(NAME optimizer-benchmark-tools COMMAND "${Python3_EXECUTABLE}"

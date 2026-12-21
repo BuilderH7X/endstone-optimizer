@@ -6,7 +6,7 @@ on:
     inputs:
       benchmark:
         type: choice
-        options: [none, smoke, matrix, affinity, stable, chunks, legacy-chunks, sustained, startup-io, startup-cache]
+        options: [none, smoke, matrix, affinity, stable, chunks, legacy-chunks, sustained, startup-io, startup-cache, report-concurrency]
         default: none
 permissions:
   contents: read
@@ -57,6 +57,12 @@ jobs:
           python -m pip install psutil==7.2.2
           ctest --test-dir build/${{ matrix.platform }} --output-on-failure
           python tests/test_startup.py
+      - name: Measure owned report calculations in serial and parallel
+        if: inputs.benchmark == 'report-concurrency'
+        shell: bash
+        run: |
+          mkdir -p runs/stage1/concurrency
+          "build/${{ matrix.platform }}/optimizer-report-concurrency" | tee runs/stage1/concurrency/report-concurrency.jsonl
       - name: Attribute startup file operations
         if: inputs.benchmark == 'startup-io' && runner.os == 'Linux'
         shell: bash
@@ -144,4 +150,5 @@ jobs:
             runs/stage1/*/trials.json
             runs/stage1/*/summary.json
             runs/stage1/*/summary.csv
+            runs/stage1/*/report-concurrency.jsonl
           if-no-files-found: ignore
