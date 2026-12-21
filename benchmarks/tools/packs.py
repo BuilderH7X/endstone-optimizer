@@ -19,7 +19,7 @@ SCRIPT_API = "2.11.0"
 MAX_PACKS = 200
 
 
-def generate(mode, index, destination, *, tick_limit=76000):
+def generate(mode, index, destination, *, tick_limit=76000, with_script=True):
     if mode not in MODES or not 1 <= index <= MAX_PACKS:
         raise ValueError("Invalid pack mode or index")
     channel = mode.replace("-", "_") + f"_{index:02}"
@@ -36,8 +36,7 @@ def generate(mode, index, destination, *, tick_limit=76000):
         "dependencies": [{"module_name": "@minecraft/server", "version": SCRIPT_API}],
     }
     folder = destination / channel
-    scripts = folder / "scripts"
-    scripts.mkdir(parents=True, exist_ok=False)
+    folder.mkdir(parents=True, exist_ok=False)
     entry = "lifecycle.js" if mode == "entity-lifecycle" else "main.js"
     if mode in SCRIPT_MODES:
         entry = "script_api.js"
@@ -70,6 +69,11 @@ def generate(mode, index, destination, *, tick_limit=76000):
             "format_version": "1.21.0",
             "minecraft:entity": {"description": {"identifier": entity, "is_spawnable": False,
                                                 "is_summonable": True}, "components": components}}, indent=2)
+    if not with_script:
+        manifest["modules"] = manifest["modules"][:1]
+        del manifest["dependencies"]
+        files["manifest.json"] = json.dumps(manifest, indent=2)
+        del files["scripts/config.js"], files["scripts/main.js"]
     digest = hashlib.sha256()
     for path, body in sorted(files.items()):
         file = folder / path
@@ -78,7 +82,7 @@ def generate(mode, index, destination, *, tick_limit=76000):
         file.write_bytes(data)
         digest.update(path.encode() + b"\0" + data + b"\0")
     return {"channel": channel, "pack_id": uid("pack"), "version": [0, 1, 0],
-            "script_api": SCRIPT_API, "sha256": digest.hexdigest()}
+            "script_api": SCRIPT_API if with_script else None, "sha256": digest.hexdigest()}
 
 
 def distribute(pack_count, weight, fixed):

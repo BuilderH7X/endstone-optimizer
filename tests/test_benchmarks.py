@@ -43,6 +43,18 @@ class BenchmarkPacks(unittest.TestCase):
         self.assertEqual(8, len(set(fresh["prepare"])))
         self.assertTrue(saved["clear_tick_areas"] and saved["template_required"])
 
+    def test_behavior_only_fixture_has_entity_data_without_a_script_module(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder)
+            pack = generate("custom-entity-ai", 1, target, with_script=False)
+            source = target / pack["channel"]
+            manifest = json.loads((source / "manifest.json").read_text())
+            self.assertEqual(["data"], [module["type"] for module in manifest["modules"]])
+            self.assertNotIn("dependencies", manifest)
+            self.assertFalse((source / "scripts").exists())
+            self.assertTrue((source / "entities/benchmark_mob.json").is_file())
+            self.assertIsNone(pack["script_api"])
+
     def test_scaled_and_fixed_work(self):
         self.assertEqual(distribute(0, 8, False), [])
         self.assertEqual(distribute(3, 8, False), [8, 8, 8])
