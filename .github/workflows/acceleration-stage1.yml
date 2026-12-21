@@ -6,7 +6,7 @@ on:
     inputs:
       benchmark:
         type: choice
-        options: [none, smoke, matrix, affinity, stable, chunks, legacy-chunks, sustained, startup-io, startup-cache, report-concurrency, history-snapshot, transport, soak15, soak240, pressure, purge-tuning, candidate]
+        options: [none, smoke, matrix, affinity, stable, chunks, legacy-chunks, sustained, startup-io, startup-cache, report-concurrency, history-snapshot, transport, soak15, soak240, pressure, purge-tuning, candidate, native-hotspots]
         default: none
 permissions:
   contents: read
@@ -64,6 +64,47 @@ jobs:
         run: |
           mkdir -p runs/stage1/concurrency
           "build/${{ matrix.platform }}/optimizer-report-concurrency" | tee runs/stage1/concurrency/report-concurrency.jsonl
+      - name: Profile isolated native workloads
+        if: inputs.benchmark == 'native-hotspots'
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          PLUGIN: build/${{ matrix.platform }}/${{ matrix.library }}
+        run: |
+          python -m pip install endstone==0.11.18
+          mkdir -p runs/native-runtime runs/native-summary
+          if [[ "$PLATFORM" == windows ]]; then
+            profiler=endstone_spark.dll
+            digest=fe56cedf3fc50abc68c165b4e94d9f55c1d0348b3adf5807de32b66006050e2d
+          else
+            profiler=endstone_spark.so
+            digest=eff0bb68c9d24bec9e3abb5e99b0ec15e3d7cf4c8a9ef968fc37c6c0be8942b7
+          fi
+          curl -fsSL "https://github.com/EndstoneMC/spark/releases/download/v0.6.3/$profiler" -o "runs/native-runtime/$profiler"
+          echo "$digest  runs/native-runtime/$profiler" | sha256sum -c
+          PYTHONPATH=benchmarks/tools python -c 'from pathlib import Path; import os; from startup import provision,RUNTIMES; bds,hashes=RUNTIMES["0.11.18"]; provision(Path("runs/native-runtime"), bds, hashes[os.name])'
+          common=(--runtime runs/native-runtime/runtime --bds-version 1.26.71.1 --plugin "$PLUGIN"
+            --spark-plugin "runs/native-runtime/$profiler" --variants E --monitoring-off --loopback
+            --bds-max-threads 2 --repeats 1 --warmup 4 --duration 26 --interval 1)
+          for workload in idle chunks mixed10 mixed25 mixed50 allocation; do
+            case "$workload" in
+              idle) args=(--scenario idle) ;;
+              chunks) args=(--scenario world-chunk-idle-budget --workers) ;;
+              allocation) args=(--scenario world-mixed-cycle --packs 25 --allocations) ;;
+              mixed*) args=(--scenario world-mixed-cycle --packs "${workload#mixed}" --workers) ;;
+            esac
+            out="runs/native-$workload"
+            python benchmarks/tools/run.py "${common[@]}" "${args[@]}" --out "$out"
+            python benchmarks/tools/native_hotspot_summary.py "$out"/01-E/profiles/*.sparkprofile > "runs/native-summary/$workload-profile.json"
+            cp "$out/results.json" "runs/native-summary/$workload-results.json"
+            cp "$out/01-E/samples.csv" "runs/native-summary/$workload-samples.csv"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && inputs.benchmark == 'native-hotspots'
+        with:
+          name: native-hotspots-${{ matrix.platform }}
+          path: runs/native-summary/
+          if-no-files-found: error
       - name: Measure snapshot copy and live report caller cost
         if: inputs.benchmark == 'history-snapshot'
         shell: bash
