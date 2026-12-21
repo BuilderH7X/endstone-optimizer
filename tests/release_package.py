@@ -11,7 +11,8 @@ PLATFORMS = {
 }
 DOCUMENTS = ("LICENSE", "THIRD-PARTY-NOTICES.txt", "ENDSTONE-LICENSE.txt", "JSON-LICENSE.txt",
              "EXPECTED-LITE-LICENSE.txt", "INSTALL.md", "config.example.json", "icon-256.png")
-CANDIDATE_DOCUMENTS = ("BUILD.json", "RELEASE-NOTES.md", "BENCHMARKS.md", "acceleration-stage-1.md")
+CANDIDATE_DOCUMENTS = ("BUILD.json", "RELEASE-NOTES.md", "BENCHMARKS.md",
+                       "acceleration-stage-1.md", "chunk-api-proposal.md")
 
 
 def digest(data):

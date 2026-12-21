@@ -2,7 +2,7 @@
 
 The coordinate planner covers exact counts and circular or square radii. The Acceleration preview on Endstone 0.11.18 leaves runtime generation and RAM retention unavailable. The pinned SDK's chunk objects expose coordinates, level and dimension. Dimension can enumerate loaded chunks and query blocks. These observations provide neither a completion and persistence guarantee nor a retention lease. [Pinned Chunk header](https://raw.githubusercontent.com/EndstoneMC/endstone/d90d27a2add4991c5fd24c6440bf80f3bedc92e5/include/endstone/level/chunk.h) · [Pinned Dimension header](https://raw.githubusercontent.com/EndstoneMC/endstone/d90d27a2add4991c5fd24c6440bf80f3bedc92e5/include/endstone/level/dimension.h)
 
-The upstream roadmap discusses asynchronous loading and force-loading. Before adopting either, verify the resulting public API's supported runtime, cancellation and lifetime semantics. Force-loaded or ticking chunks do not meet the proposed non-ticking residency contract. [Endstone roadmap](https://github.com/EndstoneMC/endstone/blob/main/ROADMAP.md) · [Chunk API proposal](https://github.com/EndstoneMC/endstone/pull/527)
+The open upstream change proposes asynchronous lookup, load with optional generation, force-loading and plugin tickets. It is outside the 0.11.18 SDK. The proposed public headers expose no durable-save fence or explicit non-ticking lease. Verify the released API's cancellation and lifetime semantics before adopting it. Force-loaded or ticking chunks do not meet the proposed non-ticking residency contract. [Endstone roadmap](https://github.com/EndstoneMC/endstone/blob/main/ROADMAP.md) · [Chunk API proposal](https://github.com/EndstoneMC/endstone/pull/527)
 
 ## Proposed generation and save contract
 

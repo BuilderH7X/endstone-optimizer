@@ -14,6 +14,6 @@ The C++20 plugin identifies itself as `1.1.0-dev`. The preview targets Endstone 
 
 Executable prewarming regressed in the independent Linux repeat. Report parallelism benefited large immutable calculations and regressed at 256 rows. Both remain research. Native engine and network hooks remain disabled.
 
-Engine generation and recovery are open. The pinned SDK exposes chunk observations without a supported non-ticking retention lease. The RAM chunk cache is unavailable.
+Engine generation and recovery are open. The pinned SDK exposes chunk observations without a supported non-ticking retention lease. The RAM chunk cache is unavailable. The [chunk API proposal](chunk-api-proposal.md) describes the remaining SDK contracts. Immediate mimalloc purging reduced Linux RSS but raised sampled p95 MSPT in both comparisons, so the preview uses the existing allocator policy.
 
 The pinned Windows preview passed an authenticated RakNet client check covering join, reconnect, movement, chunk exploration, teleportation, a Nether round trip, inventory and block persistence, and add-on activity across a graceful restart. The Linux package and NetherNet have headless evidence. See the benchmark report for stable-release gates and memory attribution. The public stable release remains v1.0.0.
