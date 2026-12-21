@@ -22,10 +22,13 @@ The owner requires genuine BDS acceleration and actual configurable spawn-center
 | 100, hold through shutdown and wait an additional 320 s | 100 | 8.20 s | 19 |
 | 500, remove each area after checks | 500 | 48.47 s | 78 |
 | 1,000, remove each area after checks | 1,000 | 96.88 s | 184 |
+| 500, remove each area and restart after the fourth | 500 | 68.45 s | 78 |
 | 100, explicit native save submissions and hold through shutdown | 100 | 21.02 s | 5 |
 | 100, deliberate block edits and a split across a graceful restart | 100 | 17.58 s | 100 |
 
 Each pre-generation database contained zero target columns. The original 100-chunk trial saved **2 of 100**. The stored target subchunk bytes were unchanged after reopening. All unmodified-terrain trials in the table failed the full-coverage requirement. The backup snapshot reached the documented ready state in 0.62 s and resumed normally. That response did not establish complete generation or storage coverage. [BDS save command](https://learn.microsoft.com/en-us/minecraft/creator/commands/commands/save?view=minecraft-bedrock-stable)
+
+The unmodified 500-chunk restart trial recovered all 29 checkpoint columns byte-for-byte but reached only 78 of 500 by the end. Its host also ran compilation before the CPU load was reduced, so its elapsed time is a fixture observation rather than a comparison against the uninterrupted trial.
 
 The [console-only research patch](research/patches/endstone-0.11.18-chunk-save-probe.patch) uses the pinned source's `getExistingChunk`, `isChunkSaved` and `saveLiveChunk` operations for one fully loaded Overworld coordinate at a time on the server thread. It requires an explicit environment flag and zero connected players. The local Windows wheel `0.11.18+chunkprobe.1` has SHA-256 `3756611f177daf038e23b6af9a7357f26d27563271fc9d1618b68033e855d184`. The source reported 97 save submissions and already reported three columns saved. The disk contained five selected columns after shutdown, which rules out those returns as proof of durable coverage. The source declarations do not define a released generation or save contract for this path.
 

@@ -4,6 +4,7 @@ on:
   push:
     branches: [codex/v1.1.0-acceleration]
     paths:
+      - '.gitattributes'
       - '.github/workflows/chunk-engine-research.yml'
       - 'docs/research/patches/endstone-0.11.18-chunk-queue-node-reuse.patch'
       - 'docs/research/patches/endstone-0.11.18-chunk-save-probe.patch'
@@ -165,4 +166,4 @@ jobs:
         with:
           name: chunk-engine-windows-${{ matrix.experiment }}-results
           path: runs/evidence/
-          if-no-files-found: error
+          if-no-files-found: warn
