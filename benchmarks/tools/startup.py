@@ -257,10 +257,40 @@ def sustain(server, seconds, scripts):
                 server.request("tickingarea remove eo_sustain_spawn", "Removed ticking area")
 
 
-def soak(server, minutes, scripts, progress_file):
+def linux_memory(process):
+    keys = {"Rss", "Pss", "Pss_Anon", "Pss_File", "Pss_Shmem", "Anonymous", "Private_Dirty", "Swap"}
+    root = Path("/proc") / str(process.pid)
+    rollup = {}
+    for line in (root / "smaps_rollup").read_text().splitlines():
+        name, _, value = line.partition(":")
+        if name in keys:
+            rollup[name] = int(value.split()[0]) * 1024
+    if {"Rss", "Pss_Anon", "Anonymous", "Private_Dirty"} - rollup.keys():
+        raise RuntimeError("The Linux memory fixture did not obtain the required smaps fields")
+
+    mappings = {}
+    for line in (root / "smaps").read_text().splitlines():
+        header = re.match(r"^[0-9a-f]+-[0-9a-f]+\s+", line)
+        if header:
+            fields = line.split(maxsplit=5)
+            path = fields[5] if len(fields) == 6 else ""
+            group = ("brk_heap" if path == "[heap]" else "anonymous" if not path or path.startswith("[anon:")
+                     else "file" if path.startswith("/") else "other")
+            totals = mappings.setdefault(group, {"count": 0, "rss_bytes": 0, "anonymous_bytes": 0})
+            totals["count"] += 1
+        elif line.startswith("Rss:"):
+            totals["rss_bytes"] += int(line.split()[1]) * 1024
+        elif line.startswith("Anonymous:"):
+            totals["anonymous_bytes"] += int(line.split()[1]) * 1024
+    return {"rollup_bytes": rollup, "mapping_totals": mappings}
+
+
+def soak(server, minutes, scripts, progress_file, memory_mode=None):
     start = time.monotonic()
     target = minutes * 60
     segments = []
+    baseline = linux_memory(server.bedrock) if memory_mode else None
+    has_history = memory_mode not in ("stock", "off")
     while time.monotonic() - start < target:
         remaining = target - (time.monotonic() - start)
         if remaining < 15:
@@ -269,14 +299,19 @@ def soak(server, minutes, scripts, progress_file):
         segment_started = time.monotonic() - start
         segment = sustain(server, min(300, math.ceil(remaining)), scripts)
         segment["started_s"] = segment_started
-        segment["history_samples"] = int(server.request("eo stats", r"History samples (\d+)")[1])
+        segment["history_samples"] = (int(server.request("eo stats", r"History samples (\d+)")[1])
+                                      if has_history else None)
+        if memory_mode:
+            segment["memory"] = linux_memory(server.bedrock)
         segments.append(segment)
         elapsed = time.monotonic() - start
-        write_json(progress_file, {"target_s": target, "elapsed_s": elapsed, "segments": segments})
+        write_json(progress_file, {"target_s": target, "elapsed_s": elapsed, "segments": segments,
+                                   "memory_mode": memory_mode, "initial_memory": baseline})
         print(f"Soak checkpoint: {elapsed:.1f}/{target} s, history {segment['history_samples']}", flush=True)
         if segment["samples"][-1]["safety_stop"]:
             raise RuntimeError(f"Soak safety stop: {segment['samples'][-1]['safety_stop']}")
-    result = {"target_s": target, "elapsed_s": time.monotonic() - start, "segments": segments}
+    result = {"target_s": target, "elapsed_s": time.monotonic() - start, "segments": segments,
+              "memory_mode": memory_mode, "initial_memory": baseline}
     write_json(progress_file, result)
     return result
 
@@ -310,7 +345,7 @@ def measure_report_cost(server, folder):
 
 def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, region_world=None,
            legacy_pregen=False, sustained_seconds=0, scripts=(), workers=None, trace_file_io=False,
-           report_cost=False, transport_probe=None, soak_minutes=0, soak_progress=None):
+           report_cost=False, transport_probe=None, soak_minutes=0, soak_progress=None, memory_mode=None):
     env = os.environ.copy()
     env.pop("EO_STARTUP_TRACE", None)
     trace_plugin = optimizer_version == "1.1.0-dev" and mode != "off"
@@ -409,7 +444,7 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
         regions = None if region_world is None else observe_regions(server, region_world == "reopened")
         legacy = time_legacy_pregeneration(server, folder) if legacy_pregen else None
         sustained = sustain(server, sustained_seconds, scripts) if sustained_seconds else None
-        soak_result = soak(server, soak_minutes, scripts, soak_progress) if soak_minutes else None
+        soak_result = soak(server, soak_minutes, scripts, soak_progress, memory_mode) if soak_minutes else None
         reports = measure_report_cost(server, folder) if report_cost else None
     finally:
         done.set()
@@ -480,7 +515,8 @@ def main():
     parser.add_argument("--report-cost", action="store_true")
     parser.add_argument("--transport-probe", choices=["raknet", "nethernet"])
     parser.add_argument("--package-config", type=Path)
-    parser.add_argument("--soak-minutes", type=int, choices=[15, 240])
+    parser.add_argument("--soak-minutes", type=int, choices=[3, 15, 120, 240])
+    parser.add_argument("--memory-control", action="store_true")
     args = parser.parse_args()
     if importlib.metadata.version("endstone") != args.endstone:
         parser.error(f"Install the pinned Endstone {args.endstone} runtime")
@@ -496,10 +532,13 @@ def main():
         parser.error("Cache experiments require Linux, the stock variant and no syscall trace")
     if args.report_cost and (args.variants != ["off"] or args.endstone != "0.11.18"):
         parser.error("Live report timing requires the development plugin with startup profiling off")
-    if args.soak_minutes and (args.endstone != "0.11.18" or args.variants != ["off"] or args.packs != [10]
+    if args.memory_control and (sys.platform != "linux" or not args.soak_minutes):
+        parser.error("Memory controls require a Linux soak")
+    if args.soak_minutes and (args.endstone != "0.11.18" or len(args.variants) != 1 or len(args.packs) != 1
+                              or (not args.memory_control and (args.variants != ["off"] or args.packs != [10]))
                               or args.repeats != 1 or args.sustained_seconds or args.report_cost
                               or args.cache_probe or args.trace_file_io or args.transport_probe):
-        parser.error("Soak requires one 0.11.18 trial, variant off and 10 packs")
+        parser.error("Soak requires one compatible 0.11.18 trial")
     bds, archive_hashes = RUNTIMES[args.endstone]
     archive_hash = archive_hashes[os.name]
     cpus = None
@@ -533,10 +572,13 @@ def main():
                 stage(opts, folder, "B" if variant == "stock" else "D", {}, args.port, binary.name)
                 if args.package_config and variant != "stock":
                     shutil.copyfile(args.package_config, folder / "plugins/optimizer/config.json")
-                if args.soak_minutes:
+                if args.soak_minutes and variant != "stock":
                     config_path = folder / "plugins/optimizer/config.json"
                     config = json.loads(config_path.read_text())
                     config["telemetry"].update(sample_interval_ticks=20, history_capacity=3600)
+                    if args.memory_control:
+                        config["telemetry"]["enabled"] = variant != "off"
+                        config["analysis"]["extended_resources"] = variant == "detailed"
                     write_json(config_path, config)
                 if args.report_cost:
                     config_path = folder / "plugins/optimizer/config.json"
@@ -552,7 +594,7 @@ def main():
                                     encoding="utf-8")
                 packs = add_workload(folder, count, entity_stress=bool(args.sustained_seconds or args.soak_minutes))
                 scripts = [pack for pack in packs if pack["kind"] == "script"]
-                mode = "off" if variant == "stock" else variant
+                mode = "off" if variant == "stock" or args.memory_control else variant
                 optimizer_version = None if variant == "stock" else ("1.0.0" if args.endstone == "0.11.17" else "1.1.0-dev")
                 worlds = ("fresh",) if cache_probe else ("fresh", "reopened")
                 for world in worlds:
@@ -578,7 +620,7 @@ def main():
                                     args.sustained_seconds if world == "fresh" else 0, scripts,
                                     args.max_threads, args.trace_file_io, args.report_cost and world == "fresh",
                                     args.transport_probe, args.soak_minutes if world == "fresh" else 0,
-                                    output / "soak-progress.json")
+                                    output / "soak-progress.json", variant if args.memory_control else None)
                     report.update(repeat=repeat + 1, packs=count, variant=variant, world=world, cache_mode=cache_mode, **cache,
                                   pack_digests=[(pack["kind"], pack["sha256"]) for pack in packs])
                     trials.append(report)
