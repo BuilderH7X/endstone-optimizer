@@ -51,7 +51,7 @@ target_link_libraries(optimizer PRIVATE optimizer_core)
 target_compile_definitions(optimizer PRIVATE OPTIMIZER_VERSION="${optimizer_build_version}"
     OPTIMIZER_ENDSTONE_SDK="${OPTIMIZER_ENDSTONE_SDK}")
 
-add_executable(optimizer-tools src/ToolsMain.cpp src/PackTools.cpp)
+add_executable(optimizer-tools src/ToolsMain.cpp src/PackTools.cpp src/ChunkPlan.cpp)
 target_link_libraries(optimizer-tools PRIVATE optimizer_core)
 if(WIN32)
     target_compile_definitions(optimizer-tools PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)

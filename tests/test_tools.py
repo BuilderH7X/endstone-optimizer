@@ -7,6 +7,22 @@ import tempfile
 
 exe = Path(sys.argv[1]).resolve()
 
+def plan(x, z, mode, amount, shape):
+    return json.loads(subprocess.check_output([exe, "plan-chunks", str(x), str(z), mode, str(amount), shape]))
+
+assert plan(-1, -17, "radius", 0, "circle")["coordinates"] == [[-1, -2]]
+assert plan(-16, 16, "radius", 1, "circle")["requested_count"] == 5
+assert plan(0, 0, "radius", 1, "square")["requested_count"] == 9
+for size in (100, 500, 1000, 5000):
+    for shape in ("square", "circle"):
+        chunk_plan = plan(-1, 31, "exact", size, shape)
+        coordinates = chunk_plan["coordinates"]
+        assert chunk_plan["center_chunk"] == coordinates[0] == [-1, 1]
+        assert len(set(map(tuple, coordinates))) == size
+        assert coordinates[:100] == plan(-1, 31, "exact", 100, shape)["coordinates"]
+assert subprocess.run([exe, "plan-chunks", "16000015", "0", "radius", "1", "square"],
+                      capture_output=True).returncode != 0
+
 with tempfile.TemporaryDirectory(prefix="optimizer tools ") as temporary:
     root = Path(temporary)
     pack = root / "pack"
