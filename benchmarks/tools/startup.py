@@ -28,6 +28,7 @@ import psutil
 
 from packs import NAMESPACE, generate
 from startup_io import summarize
+from script_memory import capture_script_memory
 from run import (Server, bedrock_process, measure, pack_events, sha256, stage,
                  wait_for_spawn_fixture, write_json)
 
@@ -234,7 +235,7 @@ def time_legacy_pregeneration(server, folder):
     return {"loaded_targets": 1, "wall_s": elapsed, "state": "loaded_targets_observed"}
 
 
-def sustain(server, seconds, scripts, bds_only=False):
+def sustain(server, seconds, scripts, bds_only=False, capture_script=False):
     commands = []
     if scripts:
         server.request("tickingarea add circle 0 64 0 2 eo_sustain_spawn true", "Added ticking area")
@@ -246,7 +247,8 @@ def sustain(server, seconds, scripts, bds_only=False):
             pack_events(server, commands, "started", batch=True)
         rows, actual, cpu, threads = measure(server, server.bedrock, "A" if bds_only else "B", seconds, 2,
                                                track_chunks=not bds_only, stress_limits=True)
-        return {"duration_s": actual, "cpu_percent_one_core": cpu, "top_threads": threads, "samples": rows,
+        script_memory = capture_script_memory(server) if capture_script else None
+        return {"script_memory": script_memory, "duration_s": actual, "cpu_percent_one_core": cpu, "top_threads": threads, "samples": rows,
                 "pack_results": pack_events(server, [(channel, "mark") for channel, _ in commands],
                                             "marked", batch=True)}
     finally:
@@ -356,7 +358,7 @@ def measure_report_cost(server, folder):
 
 def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, region_world=None,
            legacy_pregen=False, sustained_seconds=0, scripts=(), workers=None, trace_file_io=False,
-           report_cost=False, transport_probe=None, soak_minutes=0, soak_progress=None, memory_mode=None, allocator_probe=False):
+           report_cost=False, transport_probe=None, soak_minutes=0, soak_progress=None, memory_mode=None, allocator_probe=False, script_memory=False):
     env = os.environ.copy()
     env.pop("EO_STARTUP_TRACE", None)
     trace_plugin = optimizer_version == "1.1.0-dev" and mode != "off"
@@ -459,7 +461,7 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
                   server.request("status", r"Current TPS: ([\d.]+).*? MSPT: ([\d.]+)ms"))
         regions = None if region_world is None else observe_regions(server, region_world == "reopened")
         legacy = time_legacy_pregeneration(server, folder) if legacy_pregen else None
-        sustained = sustain(server, sustained_seconds, scripts) if sustained_seconds else None
+        sustained = sustain(server, sustained_seconds, scripts, capture_script=script_memory) if sustained_seconds else None
         soak_result = soak(server, soak_minutes, scripts, soak_progress, memory_mode, allocator_probe) if soak_minutes else None
         reports = measure_report_cost(server, folder) if report_cost else None
     finally:
@@ -534,6 +536,7 @@ def main():
     parser.add_argument("--soak-minutes", type=int, choices=[3, 15, 120, 240])
     parser.add_argument("--memory-control", action="store_true")
     parser.add_argument("--bds-only", action="store_true")
+    parser.add_argument("--script-memory", action="store_true")
     parser.add_argument("--allocator-probe", type=Path)
     args = parser.parse_args()
     if importlib.metadata.version("endstone") != args.endstone:
@@ -550,6 +553,8 @@ def main():
         parser.error("Cache experiments require Linux, the stock variant and no syscall trace")
     if args.report_cost and (args.variants != ["off"] or args.endstone != "0.11.18"):
         parser.error("Live report timing requires the development plugin with startup profiling off")
+    if args.script_memory and (not args.sustained_seconds or 0 in args.packs):
+        parser.error("Script memory diagnostics require a sustained run with script packs")
     if args.allocator_probe and (not args.memory_control or args.bds_only):
         parser.error("The allocator probe requires an Endstone memory control")
     if args.bds_only and (not args.memory_control or args.variants != ["stock"] or args.region_probe):
@@ -651,7 +656,7 @@ def main():
                                     args.transport_probe, args.soak_minutes if world == "fresh" else 0,
                                     output / "soak-progress.json",
                                     ("bds" if args.bds_only else variant) if args.memory_control else None,
-                                    bool(args.allocator_probe))
+                                    bool(args.allocator_probe), args.script_memory)
                     report.update(repeat=repeat + 1, packs=count, variant=variant, world=world, cache_mode=cache_mode, **cache,
                                   pack_digests=[(pack["kind"], pack["sha256"]) for pack in packs])
                     trials.append(report)

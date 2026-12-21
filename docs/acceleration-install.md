@@ -11,6 +11,8 @@
 4. Start the pinned runtime and check `eo version`, `eo status` and `eo report` in the console. The preview identifies itself as `1.1.0-dev`. The plugin creates a configuration on a fresh install and reads existing supported schema versions.
 5. Keep Safe for initial validation. Preview tuning offline and apply reviewed properties manually.
 
+The Windows pairing passed an authenticated RakNet client test. Linux validation covers headless runtime and package behavior on Ubuntu 24.04. Both packages identify the exact build in BUILD.json.
+
 ## Upgrade and rollback
 
 Keep v1.0.0 paired with Endstone 0.11.17 and BDS 1.26.70.3. Back up the world before changing BDS versions. To roll back, stop the preview and restore the previous runtime, plugin, configuration and pre-upgrade world together.

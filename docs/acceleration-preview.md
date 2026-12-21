@@ -16,4 +16,4 @@ Executable prewarming regressed in the independent Linux repeat. Report parallel
 
 Engine generation and recovery are open. The pinned SDK exposes chunk observations without a supported non-ticking retention lease. The RAM chunk cache is unavailable.
 
-Stable promotion requires exact-commit package verification, long-duration evidence where feasible, and authenticated-client checks for joining, movement, exploration, teleportation, dimension changes and inventory persistence. The public stable release remains v1.0.0.
+The pinned Windows preview passed an authenticated RakNet client check covering join, reconnect, movement, chunk exploration, teleportation, a Nether round trip, inventory and block persistence, and add-on activity across a graceful restart. The Linux package and NetherNet have headless evidence. See the benchmark report for stable-release gates and memory attribution. The public stable release remains v1.0.0.
