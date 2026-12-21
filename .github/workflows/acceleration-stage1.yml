@@ -6,7 +6,7 @@ on:
     inputs:
       benchmark:
         type: choice
-        options: [none, smoke, matrix, affinity, stable, chunks, legacy-chunks, sustained, startup-io, startup-cache, report-concurrency]
+        options: [none, smoke, matrix, affinity, stable, chunks, legacy-chunks, sustained, startup-io, startup-cache, report-concurrency, history-snapshot]
         default: none
 permissions:
   contents: read
@@ -63,6 +63,16 @@ jobs:
         run: |
           mkdir -p runs/stage1/concurrency
           "build/${{ matrix.platform }}/optimizer-report-concurrency" | tee runs/stage1/concurrency/report-concurrency.jsonl
+      - name: Measure snapshot copy and live report caller cost
+        if: inputs.benchmark == 'history-snapshot'
+        shell: bash
+        env:
+          PLUGIN: build/${{ matrix.platform }}/${{ matrix.library }}
+        run: |
+          mkdir -p runs/stage1/history
+          "build/${{ matrix.platform }}/optimizer-history-snapshot" | tee runs/stage1/history/history-snapshot.jsonl
+          python -m pip install endstone==0.11.18
+          python benchmarks/tools/startup.py --out runs/stage1/report-runtime --plugin "$PLUGIN" --variants off --repeats 1 --report-cost
       - name: Attribute startup file operations
         if: inputs.benchmark == 'startup-io' && runner.os == 'Linux'
         shell: bash
@@ -151,4 +161,5 @@ jobs:
             runs/stage1/*/summary.json
             runs/stage1/*/summary.csv
             runs/stage1/*/report-concurrency.jsonl
+            runs/stage1/*/history-snapshot.jsonl
           if-no-files-found: ignore

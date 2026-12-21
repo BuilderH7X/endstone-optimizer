@@ -243,7 +243,9 @@ std::vector<Sample> History::copy() const {
     std::vector<Sample> result;
     result.reserve(size_);
     const auto first = (next_ + data_.size() - size_) % data_.size();
-    for (std::size_t i = 0; i < size_; ++i) result.push_back(data_[(first + i) % data_.size()]);
+    const auto tail = std::min(size_, data_.size() - first);
+    result.insert(result.end(), data_.begin() + first, data_.begin() + first + tail);
+    result.insert(result.end(), data_.begin(), data_.begin() + size_ - tail);
     return result;
 }
 

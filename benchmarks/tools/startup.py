@@ -250,8 +250,32 @@ def sustain(server, seconds, scripts):
                 server.request("tickingarea remove eo_sustain_spawn", "Removed ticking area")
 
 
+def measure_report_cost(server, folder):
+    received = []
+    for target in (32, 512, 1024):
+        deadline = time.monotonic() + 90
+        while True:
+            sample_count = int(server.request("eo stats", r"History samples (\d+)")[1])
+            if sample_count >= target:
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Telemetry history did not reach the report fixture size")
+            time.sleep(.45)
+        checkpoint = server.sequence
+        started = time.monotonic()
+        identifier = server.request("eo report", r"Report queued: (history-[\d-]+)")[1]
+        server.wait(rf"Report ready: {identifier}\b", checkpoint, timeout=60)
+        report = json.loads((folder / "plugins/optimizer/reports" / identifier / "report.json").read_text())
+        received.append({"rows": len(report["samples"]), "snapshot_us": report["report_snapshot_us"],
+                         "caller_prepare_us": report["report_caller_prepare_us"],
+                         "export_observed_s": time.monotonic() - started,
+                         "sampled_mspt": report["sampled_mspt"]})
+    return received
+
+
 def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, region_world=None,
-           legacy_pregen=False, sustained_seconds=0, scripts=(), workers=None, trace_file_io=False):
+           legacy_pregen=False, sustained_seconds=0, scripts=(), workers=None, trace_file_io=False,
+           report_cost=False):
     env = os.environ.copy()
     env.pop("EO_STARTUP_TRACE", None)
     trace_plugin = optimizer_version == "1.1.0-dev" and mode != "off"
@@ -335,6 +359,7 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
         regions = None if region_world is None else observe_regions(server, region_world == "reopened")
         legacy = time_legacy_pregeneration(server, folder) if legacy_pregen else None
         sustained = sustain(server, sustained_seconds, scripts) if sustained_seconds else None
+        reports = measure_report_cost(server, folder) if report_cost else None
     finally:
         done.set()
         if worker.is_alive():
@@ -363,7 +388,8 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
             "launcher_created_s": launcher_created_s, "console_ready_s": console_ready,
             "player_ready_s": None, "samples": list(samples), "dropped_samples": dropped_samples,
             "tps": float(status[1]), "mspt": float(status[2]), "region_probe": regions,
-            "legacy_pregeneration": legacy, "sustained": sustained, "file_io": file_io, **shutdown}
+            "legacy_pregeneration": legacy, "sustained": sustained, "file_io": file_io,
+            "report_cost": reports, **shutdown}
 
 
 def aggregate(trials):
@@ -399,6 +425,7 @@ def main():
     parser.add_argument("--sustained-seconds", type=int, default=0)
     parser.add_argument("--trace-file-io", action="store_true")
     parser.add_argument("--cache-probe", type=Path, help="Compare cold and explicitly prewarmed BDS executable pages")
+    parser.add_argument("--report-cost", action="store_true")
     args = parser.parse_args()
     if importlib.metadata.version("endstone") != args.endstone:
         parser.error(f"Install the pinned Endstone {args.endstone} runtime")
@@ -412,6 +439,8 @@ def main():
         parser.error("File tracing requires Linux and strace")
     if args.cache_probe and (sys.platform != "linux" or args.variants != ["stock"] or args.trace_file_io):
         parser.error("Cache experiments require Linux, the stock variant and no syscall trace")
+    if args.report_cost and (args.variants != ["off"] or args.endstone != "0.11.18"):
+        parser.error("Live report timing requires the development plugin with startup profiling off")
     bds, archive_hashes = RUNTIMES[args.endstone]
     archive_hash = archive_hashes[os.name]
     cpus = None
@@ -443,6 +472,11 @@ def main():
                                        world_template=None, packs=0, duration=30, extended=False,
                                        incidents=False, monitoring_off=False, bds_max_threads=args.max_threads)
                 stage(opts, folder, "B" if variant == "stock" else "D", {}, args.port, binary.name)
+                if args.report_cost:
+                    config_path = folder / "plugins/optimizer/config.json"
+                    config = json.loads(config_path.read_text())
+                    config["telemetry"].update(sample_interval_ticks=1, history_capacity=1200)
+                    write_json(config_path, config)
                 with (folder / "server.properties").open("a", encoding="utf-8") as properties_file:
                     properties_file.write("server-ip=127.0.0.1\n")
                 packs = add_workload(folder, count, entity_stress=bool(args.sustained_seconds))
@@ -471,7 +505,7 @@ def main():
                                     cpus, bds, args.endstone, world if args.region_probe else None,
                                     args.legacy_pregen and world == "fresh",
                                     args.sustained_seconds if world == "fresh" else 0, scripts,
-                                    args.max_threads, args.trace_file_io)
+                                    args.max_threads, args.trace_file_io, args.report_cost and world == "fresh")
                     report.update(repeat=repeat + 1, packs=count, variant=variant, world=world, cache_mode=cache_mode, **cache,
                                   pack_digests=[(pack["kind"], pack["sha256"]) for pack in packs])
                     trials.append(report)

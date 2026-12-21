@@ -614,7 +614,9 @@ private:
         if (!history.size()) return "No samples to report.";
         const auto id = std::format("{}-{}-{}", kind, stamp_, ++reports_);
         try {
+            const auto prepare_started = Clock::now();
             auto samples = history.copy();
+            const auto snapshot_us = elapsed_us(prepare_started);
             nlohmann::json metadata = {{"schema_version", 1}, {"kind", kind}, {"plugin", OPTIMIZER_VERSION}, {"endstone", endstone_},
                  {"bedrock", bedrock_}, {"api", api_}, {"os", os_name}, {"architecture", architecture},
                  {"interval_ticks", config_.interval}, {"profile", config_.profile}, {"native_hooks", false},
@@ -624,6 +626,8 @@ private:
                 metadata["advisor"] = advice(samples);
                 metadata["tuning"] = make_tuning_plan();
             }
+            metadata["report_snapshot_us"] = snapshot_us;
+            metadata["report_caller_prepare_us"] = elapsed_us(prepare_started);
             worker_.submit({getDataFolder() / "reports" / id, std::move(metadata), std::move(samples),
                             history.dropped(), history.storage_bytes(), html});
         } catch (const std::exception &) {
