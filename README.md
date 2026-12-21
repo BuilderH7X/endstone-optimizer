@@ -57,3 +57,8 @@ ctest --test-dir build/windows --output-on-failure
 [Development history](docs/development-history.md) · [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md) · [Third-party notices](THIRD-PARTY-NOTICES.txt)
 
 Artwork supplied by BuilderH7X. Minecraft belongs to Mojang/Microsoft. Endstone is maintained by EndstoneMC.
+
+## Contributors
+
+- **BuilderH7X** — project owner and maintainer.
+- **OpenAI Codex** — AI-assisted development, testing, and documentation.
