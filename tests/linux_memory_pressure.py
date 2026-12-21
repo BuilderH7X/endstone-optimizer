@@ -53,6 +53,9 @@ def ready(server, binary):
 
 
 def phase(group, result, name, operation, require_pressure=True):
+    if require_pressure:
+        current = counters(group)["current_bytes"]
+        set_limit(group, "memory.high", max(560 * MIB, current - 32 * MIB))
     start = counters(group)
     began = time.monotonic()
     operation()
@@ -111,7 +114,7 @@ while True:
 '''
     set_limit(group, "memory.max", 1700 * MIB)
     set_limit(group, "memory.swap.max", 0)
-    set_limit(group, "memory.high", 800 * MIB)
+    set_limit(group, "memory.high", 660 * MIB)
     server = reopened = None
     helper = subprocess.Popen(enter(group, [sys.executable, "-u", "-c", ballast]), stdout=subprocess.PIPE, text=True)
     try:
