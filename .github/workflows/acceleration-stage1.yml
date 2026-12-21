@@ -6,7 +6,7 @@ on:
     inputs:
       benchmark:
         type: choice
-        options: [none, smoke, matrix, affinity, stable, chunks, legacy-chunks, sustained, startup-io, startup-cache, report-concurrency, history-snapshot, transport, soak15, soak240, pressure, candidate]
+        options: [none, smoke, matrix, affinity, stable, chunks, legacy-chunks, sustained, startup-io, startup-cache, report-concurrency, history-snapshot, transport, soak15, soak240, pressure, purge-tuning, candidate]
         default: none
 permissions:
   contents: read
@@ -89,6 +89,18 @@ jobs:
           sudo mkdir "$group"
           trap 'sudo rmdir "$group"' EXIT
           python tests/linux_memory_pressure.py --out runs/stage1/pressure --plugin build/linux/endstone_optimizer.so --group "$group"
+      - name: Compare default and immediate allocator purging
+        if: inputs.benchmark == 'purge-tuning' && runner.os == 'Linux'
+        run: |
+          python -m pip install endstone==0.11.18
+          for trial in default-1 immediate-1 immediate-2 default-2; do
+            if [[ "$trial" == immediate-* ]]; then
+              export MIMALLOC_PURGE_DELAY=0
+            else
+              unset MIMALLOC_PURGE_DELAY
+            fi
+            python benchmarks/tools/startup.py --out "runs/stage1/$trial" --plugin build/linux/endstone_optimizer.so --variants stock --packs 10 --repeats 1 --cpu-count 2 --soak-minutes 3 --memory-control
+          done
       - name: Attribute startup file operations
         if: inputs.benchmark == 'startup-io' && runner.os == 'Linux'
         shell: bash

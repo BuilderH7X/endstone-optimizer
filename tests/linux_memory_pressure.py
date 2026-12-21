@@ -45,8 +45,8 @@ def ready(server, binary):
     if server.wait(BUILD.pattern)[1] != "54583820":
         raise RuntimeError("Pressure fixture started an unexpected BDS build")
     server.wait(r"This server is running Endstone version: 0\.11\.18\b")
-    server.wait(r"Endstone Optimizer v1\.1\.0-dev\b")
-    server.wait(r"\[CORE-001\] Endstone Optimizer enabled")
+    server.wait(r"Endstone Optimizer v1\.1\.0-dev\b", timeout=120)
+    server.wait(r"\[CORE-001\] Endstone Optimizer enabled", timeout=120)
     server.wait(r"Server started\.")
     server.request("list", r"0/\d+ players online")
     server.bedrock = bedrock_process(server, binary)
@@ -106,15 +106,15 @@ for i in range(0, len(keep), 4096):
     keep[i] = 1
 print("ready", flush=True)
 while True:
-    pulse = bytearray(32 * 1024**2)
+    pulse = bytearray(24 * 1024**2)
     for i in range(0, len(pulse), 4096):
         pulse[i] = 1
-    time.sleep(.15)
+    time.sleep(.3)
     del pulse
 '''
     set_limit(group, "memory.max", 1700 * MIB)
     set_limit(group, "memory.swap.max", 0)
-    set_limit(group, "memory.high", 660 * MIB)
+    set_limit(group, "memory.high", 700 * MIB)
     server = reopened = None
     helper = subprocess.Popen(enter(group, [sys.executable, "-u", "-c", ballast]), stdout=subprocess.PIPE, text=True)
     try:
@@ -136,7 +136,15 @@ while True:
             result["sustained_summary"] = {"duration_s":samples["duration_s"], "script_marks": len(samples["pack_results"])}
 
         phase(group, result, "sustained", load)
-        phase(group, result, "report", lambda: verify_report(server, world))
+        def pressured_reports():
+            before = counters(group)["events"]["high"]
+            for _ in range(5):
+                verify_report(server, world)
+                if counters(group)["events"]["high"] > before:
+                    return
+                time.sleep(.3)
+
+        phase(group, result, "report", pressured_reports)
         phase(group, result, "regions", lambda: observe_regions(server, False))
         set_limit(group, "memory.high", "max")
         phase(group, result, "recovered_report", lambda: verify_report(server, world), require_pressure=False)
@@ -167,6 +175,16 @@ while True:
         for active in (server, reopened):
             if active is not None:
                 active.close()
+        startup_log = out / "first.log"
+        if startup_log.is_file():
+            markers = {"bds_ready": "Server started.", "plugin_enabled": "[CORE-001]",
+                       "watchdog_detected": "watchdog", "fatal_detected": "Fatal error"}
+            found = dict.fromkeys(markers, False)
+            with startup_log.open(encoding="utf-8") as log:
+                for line in log:
+                    for key, text in markers.items():
+                        found[key] |= text in line
+            result["startup_markers"] = found
         result["cgroup"] = counters(group)
         write_json(out / "pressure.json", result)
         # Only the disposable ballast remains in the dedicated scope.

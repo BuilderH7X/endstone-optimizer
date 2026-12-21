@@ -577,6 +577,8 @@ def main():
                   "platform": platform.platform(), "machine": platform.machine(),
                   "logical_cpus": os.cpu_count(), "affinity": cpus, "max_threads": args.max_threads,
                   "schema_version": 1, "file_cache": "uncontrolled", "seed": 4310926, "bds_only": args.bds_only}
+    if args.memory_control:
+        provenance["mimalloc_purge_delay_ms"] = os.getenv("MIMALLOC_PURGE_DELAY")
     write_json(output / "environment.json", provenance)
     trials = []
     cache_probe = args.cache_probe.resolve(strict=True) if args.cache_probe else None
