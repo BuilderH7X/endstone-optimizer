@@ -275,7 +275,7 @@ def measure_report_cost(server, folder):
 
 def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, region_world=None,
            legacy_pregen=False, sustained_seconds=0, scripts=(), workers=None, trace_file_io=False,
-           report_cost=False):
+           report_cost=False, transport_probe=None):
     env = os.environ.copy()
     env.pop("EO_STARTUP_TRACE", None)
     trace_plugin = optimizer_version == "1.1.0-dev" and mode != "off"
@@ -355,6 +355,21 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
             ready_resources["applied_affinity"] = applied
         server.request("list", r"\b0/\d+ players online\b")
         console_ready = time.monotonic() - started
+        transport_observation = None
+        if transport_probe:
+            log_line = server.wait(r"Contents of server\.properties: (\{.*\})")[1]
+            settings = json.loads(log_line)
+            if (settings.get("transport") != transport_probe or settings.get("server-ip") != "127.0.0.1"
+                    or any(settings.get(key) not in ("true", True) for key in ("online-mode", "allow-list"))):
+                raise RuntimeError("BDS did not confirm the isolated transport and authentication settings")
+            port = int(settings["server-port"])
+            sockets = [row for row in server.bedrock.net_connections(kind="inet")
+                       if row.laddr and row.laddr.port == port]
+            transport_observation = {"protocol": transport_probe, "online_mode": True,
+                                     "allowlist_enabled": True, "connected_clients": 0,
+                                     "observed_server_port_sockets": len(sockets),
+                                     "observed_loopback_only": all(s.laddr.ip in ("127.0.0.1", "::1") for s in sockets)
+                                     if sockets else None}
         status = server.request("status", r"Current TPS: ([\d.]+).*? MSPT: ([\d.]+)ms")
         regions = None if region_world is None else observe_regions(server, region_world == "reopened")
         legacy = time_legacy_pregeneration(server, folder) if legacy_pregen else None
@@ -389,7 +404,7 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
             "player_ready_s": None, "samples": list(samples), "dropped_samples": dropped_samples,
             "tps": float(status[1]), "mspt": float(status[2]), "region_probe": regions,
             "legacy_pregeneration": legacy, "sustained": sustained, "file_io": file_io,
-            "report_cost": reports, **shutdown}
+            "report_cost": reports, "transport_probe": transport_observation, **shutdown}
 
 
 def aggregate(trials):
@@ -426,6 +441,7 @@ def main():
     parser.add_argument("--trace-file-io", action="store_true")
     parser.add_argument("--cache-probe", type=Path, help="Compare cold and explicitly prewarmed BDS executable pages")
     parser.add_argument("--report-cost", action="store_true")
+    parser.add_argument("--transport-probe", choices=["raknet", "nethernet"])
     args = parser.parse_args()
     if importlib.metadata.version("endstone") != args.endstone:
         parser.error(f"Install the pinned Endstone {args.endstone} runtime")
@@ -479,6 +495,11 @@ def main():
                     write_json(config_path, config)
                 with (folder / "server.properties").open("a", encoding="utf-8") as properties_file:
                     properties_file.write("server-ip=127.0.0.1\n")
+                if args.transport_probe:
+                    path = folder / "server.properties"
+                    properties = path.read_text(encoding="utf-8")
+                    path.write_text(properties.replace("transport=raknet\n", f"transport={args.transport_probe}\n", 1),
+                                    encoding="utf-8")
                 packs = add_workload(folder, count, entity_stress=bool(args.sustained_seconds))
                 scripts = [pack for pack in packs if pack["kind"] == "script"]
                 mode = "off" if variant == "stock" else variant
@@ -505,7 +526,8 @@ def main():
                                     cpus, bds, args.endstone, world if args.region_probe else None,
                                     args.legacy_pregen and world == "fresh",
                                     args.sustained_seconds if world == "fresh" else 0, scripts,
-                                    args.max_threads, args.trace_file_io, args.report_cost and world == "fresh")
+                                    args.max_threads, args.trace_file_io, args.report_cost and world == "fresh",
+                                    args.transport_probe)
                     report.update(repeat=repeat + 1, packs=count, variant=variant, world=world, cache_mode=cache_mode, **cache,
                                   pack_digests=[(pack["kind"], pack["sha256"]) for pack in packs])
                     trials.append(report)
