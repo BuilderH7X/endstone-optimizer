@@ -144,6 +144,8 @@ std::string_view name(Support state) {
 
 Support runtime_support(std::string_view endstone, std::string_view bedrock, std::string_view api, bool windows_x64) {
     if (endstone.empty() || bedrock.empty() || api.empty()) return Support::Unknown;
+    if (endstone == "0.11.18" && (bedrock == "26.71" || bedrock == "1.26.71") && api == "0.11")
+        return Support::Experimental;
     if (endstone != "0.11.17" || (bedrock != "26.70" && bedrock != "1.26.70") || api != "0.11")
         return Support::Unsupported;
     return windows_x64 ? Support::Supported : Support::Partial;

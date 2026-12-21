@@ -190,6 +190,8 @@ int main() try {
     check(runtime_support("0.11.17", "26.70", "0.11", true) == Support::Supported, "Windows baseline");
     check(runtime_support("0.11.17", "1.26.70", "0.11", false) == Support::Partial, "Linux candidate");
     check(runtime_support("0.11.17", "26.700", "0.11", true) == Support::Unsupported, "Exact comparison");
+    check(runtime_support("0.11.18", "1.26.71", "0.11", true) == Support::Experimental, "Stage 1 pairing");
+    check(runtime_support("0.11.18", "1.26.70", "0.11", true) == Support::Unsupported, "Cross-pair rejection");
     check(runtime_support("", "26.65", "0.11", true) == Support::Unknown, "Missing version");
     check(std::size(modules) == 6, "Module count");
     for (const auto &module : modules)

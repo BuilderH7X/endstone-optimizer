@@ -8,12 +8,23 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_LINKER_TYPE LLD)
 
 include(FetchContent)
+set(OPTIMIZER_ENDSTONE_SDK "0.11.17" CACHE STRING "Pinned Endstone SDK for this build")
+set_property(CACHE OPTIMIZER_ENDSTONE_SDK PROPERTY STRINGS 0.11.17 0.11.18)
+if(OPTIMIZER_ENDSTONE_SDK STREQUAL "0.11.18")
+    set(endstone_revision d90d27a2add4991c5fd24c6440bf80f3bedc92e5)
+    set(optimizer_build_version 1.1.0-dev)
+elseif(OPTIMIZER_ENDSTONE_SDK STREQUAL "0.11.17")
+    set(endstone_revision 8504e04d2660d616a33fbe0730419e357f27d840)
+    set(optimizer_build_version ${PROJECT_VERSION})
+else()
+    message(FATAL_ERROR "Unsupported Endstone SDK: ${OPTIMIZER_ENDSTONE_SDK}")
+endif()
 FetchContent_Declare(expected-lite
     GIT_REPOSITORY https://github.com/martinmoene/expected-lite.git
     GIT_TAG 182165b584dad130afaf4bcd25b8629799baea38)
 FetchContent_Declare(endstone
     GIT_REPOSITORY https://github.com/EndstoneMC/endstone.git
-    GIT_TAG 8504e04d2660d616a33fbe0730419e357f27d840
+    GIT_TAG ${endstone_revision}
     GIT_SUBMODULES "")
 FetchContent_Declare(json
     GIT_REPOSITORY https://github.com/nlohmann/json.git
@@ -37,7 +48,8 @@ endif()
 
 endstone_add_plugin(optimizer src/Plugin.cpp src/Pregeneration.cpp)
 target_link_libraries(optimizer PRIVATE optimizer_core)
-target_compile_definitions(optimizer PRIVATE OPTIMIZER_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(optimizer PRIVATE OPTIMIZER_VERSION="${optimizer_build_version}"
+    OPTIMIZER_ENDSTONE_SDK="${OPTIMIZER_ENDSTONE_SDK}")
 
 add_executable(optimizer-tools src/ToolsMain.cpp src/PackTools.cpp)
 target_link_libraries(optimizer-tools PRIVATE optimizer_core)

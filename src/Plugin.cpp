@@ -11,6 +11,7 @@
 #include <endstone/scheduler/task.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <deque>
 #include <format>
 #include <unordered_map>
@@ -45,14 +46,28 @@ std::string display(Number n) { return n ? std::format("{:.3f}", *n) : "unavaila
 
 class Optimizer : public endstone::Plugin {
 public:
-    void onLoad() override { load_config(); }
+    void onLoad() override {
+        const auto *profile = std::getenv("EO_STARTUP_TRACE");
+        startup_trace_ = profile != nullptr && std::string_view(profile) == "1";
+        const auto start = startup_trace_ ? Clock::now() : Clock::time_point{};
+        if (startup_trace_) getLogger().info("EO_STARTUP v1 plugin_load_begin");
+        load_config();
+        if (startup_trace_) getLogger().info("EO_STARTUP v1 plugin_load_end {:.0f}", elapsed_us(start));
+    }
 
     void onEnable() override {
+        const auto start = startup_trace_ ? Clock::now() : Clock::time_point{};
+        if (startup_trace_) getLogger().info("EO_STARTUP v1 plugin_enable_begin");
         auto &server = getServer();
         endstone_ = server.getVersion();
         bedrock_ = server.getMinecraftVersion();
         api_ = getDescription().getAPIVersion();
         support_ = runtime_support(endstone_, bedrock_, api_, windows_x64);
+        if (endstone_ != OPTIMIZER_ENDSTONE_SDK) {
+            support_ = Support::Unsupported;
+            getLogger().warning("[COMPATIBILITY-003] Built for Endstone {}; loaded by {}; startup sampling disabled",
+                                OPTIMIZER_ENDSTONE_SDK, endstone_);
+        }
         try {
             topology_ = cpu_topology();
         } catch (const std::exception &) {
@@ -73,6 +88,7 @@ public:
             getLogger().error("[TELEMETRY-005] Scheduler initialization failed");
         }
         getLogger().info("[CORE-001] Endstone Optimizer enabled");
+        if (startup_trace_) getLogger().info("EO_STARTUP v1 plugin_enable_end {:.0f}", elapsed_us(start));
         getLogger().info("========================================");
     }
 
@@ -490,7 +506,7 @@ private:
     void configure_sampler(const Config &config) {
         History next(config.capacity);
         std::shared_ptr<endstone::Task> replacement;
-        if (config.enabled && config.telemetry)
+        if (endstone_ == OPTIMIZER_ENDSTONE_SDK && config.enabled && config.telemetry)
             replacement = getServer().getScheduler().runTaskTimer(*this, [this] { sample(); },
                                                                   config.interval, config.interval);
         if (pregeneration_task_) pregeneration_task_->cancel();
@@ -629,6 +645,7 @@ private:
     Config config_;
     nlohmann::json topology_;
     Support support_ = Support::Unknown;
+    bool startup_trace_ = false;
     std::string endstone_, bedrock_, api_;
     Clock::time_point started_{};
     std::int64_t stamp_{};
