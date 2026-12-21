@@ -18,6 +18,10 @@ namespace eo {
 using Clock = std::chrono::steady_clock;
 using Number = std::optional<double>;
 
+inline constexpr bool valid_profile(std::string_view profile) {
+    return profile == "safe" || profile == "balanced" || profile == "performance" || profile == "extreme";
+}
+
 struct Config {
     std::string profile = "safe";
     bool adaptive = false;

@@ -174,7 +174,9 @@ public:
             if (action == "status") {
                 send("Endstone Optimizer v" OPTIMIZER_VERSION);
                 send(compatibility());
-                const auto label = config_.profile == "safe" ? "Safe" : config_.profile == "balanced" ? "Balanced" : "Extreme";
+                const auto label = config_.profile == "safe" ? "Safe" :
+                                   config_.profile == "balanced" ? "Balanced" :
+                                   config_.profile == "performance" ? "Performance" : "Extreme";
                 send(std::format("{} profile | active modules 0 | telemetry {} | benchmark {} | diagnostics {}",
                                  label, task_ ? "active" : "disabled", benchmark_status(),
                                  config_.diagnostics ? "enabled" : "disabled"));
@@ -366,6 +368,19 @@ private:
         result["evidence"] = {{"schema_version", 1}, {"measurement_category", "sampled_runtime_monitoring"},
                               {"runtime_build_id", nullptr}, {"stock_engine_workers_observed", nullptr}};
         result["entity_snapshots_overwritten"] = entity_history_dropped_;
+        result["acceleration"] = {
+            {"schema_version", 1}, {"active_profile", config_.profile},
+            {"fastboot", {{"state", "research_only"}, {"runtime_startup_ms", nullptr}}},
+            {"multicore", {{"state", "research_only"}, {"optimizer_workers", 0}}},
+            {"world_preparation", pregeneration_.status()},
+            {"ram_chunk_cache", {{"state", "unsupported"}, {"resident_chunks", nullptr},
+                                  {"memory_bytes", nullptr}, {"evictions", nullptr}}},
+            {"network", {{"state", "research_only"}}},
+            {"diagnostic_budget", {{"enabled", config_.adaptive},
+                                   {"entity_observation_suspended", task_ && config_.entity_observation &&
+                                                                    config_.adaptive && budget_.throttled()},
+                                   {"skipped_entity_scans", skipped_scans_}}},
+        };
         return result;
     }
 

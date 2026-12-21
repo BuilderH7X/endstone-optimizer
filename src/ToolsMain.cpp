@@ -119,7 +119,7 @@ int run(const std::vector<fs::path> &args) {
         return 0;
     }
 #endif
-    std::cerr << "Usage: optimizer-tools inspect PACK_DIR [PROFILE_REPORT] | tune safe|balanced|extreme SERVER_PROPERTIES\n"
+    std::cerr << "Usage: optimizer-tools inspect PACK_DIR [PROFILE_REPORT] | tune safe|balanced|performance|extreme SERVER_PROPERTIES\n"
                  "       optimizer-tools review SERVER_PROPERTIES PLAN_JSON NEW_OUTPUT_DIR\n"
                  "       optimizer-tools compare BASELINE_REPORT CURRENT_REPORT\n"
                  "       optimizer-tools inspect-dependencies PACK_DIR [PACK_DIR ...]\n"

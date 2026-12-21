@@ -250,6 +250,30 @@ def sustain(server, seconds, scripts):
                 server.request("tickingarea remove eo_sustain_spawn", "Removed ticking area")
 
 
+def soak(server, minutes, scripts, progress_file):
+    start = time.monotonic()
+    target = minutes * 60
+    segments = []
+    while time.monotonic() - start < target:
+        remaining = target - (time.monotonic() - start)
+        if remaining < 15:
+            time.sleep(remaining)
+            break
+        segment_started = time.monotonic() - start
+        segment = sustain(server, min(300, math.ceil(remaining)), scripts)
+        segment["started_s"] = segment_started
+        segment["history_samples"] = int(server.request("eo stats", r"History samples (\d+)")[1])
+        segments.append(segment)
+        elapsed = time.monotonic() - start
+        write_json(progress_file, {"target_s": target, "elapsed_s": elapsed, "segments": segments})
+        print(f"Soak checkpoint: {elapsed:.1f}/{target} s, history {segment['history_samples']}", flush=True)
+        if segment["samples"][-1]["safety_stop"]:
+            raise RuntimeError(f"Soak safety stop: {segment['samples'][-1]['safety_stop']}")
+    result = {"target_s": target, "elapsed_s": time.monotonic() - start, "segments": segments}
+    write_json(progress_file, result)
+    return result
+
+
 def measure_report_cost(server, folder):
     received = []
     for target in (32, 512, 1024):
@@ -266,6 +290,10 @@ def measure_report_cost(server, folder):
         identifier = server.request("eo report", r"Report queued: (history-[\d-]+)")[1]
         server.wait(rf"Report ready: {identifier}\b", checkpoint, timeout=60)
         report = json.loads((folder / "plugins/optimizer/reports" / identifier / "report.json").read_text())
+        acceleration = report["optimization"]["acceleration"]
+        if (acceleration["schema_version"] != 1 or acceleration["active_profile"] != "safe"
+                or acceleration["ram_chunk_cache"]["resident_chunks"] is not None):
+            raise RuntimeError("The report acceleration capability contract is invalid")
         received.append({"rows": len(report["samples"]), "snapshot_us": report["report_snapshot_us"],
                          "caller_prepare_us": report["report_caller_prepare_us"],
                          "export_observed_s": time.monotonic() - started,
@@ -275,7 +303,7 @@ def measure_report_cost(server, folder):
 
 def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, region_world=None,
            legacy_pregen=False, sustained_seconds=0, scripts=(), workers=None, trace_file_io=False,
-           report_cost=False, transport_probe=None):
+           report_cost=False, transport_probe=None, soak_minutes=0, soak_progress=None):
     env = os.environ.copy()
     env.pop("EO_STARTUP_TRACE", None)
     trace_plugin = optimizer_version == "1.1.0-dev" and mode != "off"
@@ -374,6 +402,7 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
         regions = None if region_world is None else observe_regions(server, region_world == "reopened")
         legacy = time_legacy_pregeneration(server, folder) if legacy_pregen else None
         sustained = sustain(server, sustained_seconds, scripts) if sustained_seconds else None
+        soak_result = soak(server, soak_minutes, scripts, soak_progress) if soak_minutes else None
         reports = measure_report_cost(server, folder) if report_cost else None
     finally:
         done.set()
@@ -404,6 +433,7 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
             "player_ready_s": None, "samples": list(samples), "dropped_samples": dropped_samples,
             "tps": float(status[1]), "mspt": float(status[2]), "region_probe": regions,
             "legacy_pregeneration": legacy, "sustained": sustained, "file_io": file_io,
+            "soak": {"elapsed_s": soak_result["elapsed_s"], "target_s": soak_result["target_s"]} if soak_result else None,
             "report_cost": reports, "transport_probe": transport_observation, **shutdown}
 
 
@@ -442,6 +472,7 @@ def main():
     parser.add_argument("--cache-probe", type=Path, help="Compare cold and explicitly prewarmed BDS executable pages")
     parser.add_argument("--report-cost", action="store_true")
     parser.add_argument("--transport-probe", choices=["raknet", "nethernet"])
+    parser.add_argument("--soak-minutes", type=int, choices=[15, 240])
     args = parser.parse_args()
     if importlib.metadata.version("endstone") != args.endstone:
         parser.error(f"Install the pinned Endstone {args.endstone} runtime")
@@ -457,6 +488,10 @@ def main():
         parser.error("Cache experiments require Linux, the stock variant and no syscall trace")
     if args.report_cost and (args.variants != ["off"] or args.endstone != "0.11.18"):
         parser.error("Live report timing requires the development plugin with startup profiling off")
+    if args.soak_minutes and (args.endstone != "0.11.18" or args.variants != ["off"] or args.packs != [10]
+                              or args.repeats != 1 or args.sustained_seconds or args.report_cost
+                              or args.cache_probe or args.trace_file_io or args.transport_probe):
+        parser.error("Soak requires one 0.11.18 trial, variant off and 10 packs")
     bds, archive_hashes = RUNTIMES[args.endstone]
     archive_hash = archive_hashes[os.name]
     cpus = None
@@ -488,6 +523,11 @@ def main():
                                        world_template=None, packs=0, duration=30, extended=False,
                                        incidents=False, monitoring_off=False, bds_max_threads=args.max_threads)
                 stage(opts, folder, "B" if variant == "stock" else "D", {}, args.port, binary.name)
+                if args.soak_minutes:
+                    config_path = folder / "plugins/optimizer/config.json"
+                    config = json.loads(config_path.read_text())
+                    config["telemetry"].update(sample_interval_ticks=20, history_capacity=3600)
+                    write_json(config_path, config)
                 if args.report_cost:
                     config_path = folder / "plugins/optimizer/config.json"
                     config = json.loads(config_path.read_text())
@@ -500,7 +540,7 @@ def main():
                     properties = path.read_text(encoding="utf-8")
                     path.write_text(properties.replace("transport=raknet\n", f"transport={args.transport_probe}\n", 1),
                                     encoding="utf-8")
-                packs = add_workload(folder, count, entity_stress=bool(args.sustained_seconds))
+                packs = add_workload(folder, count, entity_stress=bool(args.sustained_seconds or args.soak_minutes))
                 scripts = [pack for pack in packs if pack["kind"] == "script"]
                 mode = "off" if variant == "stock" else variant
                 optimizer_version = None if variant == "stock" else ("1.0.0" if args.endstone == "0.11.17" else "1.1.0-dev")
@@ -527,7 +567,8 @@ def main():
                                     args.legacy_pregen and world == "fresh",
                                     args.sustained_seconds if world == "fresh" else 0, scripts,
                                     args.max_threads, args.trace_file_io, args.report_cost and world == "fresh",
-                                    args.transport_probe)
+                                    args.transport_probe, args.soak_minutes if world == "fresh" else 0,
+                                    output / "soak-progress.json")
                     report.update(repeat=repeat + 1, packs=count, variant=variant, world=world, cache_mode=cache_mode, **cache,
                                   pack_digests=[(pack["kind"], pack["sha256"]) for pack in packs])
                     trials.append(report)

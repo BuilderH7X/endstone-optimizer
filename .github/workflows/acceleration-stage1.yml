@@ -6,7 +6,7 @@ on:
     inputs:
       benchmark:
         type: choice
-        options: [none, smoke, matrix, affinity, stable, chunks, legacy-chunks, sustained, startup-io, startup-cache, report-concurrency, history-snapshot, transport]
+        options: [none, smoke, matrix, affinity, stable, chunks, legacy-chunks, sustained, startup-io, startup-cache, report-concurrency, history-snapshot, transport, soak15, soak240]
         default: none
 permissions:
   contents: read
@@ -23,7 +23,7 @@ jobs:
             platform: linux
             library: endstone_optimizer.so
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 65
+    timeout-minutes: ${{ inputs.benchmark == 'soak240' && 280 || 65 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -73,6 +73,14 @@ jobs:
           "build/${{ matrix.platform }}/optimizer-history-snapshot" | tee runs/stage1/history/history-snapshot.jsonl
           python -m pip install endstone==0.11.18
           python benchmarks/tools/startup.py --out runs/stage1/report-runtime --plugin "$PLUGIN" --variants off --repeats 1 --report-cost
+      - name: Measure continuous mixed-load stability and reopen the world
+        if: runner.os == 'Linux' && (inputs.benchmark == 'soak15' || inputs.benchmark == 'soak240')
+        shell: bash
+        env:
+          BENCHMARK: ${{ inputs.benchmark }}
+        run: |
+          python -m pip install endstone==0.11.18
+          python benchmarks/tools/startup.py --out runs/stage1/soak --plugin build/linux/endstone_optimizer.so --variants off --repeats 1 --packs 10 --soak-minutes "${BENCHMARK#soak}"
       - name: Attribute startup file operations
         if: inputs.benchmark == 'startup-io' && runner.os == 'Linux'
         shell: bash
@@ -172,4 +180,5 @@ jobs:
             runs/stage1/*/summary.csv
             runs/stage1/*/report-concurrency.jsonl
             runs/stage1/*/history-snapshot.jsonl
+            runs/stage1/*/soak-progress.json
           if-no-files-found: ignore

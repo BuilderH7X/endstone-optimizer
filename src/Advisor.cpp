@@ -82,8 +82,7 @@ Properties performance_properties(std::string_view text) {
 }
 
 json tuning_plan(const Properties &properties, const json &topology, std::string_view profile) {
-    if (profile != "safe" && profile != "balanced" && profile != "extreme")
-        throw std::runtime_error("Expected safe, balanced or extreme");
+    if (!valid_profile(profile)) throw std::runtime_error("Expected safe, balanced, performance or extreme");
     auto changes = json::array();
     const auto add = [&changes](const char *name, int from, int to, const char *workload,
                                 const char *reason, const char *tradeoff) {
@@ -106,6 +105,8 @@ json tuning_plan(const Properties &properties, const json &topology, std::string
             add("tick-distance", tick->second, 4, "simulation-bound worlds",
                 "Fewer chunks will receive simulation ticks around players.",
                 "Farms, mobs, and interactions outside the smaller radius can change.");
+    }
+    if (profile == "performance" || profile == "extreme") {
         const auto view = properties.find("view-distance");
         if (view != properties.end() && view->second > 16)
             add("view-distance", view->second, 16, "exploration and chunk delivery",

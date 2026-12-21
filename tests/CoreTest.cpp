@@ -49,6 +49,8 @@ int main() try {
     check(Config::parse(legacy).interval == 18 && !Config::parse(legacy).extended_resources, "Version 1 migration");
     auto phase2 = doc;
     phase2["schema_version"] = 2;
+    phase2["general"]["profile"] = "performance";
+    check(Config::parse(phase2).profile == "performance", "Profile accepted without a configuration schema bump");
     phase2["entity_analysis"]["enabled"] = true;
     check(!Config::parse(phase2).entity_observation, "Version 2 retains opt-out");
     auto entity_config = doc;
@@ -146,6 +148,11 @@ int main() try {
           "# keep this\r\nmax-threads = 0\r\nunknown-option=keep\r\ntick-distance=4\n", "Offline property preservation");
     rejects([&] { reviewed_properties("max-threads=4\ntick-distance=8\n", plan); });
     rejects([&] { performance_properties("max-threads=2\nmax-threads=4\n"); });
+    const auto exploratory = performance_properties("view-distance=22\ntick-distance=8\n");
+    const auto performance = tuning_plan(exploratory, {}, "performance");
+    check(performance.at("recommendations").size() == 1 &&
+          performance.at("recommendations").at(0).at("property") == "view-distance",
+          "Performance review preserves simulation distance");
     check(performance_advice({}, 10, 20, 1000, {})["state"] == "stale_or_unavailable", "Missing advice evidence");
 
     std::vector<Sample> rising;

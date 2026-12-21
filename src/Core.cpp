@@ -80,8 +80,7 @@ Config Config::parse(const json &root) {
     c.enabled = value(general, "enabled", c.enabled);
     c.debug = value(general, "debug", c.debug);
     c.profile = value(general, "profile", c.profile);
-    if (c.profile != "safe" && c.profile != "balanced" && c.profile != "extreme")
-        throw std::runtime_error("Expected safe, balanced or extreme profile");
+    if (!valid_profile(c.profile)) throw std::runtime_error("Expected safe, balanced, performance or extreme profile");
     c.adaptive = value(section(root, "adaptive"), "enabled", false);
     c.telemetry = value(telemetry, "enabled", c.telemetry);
     c.interval = value(telemetry, "sample_interval_ticks", c.interval);
