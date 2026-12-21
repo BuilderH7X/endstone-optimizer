@@ -188,20 +188,27 @@ def observe_regions(server, reopened):
             success = rf"Successfully found the block at {x},64,{z}\."
             wrong = rf"The block at {x},64,{z} is .*?\(expected: .*?\)"
             block_pattern = success + "|" + wrong + "|Cannot test for block outside of the world"
-            until = accepted + 30
-            while time.monotonic() < until:
-                answer = server.request(f"testforblock {x} 64 {z} glass", block_pattern, timeout=5)[0]
-                if re.search(success, answer) or re.search(wrong, answer):
-                    break
-                time.sleep(.2)
-            else:
-                raise RuntimeError("Ticking area center remained unreadable")
+            def read_marker(place=False):
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline:
+                    if place:
+                        # The disposable area can still be loading after its first readable tick.
+                        server.send(f"setblock {x} 64 {z} minecraft:glass")
+                    answer = server.request(f"testforblock {x} 64 {z} glass", block_pattern, timeout=5)[0]
+                    if re.search(success, answer):
+                        return True
+                    if not place and re.search(wrong, answer):
+                        return False
+                    time.sleep(.2)
+                action = "write and verify the marker" if place else "read the chunk center"
+                raise RuntimeError(f"Could not {action} at {x},64,{z} before the fixture deadline")
+
+            saved_marker = read_marker()
             readable = time.monotonic()
-            if reopened and not re.search(success, answer):
+            if reopened and not saved_marker:
                 raise RuntimeError("A saved test block did not survive world reopening")
             if not reopened:
-                server.send(f"setblock {x} 64 {z} minecraft:glass")
-                server.request(f"testforblock {x} 64 {z} glass", success)
+                read_marker(place=True)
             ladder.append({"active_ticking_areas": index, "request_accepted_s": accepted - started,
                            "center_readable_s": readable - started, **resources()})
     finally:
