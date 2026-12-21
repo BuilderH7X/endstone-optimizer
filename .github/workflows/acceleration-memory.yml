@@ -4,7 +4,7 @@ on:
     inputs:
       target:
         type: choice
-        options: [paired, standalone, allocator]
+        options: [paired, standalone, allocator, glibc]
         default: paired
       minutes:
         type: choice
@@ -34,10 +34,11 @@ jobs:
               "paired": ("stock", "off", "light", "detailed"),
               "standalone": ("stock",),
               "allocator": ("stock", "light"),
+              "glibc": ("stock",),
           }[target]
           repeats = (1,) if target == "allocator" else (1, 2)
           rows = [(mode, 10, n) for mode in modes for n in repeats]
-          supplemental = {"paired": ("stock", "light"), "standalone": ("stock",), "allocator": ()}
+          supplemental = {"paired": ("stock", "light"), "standalone": ("stock",), "allocator": (), "glibc": ()}
           rows += [(mode, packs, 1) for mode in supplemental[target] for packs in (0, 25)]
           cells = [{"mode": mode, "packs": packs, "replicate": n} for mode, packs, n in rows]
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
@@ -90,6 +91,7 @@ jobs:
           python -m pip install endstone==0.11.18 psutil==7.2.2
           extra=()
           if [[ "$TARGET" == standalone ]]; then extra=(--bds-only); fi
+          if [[ "$TARGET" == glibc ]]; then export LD_PRELOAD=libc.so.6; fi
           if [[ "$TARGET" == allocator ]]; then extra=(--allocator-probe build/linux/endstone_allocator_sdk_probe.so); fi
           python benchmarks/tools/startup.py --out runs/memory --plugin build/linux/endstone_optimizer.so --variants "$MODE" --packs "$PACKS" --repeats 1 --cpu-count 2 --soak-minutes "$MINUTES_REQUESTED" --memory-control "${extra[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

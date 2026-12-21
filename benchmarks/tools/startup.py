@@ -271,11 +271,13 @@ def linux_memory(process):
         raise RuntimeError("The Linux memory fixture did not obtain the required smaps fields")
 
     mappings = {}
+    mimalloc_mapped = False
     for line in (root / "smaps").read_text().splitlines():
         header = re.match(r"^[0-9a-f]+-[0-9a-f]+\s+", line)
         if header:
             fields = line.split(maxsplit=5)
             path = fields[5] if len(fields) == 6 else ""
+            mimalloc_mapped |= Path(path).name.startswith("libmimalloc.so")
             group = ("brk_heap" if path == "[heap]" else "anonymous" if not path or path.startswith("[anon:")
                      else "file" if path.startswith("/") else "other")
             totals = mappings.setdefault(group, {"count": 0, "rss_bytes": 0, "anonymous_bytes": 0})
@@ -284,7 +286,7 @@ def linux_memory(process):
             totals["rss_bytes"] += int(line.split()[1]) * 1024
         elif line.startswith("Anonymous:"):
             totals["anonymous_bytes"] += int(line.split()[1]) * 1024
-    return {"rollup_bytes": rollup, "mapping_totals": mappings}
+    return {"rollup_bytes": rollup, "mapping_totals": mappings, "mimalloc_mapped": mimalloc_mapped}
 
 
 def allocator_sample(server):
@@ -584,6 +586,7 @@ def main():
                   "schema_version": 1, "file_cache": "uncontrolled", "seed": 4310926, "bds_only": args.bds_only}
     if args.memory_control:
         provenance["mimalloc_purge_delay_ms"] = os.getenv("MIMALLOC_PURGE_DELAY")
+        provenance["glibc_requested"] = os.getenv("LD_PRELOAD") == "libc.so.6"
     write_json(output / "environment.json", provenance)
     trials = []
     cache_probe = args.cache_probe.resolve(strict=True) if args.cache_probe else None
