@@ -472,6 +472,7 @@ def main():
     parser.add_argument("--cache-probe", type=Path, help="Compare cold and explicitly prewarmed BDS executable pages")
     parser.add_argument("--report-cost", action="store_true")
     parser.add_argument("--transport-probe", choices=["raknet", "nethernet"])
+    parser.add_argument("--package-config", type=Path)
     parser.add_argument("--soak-minutes", type=int, choices=[15, 240])
     args = parser.parse_args()
     if importlib.metadata.version("endstone") != args.endstone:
@@ -523,6 +524,8 @@ def main():
                                        world_template=None, packs=0, duration=30, extended=False,
                                        incidents=False, monitoring_off=False, bds_max_threads=args.max_threads)
                 stage(opts, folder, "B" if variant == "stock" else "D", {}, args.port, binary.name)
+                if args.package_config and variant != "stock":
+                    shutil.copyfile(args.package_config, folder / "plugins/optimizer/config.json")
                 if args.soak_minutes:
                     config_path = folder / "plugins/optimizer/config.json"
                     config = json.loads(config_path.read_text())

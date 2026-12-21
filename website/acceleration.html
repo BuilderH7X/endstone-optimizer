@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Owner-review preview of the Endstone Optimizer Acceleration Update.">
+  <meta name="theme-color" content="#110c1c">
+  <title>Acceleration Update · Endstone Optimizer</title>
+  <link rel="icon" href="assets/favicon.ico" sizes="any">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="header">
+    <nav class="shell nav" aria-label="Main navigation">
+      <a class="brand" href="#main"><img src="assets/icon-64.png" alt="" width="36" height="36"><span>Endstone <strong>Optimizer</strong></span></a>
+      <div class="nav-links"><a href="#tools">Tools</a><a href="#evidence">Evidence</a><a href="#setup">Install</a></div>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="shell hero" aria-labelledby="title">
+      <div class="hero-content">
+        <p class="eyebrow">v1.1.0 owner-review preview</p>
+        <h1 id="title">Acceleration <em>Update</em></h1>
+        <p class="intro">Audit add-on dependencies, plan chunk coordinates and review native Bedrock performance with measured report costs.</p>
+        <div class="actions"><a class="button button-primary" href="#evidence">See the measurements</a><a class="button button-secondary" href="#setup">Compatible runtimes</a></div>
+        <div class="runtime">
+          <div><span>ENDSTONE</span><strong>0.11.18</strong></div>
+          <div><span>BEDROCK</span><strong>1.26.71.1</strong></div>
+          <div><span>PLATFORMS</span><strong>Windows · Linux x64</strong></div>
+        </div>
+      </div>
+      <figure class="hero-art">
+        <div class="art-frame"><img src="assets/icon.webp" alt="An End Stone cube with a speedometer and checklist" width="1024" height="1024" fetchpriority="high"></div>
+        <figcaption>Artwork by BuilderH7X</figcaption>
+      </figure>
+    </section>
+    <section id="tools" class="section shell">
+      <h2>Tools and profiles</h2>
+      <div class="evidence-grid">
+        <article class="card"><h3>Add-on audit</h3><p>Run <code>optimizer-tools inspect-dependencies PACK_DIR</code> with the pack directories you want to audit. Review UUID duplicates, missing dependencies and version differences.</p></article>
+        <article class="card"><h3>Chunk planning</h3><p>Run <code>optimizer-tools plan-chunks 0 0 radius 8 circle</code> to preview chunk coordinates. In-engine generation, recovery and non-ticking RAM retention are unavailable in this preview.</p></article>
+        <article class="card"><h3>Review-based tuning</h3><p>Safe is the default. Balanced may suggest a worker cap comparison. Performance adds view-distance suggestions. Extreme can also suggest simulation-distance changes. Apply reviewed properties manually.</p></article>
+        <article class="card"><h3>Live telemetry</h3><p>Read sampled MSPT, TPS and resource metrics. History reports record the time spent preparing an export on the server thread.</p></article>
+      </div>
+    </section>
+    <section id="evidence" class="section shell">
+      <h2>Measured performance</h2>
+      <div class="evidence-grid">
+        <article class="card"><h3>History copy</h3><p>At 36,000 rows, median wrapped-copy time fell from 1,218 to 1,028 µs on Windows and from 690 to 684 µs on Linux. The 3,600-row Linux case rose from 35.8 to 38.3 µs. Each result uses 51 repetitions.</p></article>
+        <article class="card"><h3>FastBoot research</h3><p>In an independent Linux repeat with 50 added packs, median fresh startup rose from 2.251 to 2.313 seconds after executable prewarm. FastBoot remains a benchmark experiment.</p></article>
+        <article class="card"><h3>Multicore research</h3><p>A separate worker cut Linux calculation time at 36,000 rows from 1,138 to 896 µs. At 256 rows it rose from 27 to 47 µs. The preview adds zero engine workers.</p></article>
+        <article class="card"><h3>Network and RAM retention</h3><p>RakNet and NetherNet reached headless readiness with authentication and allowlisting enabled. Client gameplay checks are open. Endstone exposes chunk observation. A non-ticking retention contract is unavailable.</p></article>
+      </div>
+    </section>
+    <section id="setup" class="section shell install">
+      <div><h2>Install on a disposable server</h2>
+        <ol class="steps">
+          <li>Verify the package against SHA256SUMS and extract it.</li>
+          <li>Stop the test server and back up its world and configuration.</li>
+          <li>Copy the matching plugin into <code>plugins/</code>. Keep <code>optimizer-tools</code> separate.</li>
+          <li>Start the pinned runtime and check <code>eo version</code>, <code>eo status</code> and <code>eo report</code>.</li>
+        </ol>
+      </div>
+      <article class="card reference"><h3>Runtime builds</h3><dl>
+        <dt>Windows x64</dt><dd>BDS 54583804</dd>
+        <dt>Linux x86-64 · Ubuntu 24.04</dt><dd>BDS 54583820</dd>
+        <dt>Stable release</dt><dd>v1.0.0 remains on Endstone 0.11.17.</dd>
+      </dl></article>
+    </section>
+  </main>
+  <footer class="shell footer"><p>Endstone Optimizer · Apache License 2.0</p></footer>
+</body>
+</html>

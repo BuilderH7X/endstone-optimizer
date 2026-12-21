@@ -6,7 +6,7 @@ on:
     inputs:
       benchmark:
         type: choice
-        options: [none, smoke, matrix, affinity, stable, chunks, legacy-chunks, sustained, startup-io, startup-cache, report-concurrency, history-snapshot, transport, soak15, soak240]
+        options: [none, smoke, matrix, affinity, stable, chunks, legacy-chunks, sustained, startup-io, startup-cache, report-concurrency, history-snapshot, transport, soak15, soak240, candidate]
         default: none
 permissions:
   contents: read
@@ -107,7 +107,7 @@ jobs:
             python benchmarks/tools/startup.py --out "runs/stage1/$protocol" --plugin "$PLUGIN" --variants stock off --repeats 2 --transport-probe "$protocol"
           done
       - name: ASan and UBSan
-        if: runner.os == 'Linux' && (github.event_name == 'push' || inputs.benchmark == 'smoke')
+        if: runner.os == 'Linux' && (github.event_name == 'push' || (inputs.benchmark == 'smoke' || inputs.benchmark == 'candidate'))
         run: |
           cmake --preset linux-clang -B build/sanitized -DOPTIMIZER_ENDSTONE_SDK=0.11.18 -DCMAKE_CXX_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer' -DCMAKE_EXE_LINKER_FLAGS='-fsanitize=address,undefined'
           cmake --build build/sanitized --target optimizer_tests --parallel
@@ -169,6 +169,59 @@ jobs:
           else
             python benchmarks/tools/startup.py --out runs/stage1/stable --plugin "$plugin" --endstone 0.11.17 --packs 0 10 25 50 --variants stock off
           fi
+      - name: Build and validate the unpacked Acceleration preview
+        if: inputs.benchmark == 'candidate'
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          LIBRARY: ${{ matrix.library }}
+        run: |
+          build="build/$PLATFORM"
+          if [[ "$PLATFORM" == windows ]]; then
+            target=windows-x64
+            tool=optimizer-tools.exe
+            bds_build=54583804
+          else
+            target=linux-x86-64
+            tool=optimizer-tools
+            bds_build=54583820
+          fi
+          dist=runs/preview-dist
+          out=runs/preview
+          extracted=runs/preview-unpacked
+          bundle="endstone-optimizer-v1.1.0-preview-endstone0.11.18-$target.zip"
+          mkdir -p "$dist" "$out"
+          cp "$build/$LIBRARY" "$build/$tool" LICENSE THIRD-PARTY-NOTICES.txt branding/icon-256.png "$dist/"
+          cp "$build/_deps/endstone-src/LICENSE" "$dist/ENDSTONE-LICENSE.txt"
+          cp "$build/_deps/json-src/LICENSE.MIT" "$dist/JSON-LICENSE.txt"
+          cp "$build/_deps/expected-lite-src/LICENSE.txt" "$dist/EXPECTED-LITE-LICENSE.txt"
+          cp config/config.json "$dist/config.example.json"
+          cp docs/acceleration-install.md "$dist/INSTALL.md"
+          cp docs/acceleration-preview.md "$dist/RELEASE-NOTES.md"
+          cp docs/v1.1.0-development-progress.md "$dist/BENCHMARKS.md"
+          python -c 'import json,sys; print(json.dumps(dict(zip(("commit","endstone","bds","bds_build","platform","plugin_version"),sys.argv[1:],strict=True)),indent=2))' "$GITHUB_SHA" 0.11.18 1.26.71.1 "$bds_build" "$target" 1.1.0-dev > "$dist/BUILD.json"
+          python tests/release_package.py "$target" "$out/$bundle" --candidate --from-dist "$dist"
+          python tests/release_package.py "$target" "$out/$bundle" --candidate --extract "$extracted" > "$out/SHA256SUMS"
+          python tests/test_tools.py "$extracted/$tool"
+          python -m pip install endstone==0.11.18
+          python benchmarks/tools/startup.py --out runs/stage1/package --plugin "$extracted/$LIBRARY" --package-config "$extracted/config.example.json" --packs 0 10 --variants off --repeats 1 --region-probe
+          python -c 'import json,sys; from pathlib import Path; builds = {str(t["build"]) for t in json.loads(Path("runs/stage1/package/trials.json").read_text())}; sys.exit(None if builds == {sys.argv[1]} else f"Unexpected BDS builds: {builds}")' "$bds_build"
+          python benchmarks/tools/startup.py --out runs/stage1/package-reports --plugin "$extracted/$LIBRARY" --variants off --repeats 1 --report-cost
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: inputs.benchmark == 'candidate'
+        with:
+          name: acceleration-preview-${{ matrix.platform }}
+          path: runs/preview/
+          if-no-files-found: error
+      - name: Assemble the private website preview
+        if: inputs.benchmark == 'candidate' && runner.os == 'Linux'
+        run: bash website/build.sh runs/preview-site acceleration
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: inputs.benchmark == 'candidate' && runner.os == 'Linux'
+        with:
+          name: acceleration-preview-site
+          path: runs/preview-site/
+          if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && (github.event_name == 'push' || (inputs.benchmark != '' && inputs.benchmark != 'none'))
         with:
