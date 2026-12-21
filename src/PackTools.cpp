@@ -4,6 +4,7 @@
 #include <array>
 #include <cctype>
 #include <fstream>
+#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -298,6 +299,91 @@ json inspect_pack(const fs::path &pack) {
             {"compatibility_notes", std::move(compatibility)},
             {"entity_definition_files", entity_definitions}, {"source_findings", findings}, {"limitations", limitations},
             {"profile_evidence", nullptr}};
+}
+
+json inspect_pack_dependencies(const std::vector<fs::path> &packs) {
+    if (packs.empty() || packs.size() > 200) throw std::runtime_error("Select between 1 and 200 pack directories");
+    const auto uuid = [](const json &value) {
+        auto text = value.get<std::string>();
+        if (text.size() != 36) throw std::runtime_error("Invalid manifest UUID");
+        for (std::size_t index = 0; index < text.size(); ++index) {
+            const auto ch = static_cast<unsigned char>(text[index]);
+            const bool separator = index == 8 || index == 13 || index == 18 || index == 23;
+            if (separator ? ch != '-' : !std::isxdigit(ch)) throw std::runtime_error("Invalid manifest UUID");
+            text[index] = static_cast<char>(std::tolower(ch));
+        }
+        return text;
+    };
+    const auto version = [](const json &value) {
+        if (!value.is_array() || value.size() != 3 ||
+            !std::ranges::all_of(value, [](const auto &part) {
+                return part.is_number_integer() && part >= 0 && part <= 2147483647;
+            }))
+            throw std::runtime_error("Expected a three-part numeric manifest version");
+        return value;
+    };
+    struct Pack {
+        std::string id;
+        json version;
+        json dependencies;
+    };
+    std::vector<Pack> manifests;
+    std::map<std::string, std::vector<std::size_t>> providers;
+    for (const auto &folder : packs) {
+        const auto path = folder / "manifest.json";
+        if (linked(folder) || !fs::is_directory(folder) || linked(path) || !fs::is_regular_file(path))
+            throw std::runtime_error("Expected an ordinary pack manifest");
+        const auto manifest = json::parse(read_bounded(path, 1024 * 1024));
+        if (manifest.at("format_version") != 2) throw std::runtime_error("Expected a version 2 manifest");
+        const auto &header = manifest.at("header");
+        auto dependencies = manifest.value("dependencies", json::array());
+        if (!dependencies.is_array() || dependencies.size() > 256)
+            throw std::runtime_error("Expected at most 256 manifest dependencies");
+        auto id = uuid(header.at("uuid"));
+        providers[id].push_back(manifests.size());
+        manifests.push_back({std::move(id), version(header.at("version")), std::move(dependencies)});
+    }
+    json findings = json::array(), modules = json::array();
+    std::vector<std::vector<std::size_t>> dependents(manifests.size());
+    std::vector<std::size_t> remaining(manifests.size());
+    for (const auto &[id, matches] : providers)
+        if (matches.size() > 1) findings.push_back({{"uuid", id}, {"issue", "duplicate_uuid"}});
+    for (std::size_t index = 0; index < manifests.size(); ++index) {
+        const auto &pack = manifests[index];
+        for (const auto &dependency : pack.dependencies) {
+            if (dependency.contains("module_name")) {
+                modules.push_back({{"pack_uuid", pack.id}, {"requirement", dependency}});
+                continue;
+            }
+            const auto id = uuid(dependency.at("uuid"));
+            const auto required = version(dependency.at("version"));
+            const auto found = providers.find(id);
+            if (found == providers.end() || found->second.size() != 1) {
+                findings.push_back({{"pack_uuid", pack.id}, {"dependency_uuid", id},
+                                    {"issue", found == providers.end() ? "missing_dependency" : "ambiguous_dependency"}});
+                continue;
+            }
+            const auto target = found->second.front();
+            if (manifests[target].version != required) {
+                findings.push_back({{"pack_uuid", pack.id}, {"dependency_uuid", id}, {"required", required},
+                                    {"declared", manifests[target].version}, {"issue", "declared_version_differs"}});
+                continue;
+            }
+            dependents[target].push_back(index);
+            ++remaining[index];
+        }
+    }
+    std::vector<std::size_t> ready;
+    for (std::size_t index = 0; index < remaining.size(); ++index)
+        if (remaining[index] == 0) ready.push_back(index);
+    for (std::size_t next = 0; next < ready.size(); ++next)
+        for (auto dependent : dependents[ready[next]])
+            if (--remaining[dependent] == 0) ready.push_back(dependent);
+    for (std::size_t index = 0; index < remaining.size(); ++index)
+        if (remaining[index] != 0)
+            findings.push_back({{"pack_uuid", manifests[index].id}, {"issue", "cycle_or_depends_on_cycle"}});
+    return {{"schema_version", 1}, {"packs", manifests.size()}, {"findings", std::move(findings)},
+            {"external_module_requirements", std::move(modules)}};
 }
 
 #ifdef _WIN32

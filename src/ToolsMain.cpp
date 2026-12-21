@@ -86,6 +86,11 @@ int run(const std::vector<fs::path> &args) {
         std::cout << compare_reports(args[2], args[3]).dump(2) << '\n';
         return 0;
     }
+    if (args.size() >= 3 && args[1] == "inspect-dependencies") {
+        const std::vector<fs::path> selected(args.begin() + 2, args.end());
+        std::cout << eo::inspect_pack_dependencies(selected).dump(2) << '\n';
+        return 0;
+    }
 #ifdef _WIN32
     if (args.size() == 5 && args[1] == "optimize-packs") {
         const auto report = eo::optimize_packs(args[2], args[3], args[4]);
@@ -99,7 +104,8 @@ int run(const std::vector<fs::path> &args) {
 #endif
     std::cerr << "Usage: optimizer-tools inspect PACK_DIR [PROFILE_REPORT] | tune safe|balanced|extreme SERVER_PROPERTIES\n"
                  "       optimizer-tools review SERVER_PROPERTIES PLAN_JSON NEW_OUTPUT_DIR\n"
-                 "       optimizer-tools compare BASELINE_REPORT CURRENT_REPORT\n";
+                 "       optimizer-tools compare BASELINE_REPORT CURRENT_REPORT\n"
+                 "       optimizer-tools inspect-dependencies PACK_DIR [PACK_DIR ...]\n";
 #ifdef _WIN32
     std::cerr << "       optimizer-tools optimize-packs PINNED_BDS_EXE PACKS_DIR NEW_WORKSPACE\n";
 #endif

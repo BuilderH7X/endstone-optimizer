@@ -33,6 +33,35 @@ serverWorld.getDimension("overworld");
     assert first["sites_in_file"] == 2 and first["line"] == 5
     assert len(result["profile_evidence"]) == 1 and result["profile_evidence"][0]["samples"] == 5
 
+    def manifest(index, dependencies=(), version=(1, 0, 0)):
+        folder = root / f"chain-{index}"
+        folder.mkdir(exist_ok=True)
+        (folder / "manifest.json").write_text(json.dumps({
+            "format_version": 2,
+            "header": {"uuid": pack_uuid(index), "version": version},
+            "dependencies": [{"uuid": pack_uuid(parent), "version": [1, 0, 0]} for parent in dependencies],
+        }))
+        return folder
+
+    def pack_uuid(index):
+        return f"00000000-0000-4000-8000-{index:012x}"
+
+    command = [exe, "inspect-dependencies", manifest(0)]
+    for index in range(1, 50):
+        command.append(manifest(index, [index - 1]))
+    assert json.loads(subprocess.check_output(command))["findings"] == []
+    manifest(0, version=(2, 0, 0))
+    issue = json.loads(subprocess.check_output(command))["findings"]
+    assert len(issue) == 1 and issue[0]["issue"] == "declared_version_differs"
+    manifest(0, [49])
+    assert len(json.loads(subprocess.check_output(command))["findings"]) == 50
+    duplicate = json.loads(subprocess.check_output([*command, command[-1]]))["findings"]
+    assert any(item["issue"] == "duplicate_uuid" for item in duplicate)
+    missing = json.loads(subprocess.check_output([exe, "inspect-dependencies", command[-1]]))["findings"]
+    assert missing[0]["issue"] == "missing_dependency"
+    (command[-1] / "manifest.json").write_text("invalid")
+    assert subprocess.run(command, capture_output=True).returncode != 0
+
     properties = root / "server.properties"
     raw = b"# original\r\nmax-threads = 2\r\ntick-distance=8\nunknown=preserved\n"
     properties.write_bytes(raw)
