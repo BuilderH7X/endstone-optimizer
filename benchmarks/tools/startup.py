@@ -26,6 +26,7 @@ from zipfile import ZipFile
 import psutil
 
 from packs import NAMESPACE, generate
+from startup_io import summarize
 from run import (Server, bedrock_process, measure, pack_events, sha256, stage,
                  wait_for_spawn_fixture, write_json)
 
@@ -249,7 +250,7 @@ def sustain(server, seconds, scripts):
 
 
 def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, region_world=None,
-           legacy_pregen=False, sustained_seconds=0, scripts=(), workers=None):
+           legacy_pregen=False, sustained_seconds=0, scripts=(), workers=None, trace_file_io=False):
     env = os.environ.copy()
     env.pop("EO_STARTUP_TRACE", None)
     trace_plugin = optimizer_version == "1.1.0-dev" and mode != "off"
@@ -263,17 +264,27 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
             command[2:4] = [str(Path(__file__).with_name("affinity_launch.py")), mask]
         else:
             command[:0] = ["taskset", "-c", mask]
+    trace_prefix = folder / (log.stem + "-io")
+    if trace_file_io:
+        command[:0] = ["strace", "-ff", "-qq", "-ttt", "-T", "-yy", "-s", "256", "-o", str(trace_prefix),
+                       "-e", "trace=openat,openat2,newfstatat,statx,getdents64"]
+    clock_bounds = {}
     events, samples = {}, deque(maxlen=4096)
     dropped_samples = 0
     done = threading.Event()
     def observe(line, elapsed):
         observation(line, elapsed, events, mode != "off")
+        if trace_file_io:
+            for marker in ("bds_start_banner", "server_ready_reported"):
+                if marker not in clock_bounds and MARKERS[marker].search(line):
+                    clock_bounds[marker] = time.time()
         if re.search(r"(Installing server v|Updating server from v|Download complete\. Verifying integrity)", line):
             events.setdefault("launcher_provisioning", {"elapsed_s": elapsed})
         if workers is not None and "Contents of server.properties:" in line:
             if match := re.search(r'"max-threads"\s*:\s*"?(\d+)"?', line):
                 events["bds_reported_worker_limit"] = {"elapsed_s": elapsed, "value": int(match[1])}
 
+    launch_epoch = time.time()
     server = Server(command, folder, log, env, observe)
     started = server.launch_time
     launcher_created_s = time.monotonic() - started
@@ -341,11 +352,17 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
         raise RuntimeError("BDS did not confirm the requested max-threads setting")
     if not (folder / "worlds/eo-bench/db/CURRENT").is_file():
         raise RuntimeError("The server did not retain a world database")
+    file_io = None
+    if trace_file_io:
+        file_io = summarize(sorted(folder.glob(trace_prefix.name + ".*")), launch_epoch,
+                            clock_bounds.get("bds_start_banner"), clock_bounds["server_ready_reported"])
+        if not file_io["groups"]:
+            raise RuntimeError("The file trace contained no recognized startup calls")
     return {"build": build, "profile": mode, "events": events, "ready_resources": ready_resources,
             "launcher_created_s": launcher_created_s, "console_ready_s": console_ready,
             "player_ready_s": None, "samples": list(samples), "dropped_samples": dropped_samples,
             "tps": float(status[1]), "mspt": float(status[2]), "region_probe": regions,
-            "legacy_pregeneration": legacy, "sustained": sustained, **shutdown}
+            "legacy_pregeneration": legacy, "sustained": sustained, "file_io": file_io, **shutdown}
 
 
 def aggregate(trials):
@@ -378,6 +395,7 @@ def main():
     parser.add_argument("--region-probe", action="store_true")
     parser.add_argument("--legacy-pregen", action="store_true")
     parser.add_argument("--sustained-seconds", type=int, default=0)
+    parser.add_argument("--trace-file-io", action="store_true")
     args = parser.parse_args()
     if importlib.metadata.version("endstone") != args.endstone:
         parser.error(f"Install the pinned Endstone {args.endstone} runtime")
@@ -387,6 +405,8 @@ def main():
         parser.error("Legacy pregeneration requires the stable pairing, zero packs and variant off")
     if not 0 <= args.sustained_seconds <= 300:
         parser.error("Sustained trials have a 300 second limit")
+    if args.trace_file_io and (sys.platform != "linux" or not shutil.which("strace")):
+        parser.error("File tracing requires Linux and strace")
     bds, archive_hashes = RUNTIMES[args.endstone]
     archive_hash = archive_hashes[os.name]
     cpus = None
@@ -425,7 +445,7 @@ def main():
                                     cpus, bds, args.endstone, world if args.region_probe else None,
                                     args.legacy_pregen and world == "fresh",
                                     args.sustained_seconds if world == "fresh" else 0, scripts,
-                                    args.max_threads)
+                                    args.max_threads, args.trace_file_io)
                     report.update(repeat=repeat + 1, packs=count, variant=variant, world=world,
                                   pack_digests=[(pack["kind"], pack["sha256"]) for pack in packs])
                     trials.append(report)

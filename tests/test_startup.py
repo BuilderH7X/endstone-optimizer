@@ -8,9 +8,23 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks/tools"))
 from startup import add_workload, aggregate, observation
+from startup_io import summarize
 
 
 class StartupTests(unittest.TestCase):
+    def test_file_trace_is_bounded_to_startup_and_exports_only_aggregates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "trace"
+            path.write_text('10.10 openat(AT_FDCWD</fixture>, "resource_packs/private/manifest.json", O_RDONLY) = 3 <0.000020>\n'
+                            '10.60 openat(AT_FDCWD</fixture>, "resource_packs/private/manifest.json", O_RDONLY) = 3 <0.000040>\n'
+                            '10.70 newfstatat(AT_FDCWD</fixture>, "worlds/missing", 0, 0) = -1 ENOENT <0.000003>\n'
+                            '11.20 openat(AT_FDCWD, "/outside", O_RDONLY) = 3 <0.000050>\n')
+            report = summarize([path], 10, 10.5, 11)
+        self.assertEqual(report["repeated_successful_opens"], 1)
+        self.assertEqual(sum(group["calls"] for group in report["groups"]), 3)
+        self.assertEqual(sum(group["failed"] for group in report["groups"]), 1)
+        self.assertNotIn("private", json.dumps(report))
+
     def test_only_observed_milestones_are_recorded(self):
         events = {}
         observation("EO_STARTUP v1 plugin_load_end 42", .5, events, True)
