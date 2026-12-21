@@ -103,4 +103,3 @@ jobs:
             runs/memory/trials.json
             runs/memory/soak-progress.json
           if-no-files-found: warn
-

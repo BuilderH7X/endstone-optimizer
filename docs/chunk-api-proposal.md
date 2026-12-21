@@ -21,4 +21,3 @@ The open upstream change proposes asynchronous lookup, load with optional genera
 - Test repeated access near and far from active players, watchdog and tick behavior, world and dimension teardown, and pressure recovery. Use committed-world readback and actor tick counters to validate the guarantee.
 
 Optimizer can adopt these capabilities through a future supported SDK upgrade. Its persisted planner output and native ABI remain independent of these proposed interfaces.
-
