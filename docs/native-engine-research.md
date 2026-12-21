@@ -101,4 +101,11 @@ The recovered native profiling matrix shows rising tick cost in the mixed pack w
 
 The [development progress report](v1.1.0-development-progress.md) records the authenticated Windows RakNet preview test, Linux memory-pressure recovery and the earlier allocator controls. They predate the source experiments in this checkpoint. The four-hour memory observations still have incomplete allocation provenance. The [public v1.0.0 release](https://github.com/BuilderH7X/endstone-optimizer/releases/tag/v1.0.0) remains stable.
 
+## 2026-12-22 True On-CPU Profiling & Hook Audit Update
+
+- Built native C++20 hardware-TSC-gated sampler [`benchmarks/tools/oncpu_sampler.cpp`](../benchmarks/tools/oncpu_sampler.cpp) and large-profile parser [`benchmarks/tools/parse_cpuprofile.py`](../benchmarks/tools/parse_cpuprofile.py).
+- Matched `mixed25`, `mixed50`, and `world-chunk-cycle` runs skipped **99.0%–99.5%** of idle polls with `0` suspend failures and `0` zero-frame walks, separating `MC_SERVER` (`99.5%–99.8%` CPU on script-mixed) from BDS worker threads (`97.8%` non-wait CPU on chunk cycling). See [native profiling ledger](native-profiling-ledger.md#true-on-cpu-windows-profiling-2026-12-22-matched-controls).
+- Stock `0.11.18` already ships `CircuitSceneGraph::update`, `MainChunkSource::getRandomChunk`, `LevelChunk::tickImpl`, `NetworkChunkPublisher::sendQueuedChunks`, and `Streaming Pool` wake threshold `0.0F`. `endstone_runtime.dll` is `< 0.20%` of active leaf samples.
+- **No production optimization patch was selected**: top repeating native frames sit in stripped proprietary `bedrock_server.exe` RVAs (`62.6%–88.3%` leaf unresolved), and neither `windows.h` nor `linux.h` binds chunk load-origin or save-completion symbols.
+
 **CONTINUE DEVELOPMENT — ACCELERATION GATES OPEN.**

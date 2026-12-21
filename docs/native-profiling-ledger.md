@@ -44,3 +44,43 @@ The raw local Windows captures were reprocessed without rerunning the matrix. In
 The existing startup pilot placed the script module entry shortly after the pack-stack log, with the world-load callback after server readiness. The remaining pre-readiness interval still combines world, registry and chunk work. Separate those spans before proposing a startup optimization. [Timed startup evidence](chunk-persistence.md#fastboot-boundary-check)
 
 The production patch gate is an attributed engine cost and a sound ownership and invalidation contract. The chunk origin and durable-save gates still need supported generation and storage completion events. Upstream PR 527 supplies loading and area ownership concepts, with no demonstrated origin or durable-save fence on the pinned runtime. RAM retention remains gated on a bounded non-ticking lease. [Upstream proposal](https://github.com/EndstoneMC/endstone/pull/527) · [Required API contract](chunk-api-proposal.md)
+
+## True on-CPU Windows profiling (2026-12-22, matched controls)
+
+To separate active CPU computation from parked threads and `GetThreadTimes` 15.625 ms quantum artifacts, we added a native C++20 Win32 external sampler ([`benchmarks/tools/oncpu_sampler.cpp`](../benchmarks/tools/oncpu_sampler.cpp)) gated by hardware TSC `QueryThreadCycleTime` (minimum delta 250,000 cycles), cached thread handles, brief thread suspension strictly for active threads, and post-resume `DbgHelp` symbolization emitting exact `module+0xRVA` when proprietary BDS symbols are absent. We paired it with [`benchmarks/tools/parse_cpuprofile.py`](../benchmarks/tools/parse_cpuprofile.py) to parse official BDS `.cpuprofile` exports exceeding 500,000 samples. All runs used stock Endstone `0.11.18`, BDS `1.26.71.1` build `54583804`, `--bds-max-threads 2`, loopback networking, 6 s warmup, and 30 1-second status samples (`n=30`).
+
+### Matched control vs. profiler overhead (`n=30` samples per trial)
+
+| Workload | Variant | Median MSPT | Mean MSPT | P95 / P99 MSPT | CPU (% of 1 core) | Peak RSS (MiB) | Overhead vs. Control |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Mixed, 25 packs | Control (OFF) | `8.050` | `8.152` | `10.020 / 11.930` | `17.29%` | `737.8` | baseline |
+| Mixed, 25 packs | On-CPU sampler | `9.920` | `9.385` | `11.560 / 11.850` | `11.09%` | `740.0` | `+1.870 ms` median (`+23.2%`), self CPU `3,000 ms` |
+| Mixed, 25 packs | BDS Script profiler | `9.310` | `9.520` | `12.570 / 14.500` | `19.64%` | `767.1` | `+1.260 ms` median (`+15.7%`) |
+| Mixed, 50 packs | Control (OFF) | `14.645` | `15.358` | `19.340 / 23.080` | `32.29%` | `1011.6` | baseline |
+| Mixed, 50 packs | On-CPU sampler | `17.575` | `17.109` | `20.950 / 22.680` | `27.29%` | `1016.0` | `+2.930 ms` median (`+20.0%`), self CPU `4,875 ms` |
+| Mixed, 50 packs | BDS Script profiler | `16.470` | `17.285` | `21.950 / 28.610` | `35.78%` | `1075.6` | `+1.825 ms` median (`+12.5%`) |
+| Chunk cycling (0 packs) | Control (OFF) | `0.660` | `0.773` | `1.020 / 4.030` | `17.08%` | `467.2` | baseline |
+| Chunk cycling (0 packs) | On-CPU sampler | `0.560` | `0.658` | `1.620 / 1.790` | `18.49%` | `466.8` | `−0.100 ms` median, self CPU `3,547 ms` |
+
+### Thread attribution & idle-poll filtering (`0` suspend failures, `0` zero-frame walks)
+
+| Workload | Total polls | Idle skipped | On-CPU polls | `MC_SERVER` (non-wait / wait) | Workers (non-wait / wait) | Leaf unresolved % (`MC_SERVER` / Workers) |
+| --- | ---: | ---: | ---: | --- | --- | --- |
+| Mixed, 25 packs | `300,200` | `298,569` (`99.46%`) | `1,631` | `1,623` (`1,116 / 507`) | `8` (`4 / 4`) | `62.60%` / `0.00%` |
+| Mixed, 50 packs | `285,320` | `282,593` (`99.04%`) | `2,727` | `2,722` (`2,247 / 475`) | `5` (`0 / 5`) | `75.09%` / `0.00%` |
+| Chunk cycling | `306,188` | `304,217` (`99.36%`) | `1,971` | `563` (`31 / 532`) | `1,408` (`1,349 / 59`) | `4.97%` / `88.28%` |
+
+- **Main-thread vs. worker split**: On `mixed25`/`mixed50`, **`MC_SERVER` executes 99.5%–99.8% of sampled CPU**, while workers are nearly idle. On `world-chunk-cycle`, **worker threads execute 97.8% of non-wait CPU** (`1,349` vs. `31`).
+- **Endstone overhead**: `endstone_runtime.dll` accounted for only `1/1,623` (`0.06%`) leaf samples at 25 packs, `3/2,722` (`0.11%`) at 50 packs, and `4/1,971` (`0.20%`) during chunk cycling.
+- **Top unattributed proprietary RVAs (scaled ~2× from 25 to 50 packs; NO symbol names fabricated)**:
+  - `mixed25` / `mixed50` (`MC_SERVER`): `unknown+0x7ffeb7e7c055` (`42` / `78`), `bedrock_server.exe+0x36c36d5` (`40` / `67`), `bedrock_server.exe+0x5db76bf` (`23` / `41`), `ntdll.dll!RtlSizeHeap+0x2c2c` (`14` / `17`), `bedrock_server.exe+0x68d3204` (`25` at 50p), `bedrock_server.exe+0x5db52f4` (`16` at 50p).
+  - `world-chunk-cycle` (workers): `bedrock_server.exe+0x1b99579` (`78`), `ntdll.dll!NtCreateFile+0x14` (`31`), `unknown+0x7ffeb7e7c040/4a/55/66` (`20/20/17/11`), `bedrock_server.exe+0x3abd0d1` (`10`), `bedrock_server.exe+0x91f33b1` (`10`), `bedrock_server.exe+0x719597b` (`9`).
+
+### Official BDS `.cpuprofile` JS vs. Native Script API breakdown
+
+- **Mixed, 25 packs** (`33,278.6 ms` total): `54.66%` Native Script API / `45.34%` JS. Top exclusive entries: `World::getDimension` (`14,573.39 ms`, `43.79%`, `199,801` calls — contains an outlier stall/exception cost vs. 50 packs; `benchmarks/pack/script_api.js` intentionally throws via `world.getDimension("eobench_missing")` every 6th iteration), `JS exercise` (`14,104.24 ms`, `42.38%`), `Dimension::getEntities` (`779.57 ms`, `33,300`), `World::getDynamicProperty` (`454.13 ms`, `99,900`), `World::setDynamicProperty` (`421.30 ms`, `66,600`), `ItemStack::getComponent` (`388.10 ms`, `33,300`).
+- **Mixed, 50 packs** (`36,542.0 ms` total): `72.87%` JS / `27.13%` Native Script API. Top exclusive entries: `JS exercise` (`24,422.45 ms`, `66.83%`), `World::getDimension` (`2,700.07 ms`, `7.39%`, `438,601` calls = `6.16 µs/call`), `Dimension::getEntities` (`1,530.52 ms`, `4.19%`, `73,100` calls = `20.9 µs/call`), `World::getDynamicProperty` (`938.60 ms`, `219,300`), `World::setDynamicProperty` (`840.37 ms`, `146,200`), `ItemStack::getComponent` (`790.58 ms`, `73,100`).
+
+### Phase 2 conclusion (Gate A remains OPEN)
+
+Direct audit of Endstone `v0.11.18` (`d90d27a2add4991c5fd24c6440bf80f3bedc92e5`) confirmed stock `0.11.18` already includes `CircuitSceneGraph::update` dangling-reference pruning, `MainChunkSource::getRandomChunk` bucket-cursor autosave, `LevelChunk::tickImpl` random-tick prefetching, `NetworkChunkPublisher::sendQueuedChunks` rate-limiting, and `Streaming Pool` `min_backlog_duration_seconds_ = 0.0F`. Because `endstone_runtime.dll` accounts for `< 0.20%` of active leaf samples and the hottest repeating frames sit in stripped proprietary `bedrock_server.exe` RVAs (`62.6%–88.3%` leaf unresolved) and guest JS/Script API calls, no safe, independently verified BDS engine optimization patch can be justified without speculative binary hooking or benchmark-pack distortion. **Gate A remains OPEN.**
