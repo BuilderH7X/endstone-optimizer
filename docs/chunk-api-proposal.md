@@ -9,6 +9,7 @@ The open upstream change proposes asynchronous lookup, load with optional genera
 - Submit stable world and dimension identifiers, chunk coordinates and an explicit request to load existing terrain or generate missing terrain. Return an opaque request ID and reject unavailable dimensions, unsupported runtimes and exhausted quotas before scheduling.
 - Report queued, complete, cancelled and failed outcomes. Distinguish readable terrain from generation completion. Use the existing engine scheduler and keep live world handles on their documented owning thread.
 - Expose a separate durable-save fence. Complete it after the standard world storage path acknowledges the requested chunks and the relevant dependencies. Document the exact crash guarantee and the errors it can report.
+- Distinguish stored terrain, metadata-only finalization and deferred regeneration. On BDS 1.26.71.1, native save submission can leave a finalized-state record with no terrain payload. Repeated block samples after restart can also match with no stored per-chunk records. [Persistence control results](https://github.com/BuilderH7X/endstone-optimizer/blob/codex/v1.1.0-acceleration/docs/chunk-persistence.md)
 - Bound each caller's queued requests and in-flight work. Let normal player work take priority. Define cancellation, plugin-disable and world-close behavior, including when callbacks can still arrive.
 - Check deterministic coordinate bounds, saved marker reopening, cancellation while queued or in flight, and matching world identity before any job resumes.
 

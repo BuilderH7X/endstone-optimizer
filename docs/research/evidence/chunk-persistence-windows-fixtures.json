@@ -1,0 +1,2292 @@
+{
+  "persist-one-script": {
+    "baseline": {
+      "selected_columns": 0,
+      "coverage": {
+        "no_chunk_records": 1
+      },
+      "db_bytes": 1832,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.9015411000000313,
+        "exit_code": 0
+      }
+    },
+    "generate_metrics": {
+      "wall_s": 2.5095568999968236,
+      "area_wall_s": [
+        2.5094876999937696
+      ],
+      "cpu_s": 1.65625,
+      "sampled_mspt": [
+        1.27,
+        0.78,
+        0.61
+      ],
+      "median_mspt": 0.78,
+      "p95_mspt": 1.27,
+      "peak_rss_bytes": 468766720,
+      "ticket_completion_ticks": [
+        41
+      ],
+      "pending_engine_requests": null
+    },
+    "readable_s": 2.5095568999968236,
+    "generate": {
+      "selected_columns": 0,
+      "coverage": {
+        "no_chunk_records": 1
+      },
+      "db_bytes": 4021,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        },
+        "LevelChunkMetaDataDictionary": {
+          "size": 795,
+          "sha256": "e021a21a0b73d4f0dfccc966ba4a1631d3901703e8ba6c7842d0906749cfa400"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.9249661999929231,
+        "exit_code": 0
+      }
+    },
+    "reopen": {
+      "selected_columns": 0,
+      "coverage": {
+        "no_chunk_records": 1
+      },
+      "db_bytes": 4225,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        },
+        "LevelChunkMetaDataDictionary": {
+          "size": 795,
+          "sha256": "e021a21a0b73d4f0dfccc966ba4a1631d3901703e8ba6c7842d0906749cfa400"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.8897642000083579,
+        "exit_code": 0
+      }
+    },
+    "readback_metrics": {
+      "wall_s": 2.307379399993806,
+      "area_wall_s": [
+        2.307333300006576
+      ],
+      "cpu_s": 1.765625,
+      "sampled_mspt": [
+        1.21,
+        0.63,
+        1.49
+      ],
+      "median_mspt": 1.21,
+      "p95_mspt": 1.49,
+      "peak_rss_bytes": 469868544,
+      "ticket_completion_ticks": [
+        39
+      ],
+      "pending_engine_requests": null
+    },
+    "readback_shutdown": {
+      "graceful_shutdown": true,
+      "shutdown_s": 0.9553782000002684,
+      "exit_code": 0
+    },
+    "pinned_executable_sha256": "b291c6ad67f821e3fedef46a0b6f11a18c9168de7b4f321c7db8d69ad3680cd0",
+    "count": 1,
+    "spawn_blocks": [
+      -2048,
+      110,
+      -2048
+    ],
+    "platform": "win32",
+    "areas": 1,
+    "held_through_stop": false,
+    "settle_seconds": 0,
+    "native_save_results": {},
+    "endstone_runtime": "0.11.18",
+    "mark_fixture": false,
+    "restart_after_areas": null,
+    "new_selected_columns": 0,
+    "preserved_previous_columns": true,
+    "preserved_checkpoint_columns": true,
+    "reopen_exact_subchunks": true,
+    "halo_chunks": 0,
+    "server_generation_only": false,
+    "workers": 2,
+    "script_ticket": true,
+    "readable_coordinates": 1,
+    "finalized_state_2_coordinates": 0,
+    "matching_block_samples_after_restart": 1,
+    "reopened_without_regeneration": null,
+    "preserved_existing_control": null,
+    "coordinates": {
+      "-128,-128": {
+        "readable": true,
+        "baseline": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "first_block": "Air",
+        "live_sample": {
+          "loaded": true,
+          "blocks": [
+            "minecraft:bedrock",
+            "minecraft:deepslate",
+            "minecraft:deepslate",
+            "minecraft:air"
+          ]
+        },
+        "generate": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "reopen": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "after_restart_sample": {
+          "loaded": true,
+          "blocks": [
+            "minecraft:bedrock",
+            "minecraft:deepslate",
+            "minecraft:deepslate",
+            "minecraft:air"
+          ]
+        }
+      }
+    }
+  },
+  "persist-one-script-halo": {
+    "baseline": {
+      "selected_columns": 0,
+      "coverage": {
+        "no_chunk_records": 1
+      },
+      "db_bytes": 1832,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.9067975999932969,
+        "exit_code": 0
+      }
+    },
+    "generate_metrics": {
+      "wall_s": 3.6005216000048677,
+      "area_wall_s": [
+        3.600426199991489
+      ],
+      "cpu_s": 2.71875,
+      "sampled_mspt": [
+        1.36,
+        0.9,
+        1.87
+      ],
+      "median_mspt": 1.36,
+      "p95_mspt": 1.87,
+      "peak_rss_bytes": 483028992,
+      "ticket_completion_ticks": [
+        62
+      ],
+      "pending_engine_requests": null
+    },
+    "readable_s": 3.6005216000048677,
+    "generate": {
+      "selected_columns": 0,
+      "coverage": {
+        "no_chunk_records": 1
+      },
+      "db_bytes": 35815,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        },
+        "LevelChunkMetaDataDictionary": {
+          "size": 795,
+          "sha256": "e021a21a0b73d4f0dfccc966ba4a1631d3901703e8ba6c7842d0906749cfa400"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.9436323999980232,
+        "exit_code": 0
+      }
+    },
+    "reopen": {
+      "selected_columns": 0,
+      "coverage": {
+        "no_chunk_records": 1
+      },
+      "db_bytes": 10589,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        },
+        "LevelChunkMetaDataDictionary": {
+          "size": 795,
+          "sha256": "e021a21a0b73d4f0dfccc966ba4a1631d3901703e8ba6c7842d0906749cfa400"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.8657889000023715,
+        "exit_code": 0
+      }
+    },
+    "readback_metrics": {
+      "wall_s": 3.248268300012569,
+      "area_wall_s": [
+        3.2482200999947963
+      ],
+      "cpu_s": 2.65625,
+      "sampled_mspt": [
+        1.32,
+        0.96,
+        1.08
+      ],
+      "median_mspt": 1.08,
+      "p95_mspt": 1.32,
+      "peak_rss_bytes": 481480704,
+      "ticket_completion_ticks": [
+        57
+      ],
+      "pending_engine_requests": null
+    },
+    "readback_shutdown": {
+      "graceful_shutdown": true,
+      "shutdown_s": 0.8857251000008546,
+      "exit_code": 0
+    },
+    "pinned_executable_sha256": "b291c6ad67f821e3fedef46a0b6f11a18c9168de7b4f321c7db8d69ad3680cd0",
+    "count": 1,
+    "spawn_blocks": [
+      -2048,
+      110,
+      -2048
+    ],
+    "platform": "win32",
+    "areas": 1,
+    "held_through_stop": false,
+    "settle_seconds": 0,
+    "native_save_results": {},
+    "endstone_runtime": "0.11.18",
+    "mark_fixture": false,
+    "restart_after_areas": null,
+    "new_selected_columns": 0,
+    "preserved_previous_columns": true,
+    "preserved_checkpoint_columns": true,
+    "reopen_exact_subchunks": true,
+    "halo_chunks": 2,
+    "server_generation_only": false,
+    "workers": 2,
+    "script_ticket": true,
+    "readable_coordinates": 1,
+    "finalized_state_2_coordinates": 0,
+    "matching_block_samples_after_restart": 1,
+    "reopened_without_regeneration": null,
+    "preserved_existing_control": null,
+    "coordinates": {
+      "-128,-128": {
+        "readable": true,
+        "baseline": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "first_block": "Air",
+        "live_sample": {
+          "loaded": true,
+          "blocks": [
+            "minecraft:bedrock",
+            "minecraft:deepslate",
+            "minecraft:deepslate",
+            "minecraft:air"
+          ]
+        },
+        "generate": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "reopen": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "after_restart_sample": {
+          "loaded": true,
+          "blocks": [
+            "minecraft:bedrock",
+            "minecraft:deepslate",
+            "minecraft:deepslate",
+            "minecraft:air"
+          ]
+        }
+      }
+    }
+  },
+  "persist-one-vanilla": {
+    "baseline": {
+      "selected_columns": 0,
+      "coverage": {
+        "no_chunk_records": 1
+      },
+      "db_bytes": 1524,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.35575400000379886,
+        "exit_code": 0
+      }
+    },
+    "generate_metrics": {
+      "wall_s": 2.5121964999998454,
+      "area_wall_s": [
+        2.5121417999907862
+      ],
+      "cpu_s": 1.765625,
+      "sampled_mspt": [],
+      "median_mspt": null,
+      "p95_mspt": null,
+      "peak_rss_bytes": 412200960,
+      "ticket_completion_ticks": [
+        43
+      ],
+      "pending_engine_requests": null
+    },
+    "readable_s": 2.5121964999998454,
+    "generate": {
+      "selected_columns": 0,
+      "coverage": {
+        "no_chunk_records": 1
+      },
+      "db_bytes": 3572,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        },
+        "LevelChunkMetaDataDictionary": {
+          "size": 795,
+          "sha256": "e021a21a0b73d4f0dfccc966ba4a1631d3901703e8ba6c7842d0906749cfa400"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.39540939999278635,
+        "exit_code": 0
+      }
+    },
+    "reopen": {
+      "selected_columns": 0,
+      "coverage": {
+        "no_chunk_records": 1
+      },
+      "db_bytes": 3635,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        },
+        "LevelChunkMetaDataDictionary": {
+          "size": 795,
+          "sha256": "e021a21a0b73d4f0dfccc966ba4a1631d3901703e8ba6c7842d0906749cfa400"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.3951794000022346,
+        "exit_code": 0
+      }
+    },
+    "readback_metrics": {
+      "wall_s": 1.874562099998002,
+      "area_wall_s": [
+        1.874514100010856
+      ],
+      "cpu_s": 1.515625,
+      "sampled_mspt": [],
+      "median_mspt": null,
+      "p95_mspt": null,
+      "peak_rss_bytes": 411201536,
+      "ticket_completion_ticks": [
+        33
+      ],
+      "pending_engine_requests": null
+    },
+    "readback_shutdown": {
+      "graceful_shutdown": true,
+      "shutdown_s": 0.3575239000056172,
+      "exit_code": 0
+    },
+    "pinned_executable_sha256": "b291c6ad67f821e3fedef46a0b6f11a18c9168de7b4f321c7db8d69ad3680cd0",
+    "count": 1,
+    "spawn_blocks": [
+      -2048,
+      110,
+      -2048
+    ],
+    "platform": "win32",
+    "areas": 1,
+    "held_through_stop": false,
+    "settle_seconds": 0,
+    "native_save_results": {},
+    "endstone_runtime": null,
+    "mark_fixture": false,
+    "restart_after_areas": null,
+    "new_selected_columns": 0,
+    "preserved_previous_columns": true,
+    "preserved_checkpoint_columns": true,
+    "reopen_exact_subchunks": true,
+    "halo_chunks": 0,
+    "server_generation_only": false,
+    "workers": 2,
+    "script_ticket": true,
+    "standalone": true,
+    "readable_coordinates": 1,
+    "finalized_state_2_coordinates": 0,
+    "matching_block_samples_after_restart": 1,
+    "reopened_without_regeneration": null,
+    "preserved_existing_control": null,
+    "coordinates": {
+      "-128,-128": {
+        "readable": true,
+        "baseline": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "first_block": "Air",
+        "live_sample": {
+          "loaded": true,
+          "blocks": [
+            "minecraft:bedrock",
+            "minecraft:deepslate",
+            "minecraft:deepslate",
+            "minecraft:air"
+          ]
+        },
+        "generate": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "reopen": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "after_restart_sample": {
+          "loaded": true,
+          "blocks": [
+            "minecraft:bedrock",
+            "minecraft:deepslate",
+            "minecraft:deepslate",
+            "minecraft:air"
+          ]
+        }
+      }
+    }
+  },
+  "persist-one-script-existing": {
+    "baseline": {
+      "selected_columns": 0,
+      "coverage": {
+        "no_chunk_records": 1
+      },
+      "db_bytes": 29378,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        },
+        "LevelChunkMetaDataDictionary": {
+          "size": 795,
+          "sha256": "e021a21a0b73d4f0dfccc966ba4a1631d3901703e8ba6c7842d0906749cfa400"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 1.060755300000892,
+        "exit_code": 0
+      }
+    },
+    "generate_metrics": {
+      "wall_s": 20.30092500000319,
+      "area_wall_s": [
+        20.300876599998446
+      ],
+      "cpu_s": 2.109375,
+      "sampled_mspt": [
+        0.95,
+        0.65,
+        0.59
+      ],
+      "median_mspt": 0.65,
+      "p95_mspt": 0.95,
+      "peak_rss_bytes": 467759104,
+      "ticket_completion_ticks": [
+        38
+      ],
+      "pending_engine_requests": null
+    },
+    "readable_s": 20.30092500000319,
+    "generate": {
+      "selected_columns": 0,
+      "coverage": {
+        "no_chunk_records": 1
+      },
+      "db_bytes": 9003,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        },
+        "LevelChunkMetaDataDictionary": {
+          "size": 795,
+          "sha256": "e021a21a0b73d4f0dfccc966ba4a1631d3901703e8ba6c7842d0906749cfa400"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.8915218000038294,
+        "exit_code": 0
+      }
+    },
+    "reopen": {
+      "selected_columns": 0,
+      "coverage": {
+        "no_chunk_records": 1
+      },
+      "db_bytes": 9726,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        },
+        "LevelChunkMetaDataDictionary": {
+          "size": 795,
+          "sha256": "e021a21a0b73d4f0dfccc966ba4a1631d3901703e8ba6c7842d0906749cfa400"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.9153542999993078,
+        "exit_code": 0
+      }
+    },
+    "readback_metrics": {
+      "wall_s": 2.151100499992026,
+      "area_wall_s": [
+        2.1510459999990417
+      ],
+      "cpu_s": 1.765625,
+      "sampled_mspt": [
+        1.32,
+        0.94,
+        0.63
+      ],
+      "median_mspt": 0.94,
+      "p95_mspt": 1.32,
+      "peak_rss_bytes": 468668416,
+      "ticket_completion_ticks": [
+        36
+      ],
+      "pending_engine_requests": null
+    },
+    "readback_shutdown": {
+      "graceful_shutdown": true,
+      "shutdown_s": 0.9017526999959955,
+      "exit_code": 0
+    },
+    "pinned_executable_sha256": "b291c6ad67f821e3fedef46a0b6f11a18c9168de7b4f321c7db8d69ad3680cd0",
+    "count": 1,
+    "spawn_blocks": [
+      -2048,
+      110,
+      -2048
+    ],
+    "platform": "win32",
+    "areas": 1,
+    "held_through_stop": false,
+    "settle_seconds": 18,
+    "native_save_results": {},
+    "endstone_runtime": "0.11.18",
+    "mark_fixture": false,
+    "restart_after_areas": null,
+    "new_selected_columns": 0,
+    "preserved_previous_columns": true,
+    "preserved_checkpoint_columns": true,
+    "reopen_exact_subchunks": true,
+    "halo_chunks": 0,
+    "server_generation_only": false,
+    "workers": 2,
+    "script_ticket": true,
+    "standalone": false,
+    "readable_coordinates": 1,
+    "finalized_state_2_coordinates": 0,
+    "matching_block_samples_after_restart": 1,
+    "reopened_without_regeneration": null,
+    "preserved_existing_control": true,
+    "coordinates": {
+      "-128,-128": {
+        "readable": true,
+        "baseline": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "first_block": "Air",
+        "live_sample": {
+          "loaded": true,
+          "blocks": [
+            "minecraft:bedrock",
+            "minecraft:deepslate",
+            "minecraft:deepslate",
+            "minecraft:air"
+          ]
+        },
+        "generate": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "reopen": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "after_restart_sample": {
+          "loaded": true,
+          "blocks": [
+            "minecraft:bedrock",
+            "minecraft:deepslate",
+            "minecraft:deepslate",
+            "minecraft:air"
+          ]
+        }
+      }
+    }
+  },
+  "persist-one-native-script": {
+    "baseline": {
+      "selected_columns": 0,
+      "coverage": {
+        "no_chunk_records": 1
+      },
+      "db_bytes": 1851,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.9276782000088133,
+        "exit_code": 0
+      }
+    },
+    "generate_metrics": {
+      "wall_s": 2.461531199995079,
+      "area_wall_s": [
+        2.461462399995071
+      ],
+      "cpu_s": 1.6875,
+      "sampled_mspt": [
+        0.63,
+        0.68,
+        0.64
+      ],
+      "median_mspt": 0.64,
+      "p95_mspt": 0.68,
+      "peak_rss_bytes": 468398080,
+      "ticket_completion_ticks": [
+        38
+      ],
+      "pending_engine_requests": null
+    },
+    "readable_s": 2.461531199995079,
+    "generate": {
+      "selected_columns": 0,
+      "coverage": {
+        "metadata_without_terrain": 1
+      },
+      "db_bytes": 4037,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        },
+        "LevelChunkMetaDataDictionary": {
+          "size": 795,
+          "sha256": "e021a21a0b73d4f0dfccc966ba4a1631d3901703e8ba6c7842d0906749cfa400"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.8906099000014365,
+        "exit_code": 0
+      }
+    },
+    "reopen": {
+      "selected_columns": 0,
+      "coverage": {
+        "metadata_without_terrain": 1
+      },
+      "db_bytes": 4237,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        },
+        "LevelChunkMetaDataDictionary": {
+          "size": 795,
+          "sha256": "e021a21a0b73d4f0dfccc966ba4a1631d3901703e8ba6c7842d0906749cfa400"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.9707784999918658,
+        "exit_code": 0
+      }
+    },
+    "readback_metrics": {
+      "wall_s": 2.3100819000101183,
+      "area_wall_s": [
+        2.3100297000055434
+      ],
+      "cpu_s": 1.671875,
+      "sampled_mspt": [
+        1.34,
+        0.61,
+        0.76
+      ],
+      "median_mspt": 0.76,
+      "p95_mspt": 1.34,
+      "peak_rss_bytes": 469286912,
+      "ticket_completion_ticks": [
+        37
+      ],
+      "pending_engine_requests": null
+    },
+    "readback_shutdown": {
+      "graceful_shutdown": true,
+      "shutdown_s": 0.9760922999994364,
+      "exit_code": 0
+    },
+    "pinned_executable_sha256": "b291c6ad67f821e3fedef46a0b6f11a18c9168de7b4f321c7db8d69ad3680cd0",
+    "count": 1,
+    "spawn_blocks": [
+      -2048,
+      110,
+      -2048
+    ],
+    "platform": "win32",
+    "areas": 1,
+    "held_through_stop": false,
+    "settle_seconds": 0,
+    "native_save_results": {
+      "submitted": 1
+    },
+    "endstone_runtime": "0.11.18+chunkprobe.1",
+    "mark_fixture": false,
+    "restart_after_areas": null,
+    "new_selected_columns": 0,
+    "preserved_previous_columns": true,
+    "preserved_checkpoint_columns": true,
+    "reopen_exact_subchunks": true,
+    "halo_chunks": 0,
+    "server_generation_only": false,
+    "workers": 2,
+    "script_ticket": true,
+    "standalone": false,
+    "readable_coordinates": 1,
+    "finalized_state_2_coordinates": 1,
+    "matching_block_samples_after_restart": 1,
+    "reopened_without_regeneration": null,
+    "preserved_existing_control": null,
+    "coordinates": {
+      "-128,-128": {
+        "readable": true,
+        "baseline": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "first_block": "Air",
+        "live_sample": {
+          "loaded": true,
+          "blocks": [
+            "minecraft:bedrock",
+            "minecraft:deepslate",
+            "minecraft:deepslate",
+            "minecraft:air"
+          ]
+        },
+        "native_state": 11,
+        "save_submission": "submitted",
+        "generate": {
+          "classification": "metadata_without_terrain",
+          "records": [
+            {
+              "tag": "36",
+              "section": null,
+              "size": 4,
+              "sha256": "26b25d457597a7b0463f9620f666dd10aa2c4373a505967c7c8d70922a2d6ece",
+              "value": 2
+            }
+          ]
+        },
+        "reopen": {
+          "classification": "metadata_without_terrain",
+          "records": [
+            {
+              "tag": "36",
+              "section": null,
+              "size": 4,
+              "sha256": "26b25d457597a7b0463f9620f666dd10aa2c4373a505967c7c8d70922a2d6ece",
+              "value": 2
+            }
+          ]
+        },
+        "after_restart_sample": {
+          "loaded": true,
+          "blocks": [
+            "minecraft:bedrock",
+            "minecraft:deepslate",
+            "minecraft:deepslate",
+            "minecraft:air"
+          ]
+        }
+      }
+    }
+  },
+  "persist-one-native-metadata-site": {
+    "baseline": {
+      "selected_columns": 0,
+      "coverage": {
+        "no_chunk_records": 1
+      },
+      "db_bytes": 1832,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.9017128999985289,
+        "exit_code": 0
+      }
+    },
+    "generate_metrics": {
+      "wall_s": 2.5039346999983536,
+      "area_wall_s": [
+        2.5038778000016464
+      ],
+      "cpu_s": 1.65625,
+      "sampled_mspt": [
+        0.78,
+        0.79,
+        0.71
+      ],
+      "median_mspt": 0.78,
+      "p95_mspt": 0.79,
+      "peak_rss_bytes": 469168128,
+      "ticket_completion_ticks": [
+        39
+      ],
+      "pending_engine_requests": null
+    },
+    "readable_s": 2.5039346999983536,
+    "generate": {
+      "selected_columns": 0,
+      "coverage": {
+        "metadata_without_terrain": 1
+      },
+      "db_bytes": 4106,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        },
+        "LevelChunkMetaDataDictionary": {
+          "size": 795,
+          "sha256": "e021a21a0b73d4f0dfccc966ba4a1631d3901703e8ba6c7842d0906749cfa400"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.8707078000006732,
+        "exit_code": 0
+      }
+    },
+    "reopen": {
+      "selected_columns": 0,
+      "coverage": {
+        "metadata_without_terrain": 1
+      },
+      "db_bytes": 4276,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        },
+        "LevelChunkMetaDataDictionary": {
+          "size": 795,
+          "sha256": "e021a21a0b73d4f0dfccc966ba4a1631d3901703e8ba6c7842d0906749cfa400"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.8878025000012713,
+        "exit_code": 0
+      }
+    },
+    "readback_metrics": {
+      "wall_s": 2.21267410001019,
+      "area_wall_s": [
+        2.2126308000006247
+      ],
+      "cpu_s": 1.625,
+      "sampled_mspt": [
+        0.86,
+        0.72,
+        0.65
+      ],
+      "median_mspt": 0.72,
+      "p95_mspt": 0.86,
+      "peak_rss_bytes": 469352448,
+      "ticket_completion_ticks": [
+        35
+      ],
+      "pending_engine_requests": null
+    },
+    "readback_shutdown": {
+      "graceful_shutdown": true,
+      "shutdown_s": 0.8756536000000779,
+      "exit_code": 0
+    },
+    "pinned_executable_sha256": "b291c6ad67f821e3fedef46a0b6f11a18c9168de7b4f321c7db8d69ad3680cd0",
+    "count": 1,
+    "spawn_blocks": [
+      -2064,
+      110,
+      -1968
+    ],
+    "platform": "win32",
+    "areas": 1,
+    "held_through_stop": false,
+    "settle_seconds": 0,
+    "native_save_results": {
+      "submitted": 1
+    },
+    "endstone_runtime": "0.11.18+chunkprobe.1",
+    "mark_fixture": false,
+    "restart_after_areas": null,
+    "new_selected_columns": 0,
+    "preserved_previous_columns": true,
+    "preserved_checkpoint_columns": true,
+    "reopen_exact_subchunks": true,
+    "halo_chunks": 0,
+    "server_generation_only": false,
+    "workers": 2,
+    "script_ticket": true,
+    "standalone": false,
+    "readable_coordinates": 1,
+    "finalized_state_2_coordinates": 1,
+    "matching_block_samples_after_restart": 1,
+    "reopened_without_regeneration": null,
+    "preserved_existing_control": null,
+    "coordinates": {
+      "-129,-123": {
+        "readable": true,
+        "baseline": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "first_block": "Air",
+        "live_sample": {
+          "loaded": true,
+          "blocks": [
+            "minecraft:bedrock",
+            "minecraft:deepslate",
+            "minecraft:deepslate",
+            "minecraft:air"
+          ]
+        },
+        "native_state": 11,
+        "save_submission": "submitted",
+        "generate": {
+          "classification": "metadata_without_terrain",
+          "records": [
+            {
+              "tag": "36",
+              "section": null,
+              "size": 4,
+              "sha256": "26b25d457597a7b0463f9620f666dd10aa2c4373a505967c7c8d70922a2d6ece",
+              "value": 2
+            }
+          ]
+        },
+        "reopen": {
+          "classification": "metadata_without_terrain",
+          "records": [
+            {
+              "tag": "36",
+              "section": null,
+              "size": 4,
+              "sha256": "26b25d457597a7b0463f9620f666dd10aa2c4373a505967c7c8d70922a2d6ece",
+              "value": 2
+            }
+          ]
+        },
+        "after_restart_sample": {
+          "loaded": true,
+          "blocks": [
+            "minecraft:bedrock",
+            "minecraft:deepslate",
+            "minecraft:deepslate",
+            "minecraft:air"
+          ]
+        }
+      }
+    }
+  },
+  "persist-four-control": {
+    "baseline": {
+      "selected_columns": 0,
+      "coverage": {
+        "no_chunk_records": 4
+      },
+      "db_bytes": 1832,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.8732773999945493,
+        "exit_code": 0
+      }
+    },
+    "checkpoint_metrics": {
+      "wall_s": 2.3914758000028087,
+      "area_wall_s": [
+        2.3914256999996724
+      ],
+      "cpu_s": 1.65625,
+      "sampled_mspt": [
+        0.63,
+        0.87,
+        0.59
+      ],
+      "median_mspt": 0.63,
+      "p95_mspt": 0.87,
+      "peak_rss_bytes": 436613120,
+      "ticket_completion_ticks": [],
+      "pending_engine_requests": null
+    },
+    "readable_s": 6.3955538000009255,
+    "checkpoint": {
+      "selected_columns": 1,
+      "coverage": {
+        "no_chunk_records": 3,
+        "terrain_payload": 1
+      },
+      "db_bytes": 31610,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        },
+        "LevelChunkMetaDataDictionary": {
+          "size": 795,
+          "sha256": "e021a21a0b73d4f0dfccc966ba4a1631d3901703e8ba6c7842d0906749cfa400"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.8761125999881187,
+        "exit_code": 0
+      }
+    },
+    "generate_metrics": {
+      "wall_s": 4.004077999998117,
+      "area_wall_s": [
+        2.168208600007347,
+        1.8358197000052314
+      ],
+      "cpu_s": 3.140625,
+      "sampled_mspt": [
+        0.66,
+        1.4,
+        0.62,
+        0.48,
+        1.34,
+        0.46
+      ],
+      "median_mspt": 0.64,
+      "p95_mspt": 1.4,
+      "peak_rss_bytes": 437170176,
+      "ticket_completion_ticks": [],
+      "pending_engine_requests": null
+    },
+    "generate": {
+      "selected_columns": 4,
+      "coverage": {
+        "terrain_payload": 4
+      },
+      "db_bytes": 100399,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        },
+        "LevelChunkMetaDataDictionary": {
+          "size": 795,
+          "sha256": "e021a21a0b73d4f0dfccc966ba4a1631d3901703e8ba6c7842d0906749cfa400"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.882872199988924,
+        "exit_code": 0
+      }
+    },
+    "reopen": {
+      "selected_columns": 4,
+      "coverage": {
+        "terrain_payload": 4
+      },
+      "db_bytes": 27019,
+      "shared_records": {
+        "BiomeData": {
+          "size": 481,
+          "sha256": "caa542f306d3fbade215913ef8e0edd9db5e194ca4a7ea2df4d325024103efa7"
+        },
+        "LevelChunkMetaDataDictionary": {
+          "size": 795,
+          "sha256": "e021a21a0b73d4f0dfccc966ba4a1631d3901703e8ba6c7842d0906749cfa400"
+        }
+      },
+      "shutdown": {
+        "graceful_shutdown": true,
+        "shutdown_s": 0.9323707000003196,
+        "exit_code": 0
+      }
+    },
+    "pinned_executable_sha256": "b291c6ad67f821e3fedef46a0b6f11a18c9168de7b4f321c7db8d69ad3680cd0",
+    "count": 4,
+    "spawn_blocks": [
+      -2048,
+      110,
+      -2048
+    ],
+    "platform": "win32",
+    "areas": 3,
+    "held_through_stop": false,
+    "settle_seconds": 0,
+    "native_save_results": {},
+    "endstone_runtime": "0.11.18",
+    "mark_fixture": true,
+    "restart_after_areas": 1,
+    "new_selected_columns": 4,
+    "preserved_previous_columns": true,
+    "preserved_checkpoint_columns": true,
+    "reopen_exact_subchunks": true,
+    "halo_chunks": 0,
+    "server_generation_only": false,
+    "workers": 2,
+    "script_ticket": false,
+    "standalone": false,
+    "readable_coordinates": 4,
+    "finalized_state_2_coordinates": 4,
+    "matching_block_samples_after_restart": null,
+    "reopened_without_regeneration": null,
+    "preserved_existing_control": null,
+    "coordinates": {
+      "-128,-128": {
+        "readable": true,
+        "baseline": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "checkpoint": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "first_block": "Air",
+        "generate": {
+          "classification": "terrain_payload",
+          "records": [
+            {
+              "tag": "2b",
+              "section": null,
+              "size": 2652,
+              "sha256": "4da23068849d01e5588a6977488ac934d7dd979370e438a056fec83517954a5b"
+            },
+            {
+              "tag": "2c",
+              "section": null,
+              "size": 1,
+              "sha256": "684888c0ebb17f374298b65ee2807526c066094c701bcc7ebbe1c1095f494fc1",
+              "value": 42
+            },
+            {
+              "tag": "2f",
+              "section": 0,
+              "size": 5079,
+              "sha256": "6a90ab92d486d0e8f1060fe635529eaa3fa5fc0290f223f66afc3d642e08de64",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 1,
+              "size": 4519,
+              "sha256": "0b41c660c9934710ccebbf0183c0f8176122bc4bea7eb0e63975852327c7d4bc",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 2,
+              "size": 3517,
+              "sha256": "dfc6c810c628984b7485ed78dcda0855a1d59717246c63c25338918fe206e7c6",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 3,
+              "size": 2612,
+              "sha256": "068950f53515f9660c79201502dea3ab4e03098aedba61a7d1ef843c5a35c3b6",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 4,
+              "size": 1974,
+              "sha256": "8d9677e51a3b480fc9cdb29b7ee28b25a90970aa2f20fe05b457b382f068d551",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 19,
+              "size": 627,
+              "sha256": "faeab837a941529159036ecbe553d72893a00dd141b1121b18939a02fc7526ca",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -4,
+              "size": 2638,
+              "sha256": "de154d9d72ce6083dc60e4f4e2ac4affc710a99fcb5f0fcb301019c63c39a05c",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -3,
+              "size": 1962,
+              "sha256": "1873e328e3c8a149e4126a710e540f204af798605e18efc6be352f8a23f5a580",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -2,
+              "size": 2090,
+              "sha256": "59bffb742c6be39b2e0df57aaa7b0c8d326e8ceaf13c5e207c82ae18f59aee6e",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -1,
+              "size": 2105,
+              "sha256": "826545d71029f05aec769e798a929d42722247aaa6d42f25fe2d327808344186",
+              "encoding": 9
+            },
+            {
+              "tag": "36",
+              "section": null,
+              "size": 4,
+              "sha256": "26b25d457597a7b0463f9620f666dd10aa2c4373a505967c7c8d70922a2d6ece",
+              "value": 2
+            },
+            {
+              "tag": "3f",
+              "section": null,
+              "size": 8,
+              "sha256": "1d94c73a02598216652b21d04a273cb5ae23a168621fc22a3472dce60bf7a334"
+            },
+            {
+              "tag": "40",
+              "section": null,
+              "size": 2,
+              "sha256": "fe251e4dd034dcf589c84794120c85d6015d65ca7d9a2c2ec73c9ecb5e33d83b"
+            },
+            {
+              "tag": "41",
+              "section": null,
+              "size": 1,
+              "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
+            }
+          ]
+        },
+        "reopen": {
+          "classification": "terrain_payload",
+          "records": [
+            {
+              "tag": "2b",
+              "section": null,
+              "size": 2652,
+              "sha256": "4da23068849d01e5588a6977488ac934d7dd979370e438a056fec83517954a5b"
+            },
+            {
+              "tag": "2c",
+              "section": null,
+              "size": 1,
+              "sha256": "684888c0ebb17f374298b65ee2807526c066094c701bcc7ebbe1c1095f494fc1",
+              "value": 42
+            },
+            {
+              "tag": "2f",
+              "section": 0,
+              "size": 5079,
+              "sha256": "6a90ab92d486d0e8f1060fe635529eaa3fa5fc0290f223f66afc3d642e08de64",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 1,
+              "size": 4519,
+              "sha256": "0b41c660c9934710ccebbf0183c0f8176122bc4bea7eb0e63975852327c7d4bc",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 2,
+              "size": 3517,
+              "sha256": "dfc6c810c628984b7485ed78dcda0855a1d59717246c63c25338918fe206e7c6",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 3,
+              "size": 2612,
+              "sha256": "068950f53515f9660c79201502dea3ab4e03098aedba61a7d1ef843c5a35c3b6",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 4,
+              "size": 1974,
+              "sha256": "8d9677e51a3b480fc9cdb29b7ee28b25a90970aa2f20fe05b457b382f068d551",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 19,
+              "size": 627,
+              "sha256": "faeab837a941529159036ecbe553d72893a00dd141b1121b18939a02fc7526ca",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -4,
+              "size": 2638,
+              "sha256": "de154d9d72ce6083dc60e4f4e2ac4affc710a99fcb5f0fcb301019c63c39a05c",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -3,
+              "size": 1962,
+              "sha256": "1873e328e3c8a149e4126a710e540f204af798605e18efc6be352f8a23f5a580",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -2,
+              "size": 2090,
+              "sha256": "59bffb742c6be39b2e0df57aaa7b0c8d326e8ceaf13c5e207c82ae18f59aee6e",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -1,
+              "size": 2105,
+              "sha256": "826545d71029f05aec769e798a929d42722247aaa6d42f25fe2d327808344186",
+              "encoding": 9
+            },
+            {
+              "tag": "36",
+              "section": null,
+              "size": 4,
+              "sha256": "26b25d457597a7b0463f9620f666dd10aa2c4373a505967c7c8d70922a2d6ece",
+              "value": 2
+            },
+            {
+              "tag": "3f",
+              "section": null,
+              "size": 8,
+              "sha256": "1d94c73a02598216652b21d04a273cb5ae23a168621fc22a3472dce60bf7a334"
+            },
+            {
+              "tag": "40",
+              "section": null,
+              "size": 2,
+              "sha256": "fe251e4dd034dcf589c84794120c85d6015d65ca7d9a2c2ec73c9ecb5e33d83b"
+            },
+            {
+              "tag": "41",
+              "section": null,
+              "size": 1,
+              "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
+            }
+          ]
+        }
+      },
+      "-129,-127": {
+        "readable": true,
+        "baseline": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "checkpoint": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "first_block": "Stone",
+        "generate": {
+          "classification": "terrain_payload",
+          "records": [
+            {
+              "tag": "2b",
+              "section": null,
+              "size": 2132,
+              "sha256": "edc21a8ef4e79e7d061c1194a971fe2ba01521563540083791f0c692f9c2e0f5"
+            },
+            {
+              "tag": "2c",
+              "section": null,
+              "size": 1,
+              "sha256": "684888c0ebb17f374298b65ee2807526c066094c701bcc7ebbe1c1095f494fc1",
+              "value": 42
+            },
+            {
+              "tag": "2f",
+              "section": 0,
+              "size": 4666,
+              "sha256": "030c9691d243c97f4a6f370b493a6b0a7a7d8b41b64fcf46610bdabe1eeeba55",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 1,
+              "size": 3929,
+              "sha256": "76260461aeb679794501f370311c03fa1134b0df9adf44dbb7d982b402c13877",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 2,
+              "size": 2878,
+              "sha256": "1a32342de8173184eef34e8d6262096879bda6e27965b0c05881bdbbf40ea902",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 3,
+              "size": 2611,
+              "sha256": "7093a3b4e0b6b2c9ac46507871cd0ffdeac20d35c8f9e074219c09b064d8e748",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 4,
+              "size": 2589,
+              "sha256": "bb0a9d933064f78f7105c5cad846aa76c86f02609fe6ae073afcaa044370fe03",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 19,
+              "size": 627,
+              "sha256": "faeab837a941529159036ecbe553d72893a00dd141b1121b18939a02fc7526ca",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -4,
+              "size": 2628,
+              "sha256": "db1b13349fc1828d43d6a9b19dbe5f0dc8d18b707420bf39498e981d98ab0779",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -3,
+              "size": 2851,
+              "sha256": "6d359cb0e89d042f6a762df175eae9a4acb9fd6131d283a9c7f137cac471f2c4",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -2,
+              "size": 1958,
+              "sha256": "60eef3677e3904a28343e44cd40ac8de1f59cc6ef16f9db2e9a58683aec0e316",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -1,
+              "size": 2965,
+              "sha256": "46f4e537dfbbb1acc2535b80c9eab3578a86ae20480c8ece1a852f732fd9f055",
+              "encoding": 9
+            },
+            {
+              "tag": "36",
+              "section": null,
+              "size": 4,
+              "sha256": "26b25d457597a7b0463f9620f666dd10aa2c4373a505967c7c8d70922a2d6ece",
+              "value": 2
+            },
+            {
+              "tag": "3f",
+              "section": null,
+              "size": 8,
+              "sha256": "1d94c73a02598216652b21d04a273cb5ae23a168621fc22a3472dce60bf7a334"
+            },
+            {
+              "tag": "40",
+              "section": null,
+              "size": 2,
+              "sha256": "fe251e4dd034dcf589c84794120c85d6015d65ca7d9a2c2ec73c9ecb5e33d83b"
+            },
+            {
+              "tag": "41",
+              "section": null,
+              "size": 1,
+              "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
+            }
+          ]
+        },
+        "reopen": {
+          "classification": "terrain_payload",
+          "records": [
+            {
+              "tag": "2b",
+              "section": null,
+              "size": 2132,
+              "sha256": "edc21a8ef4e79e7d061c1194a971fe2ba01521563540083791f0c692f9c2e0f5"
+            },
+            {
+              "tag": "2c",
+              "section": null,
+              "size": 1,
+              "sha256": "684888c0ebb17f374298b65ee2807526c066094c701bcc7ebbe1c1095f494fc1",
+              "value": 42
+            },
+            {
+              "tag": "2f",
+              "section": 0,
+              "size": 4666,
+              "sha256": "030c9691d243c97f4a6f370b493a6b0a7a7d8b41b64fcf46610bdabe1eeeba55",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 1,
+              "size": 3929,
+              "sha256": "76260461aeb679794501f370311c03fa1134b0df9adf44dbb7d982b402c13877",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 2,
+              "size": 2878,
+              "sha256": "1a32342de8173184eef34e8d6262096879bda6e27965b0c05881bdbbf40ea902",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 3,
+              "size": 2611,
+              "sha256": "7093a3b4e0b6b2c9ac46507871cd0ffdeac20d35c8f9e074219c09b064d8e748",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 4,
+              "size": 2589,
+              "sha256": "bb0a9d933064f78f7105c5cad846aa76c86f02609fe6ae073afcaa044370fe03",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 19,
+              "size": 627,
+              "sha256": "faeab837a941529159036ecbe553d72893a00dd141b1121b18939a02fc7526ca",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -4,
+              "size": 2628,
+              "sha256": "db1b13349fc1828d43d6a9b19dbe5f0dc8d18b707420bf39498e981d98ab0779",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -3,
+              "size": 2851,
+              "sha256": "6d359cb0e89d042f6a762df175eae9a4acb9fd6131d283a9c7f137cac471f2c4",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -2,
+              "size": 1958,
+              "sha256": "60eef3677e3904a28343e44cd40ac8de1f59cc6ef16f9db2e9a58683aec0e316",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -1,
+              "size": 2965,
+              "sha256": "46f4e537dfbbb1acc2535b80c9eab3578a86ae20480c8ece1a852f732fd9f055",
+              "encoding": 9
+            },
+            {
+              "tag": "36",
+              "section": null,
+              "size": 4,
+              "sha256": "26b25d457597a7b0463f9620f666dd10aa2c4373a505967c7c8d70922a2d6ece",
+              "value": 2
+            },
+            {
+              "tag": "3f",
+              "section": null,
+              "size": 8,
+              "sha256": "1d94c73a02598216652b21d04a273cb5ae23a168621fc22a3472dce60bf7a334"
+            },
+            {
+              "tag": "40",
+              "section": null,
+              "size": 2,
+              "sha256": "fe251e4dd034dcf589c84794120c85d6015d65ca7d9a2c2ec73c9ecb5e33d83b"
+            },
+            {
+              "tag": "41",
+              "section": null,
+              "size": 1,
+              "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
+            }
+          ]
+        }
+      },
+      "-129,-128": {
+        "readable": true,
+        "baseline": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "checkpoint": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "first_block": "Stone",
+        "generate": {
+          "classification": "terrain_payload",
+          "records": [
+            {
+              "tag": "2b",
+              "section": null,
+              "size": 2652,
+              "sha256": "0fbcb787d211ced739ea396447bd83de66db59f319358f66791ed7b634c18f93"
+            },
+            {
+              "tag": "2c",
+              "section": null,
+              "size": 1,
+              "sha256": "684888c0ebb17f374298b65ee2807526c066094c701bcc7ebbe1c1095f494fc1",
+              "value": 42
+            },
+            {
+              "tag": "2f",
+              "section": 0,
+              "size": 5255,
+              "sha256": "97fedf94c218ecd7efdbc826664cf30104da4c3c36e5a474acfcbbdd7ee262a5",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 1,
+              "size": 4656,
+              "sha256": "02325de9949dd34b8a7b7b93a2669e44acc0fb79120ca3ffc475254fc8ea51eb",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 2,
+              "size": 2663,
+              "sha256": "954db24a3ecc49d30bc46150611e3051d0e0c5a8d26d976a7919475154882fa9",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 3,
+              "size": 2556,
+              "sha256": "302f927f5827dafc2bb87591aa084d2a7c46f1b0a0e440cb5f1950613d2f7253",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 4,
+              "size": 2769,
+              "sha256": "0879431fc7859ca5c2caed7946604832ec5d082733b09752095869f21a8e0dfb",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 19,
+              "size": 627,
+              "sha256": "faeab837a941529159036ecbe553d72893a00dd141b1121b18939a02fc7526ca",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -4,
+              "size": 2693,
+              "sha256": "635e343830351d83e32497a14a82d5ac4ab63e7f326c4731966fce962f167499",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -3,
+              "size": 1978,
+              "sha256": "cae8883834dbb2eb7e601f503872c05719752594c20dc844efd3bc6282276d7a",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -2,
+              "size": 2029,
+              "sha256": "3d64e722743aa19d6b248b4f161948a9efb83cd47883804f44dadec0b73a387e",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -1,
+              "size": 2953,
+              "sha256": "9c481e477c47f9c09e6a0ac00734daa15a6866da06bc944f6f08a6ecfcec125a",
+              "encoding": 9
+            },
+            {
+              "tag": "36",
+              "section": null,
+              "size": 4,
+              "sha256": "26b25d457597a7b0463f9620f666dd10aa2c4373a505967c7c8d70922a2d6ece",
+              "value": 2
+            },
+            {
+              "tag": "3f",
+              "section": null,
+              "size": 8,
+              "sha256": "1d94c73a02598216652b21d04a273cb5ae23a168621fc22a3472dce60bf7a334"
+            },
+            {
+              "tag": "40",
+              "section": null,
+              "size": 2,
+              "sha256": "fe251e4dd034dcf589c84794120c85d6015d65ca7d9a2c2ec73c9ecb5e33d83b"
+            },
+            {
+              "tag": "41",
+              "section": null,
+              "size": 1,
+              "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
+            }
+          ]
+        },
+        "reopen": {
+          "classification": "terrain_payload",
+          "records": [
+            {
+              "tag": "2b",
+              "section": null,
+              "size": 2652,
+              "sha256": "0fbcb787d211ced739ea396447bd83de66db59f319358f66791ed7b634c18f93"
+            },
+            {
+              "tag": "2c",
+              "section": null,
+              "size": 1,
+              "sha256": "684888c0ebb17f374298b65ee2807526c066094c701bcc7ebbe1c1095f494fc1",
+              "value": 42
+            },
+            {
+              "tag": "2f",
+              "section": 0,
+              "size": 5255,
+              "sha256": "97fedf94c218ecd7efdbc826664cf30104da4c3c36e5a474acfcbbdd7ee262a5",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 1,
+              "size": 4656,
+              "sha256": "02325de9949dd34b8a7b7b93a2669e44acc0fb79120ca3ffc475254fc8ea51eb",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 2,
+              "size": 2663,
+              "sha256": "954db24a3ecc49d30bc46150611e3051d0e0c5a8d26d976a7919475154882fa9",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 3,
+              "size": 2556,
+              "sha256": "302f927f5827dafc2bb87591aa084d2a7c46f1b0a0e440cb5f1950613d2f7253",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 4,
+              "size": 2769,
+              "sha256": "0879431fc7859ca5c2caed7946604832ec5d082733b09752095869f21a8e0dfb",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 19,
+              "size": 627,
+              "sha256": "faeab837a941529159036ecbe553d72893a00dd141b1121b18939a02fc7526ca",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -4,
+              "size": 2693,
+              "sha256": "635e343830351d83e32497a14a82d5ac4ab63e7f326c4731966fce962f167499",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -3,
+              "size": 1978,
+              "sha256": "cae8883834dbb2eb7e601f503872c05719752594c20dc844efd3bc6282276d7a",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -2,
+              "size": 2029,
+              "sha256": "3d64e722743aa19d6b248b4f161948a9efb83cd47883804f44dadec0b73a387e",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -1,
+              "size": 2953,
+              "sha256": "9c481e477c47f9c09e6a0ac00734daa15a6866da06bc944f6f08a6ecfcec125a",
+              "encoding": 9
+            },
+            {
+              "tag": "36",
+              "section": null,
+              "size": 4,
+              "sha256": "26b25d457597a7b0463f9620f666dd10aa2c4373a505967c7c8d70922a2d6ece",
+              "value": 2
+            },
+            {
+              "tag": "3f",
+              "section": null,
+              "size": 8,
+              "sha256": "1d94c73a02598216652b21d04a273cb5ae23a168621fc22a3472dce60bf7a334"
+            },
+            {
+              "tag": "40",
+              "section": null,
+              "size": 2,
+              "sha256": "fe251e4dd034dcf589c84794120c85d6015d65ca7d9a2c2ec73c9ecb5e33d83b"
+            },
+            {
+              "tag": "41",
+              "section": null,
+              "size": 1,
+              "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
+            }
+          ]
+        }
+      },
+      "-129,-129": {
+        "readable": true,
+        "baseline": {
+          "classification": "no_chunk_records",
+          "records": []
+        },
+        "first_block": "Air",
+        "checkpoint": {
+          "classification": "terrain_payload",
+          "records": [
+            {
+              "tag": "2b",
+              "section": null,
+              "size": 2132,
+              "sha256": "8ac0b02624f14473a519b43609d25a777779735aeb311a69df195f98ab65482b"
+            },
+            {
+              "tag": "2c",
+              "section": null,
+              "size": 1,
+              "sha256": "684888c0ebb17f374298b65ee2807526c066094c701bcc7ebbe1c1095f494fc1",
+              "value": 42
+            },
+            {
+              "tag": "2f",
+              "section": 0,
+              "size": 4040,
+              "sha256": "c770881b60a6bae811202ce551614eae457c84d7d511ee70ac34738a023de68c",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 1,
+              "size": 2772,
+              "sha256": "02a1a836ce2008ad1a44a76ba6fff28d0cbb7b2a3be6fa65ac69b1c2a14125af",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 2,
+              "size": 2668,
+              "sha256": "eee7e5c2de65774754add68c51789c3c7ea1b1897a7a69a580b5039466455e90",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 3,
+              "size": 2664,
+              "sha256": "2bcf0d31ce042c8670d292ee86083da9f57f7e77001cb713b426e40501f74817",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 4,
+              "size": 2020,
+              "sha256": "30560adc960a49553cf7fb315a3083865918ef75dd5eb7d75614ebd087c25b8c",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 19,
+              "size": 627,
+              "sha256": "faeab837a941529159036ecbe553d72893a00dd141b1121b18939a02fc7526ca",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -4,
+              "size": 2664,
+              "sha256": "8463d208aeb2e93d556319088c7079cbea21a94663543a996c53d06555150679",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -3,
+              "size": 2150,
+              "sha256": "eb9e53d77fc314b32db9507593728e37b8ca49553c0f9d9a49b024c5e24abc38",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -2,
+              "size": 3359,
+              "sha256": "125e1fd6d1b7d9e9c43d81fea578e2e49ec7bef85104796949c5e42a6fa9af8d",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -1,
+              "size": 2675,
+              "sha256": "31df2a903137236a4929afd728313d8ad38146db7a330cbb4aaaf105ae741549",
+              "encoding": 9
+            },
+            {
+              "tag": "36",
+              "section": null,
+              "size": 4,
+              "sha256": "26b25d457597a7b0463f9620f666dd10aa2c4373a505967c7c8d70922a2d6ece",
+              "value": 2
+            },
+            {
+              "tag": "3f",
+              "section": null,
+              "size": 8,
+              "sha256": "1d94c73a02598216652b21d04a273cb5ae23a168621fc22a3472dce60bf7a334"
+            },
+            {
+              "tag": "40",
+              "section": null,
+              "size": 2,
+              "sha256": "fe251e4dd034dcf589c84794120c85d6015d65ca7d9a2c2ec73c9ecb5e33d83b"
+            },
+            {
+              "tag": "41",
+              "section": null,
+              "size": 1,
+              "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
+            }
+          ]
+        },
+        "generate": {
+          "classification": "terrain_payload",
+          "records": [
+            {
+              "tag": "2b",
+              "section": null,
+              "size": 2132,
+              "sha256": "8ac0b02624f14473a519b43609d25a777779735aeb311a69df195f98ab65482b"
+            },
+            {
+              "tag": "2c",
+              "section": null,
+              "size": 1,
+              "sha256": "684888c0ebb17f374298b65ee2807526c066094c701bcc7ebbe1c1095f494fc1",
+              "value": 42
+            },
+            {
+              "tag": "2f",
+              "section": 0,
+              "size": 4040,
+              "sha256": "c770881b60a6bae811202ce551614eae457c84d7d511ee70ac34738a023de68c",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 1,
+              "size": 2772,
+              "sha256": "02a1a836ce2008ad1a44a76ba6fff28d0cbb7b2a3be6fa65ac69b1c2a14125af",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 2,
+              "size": 2668,
+              "sha256": "eee7e5c2de65774754add68c51789c3c7ea1b1897a7a69a580b5039466455e90",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 3,
+              "size": 2664,
+              "sha256": "2bcf0d31ce042c8670d292ee86083da9f57f7e77001cb713b426e40501f74817",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 4,
+              "size": 2020,
+              "sha256": "30560adc960a49553cf7fb315a3083865918ef75dd5eb7d75614ebd087c25b8c",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 19,
+              "size": 627,
+              "sha256": "faeab837a941529159036ecbe553d72893a00dd141b1121b18939a02fc7526ca",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -4,
+              "size": 2664,
+              "sha256": "8463d208aeb2e93d556319088c7079cbea21a94663543a996c53d06555150679",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -3,
+              "size": 2150,
+              "sha256": "eb9e53d77fc314b32db9507593728e37b8ca49553c0f9d9a49b024c5e24abc38",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -2,
+              "size": 3359,
+              "sha256": "125e1fd6d1b7d9e9c43d81fea578e2e49ec7bef85104796949c5e42a6fa9af8d",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -1,
+              "size": 2675,
+              "sha256": "31df2a903137236a4929afd728313d8ad38146db7a330cbb4aaaf105ae741549",
+              "encoding": 9
+            },
+            {
+              "tag": "36",
+              "section": null,
+              "size": 4,
+              "sha256": "26b25d457597a7b0463f9620f666dd10aa2c4373a505967c7c8d70922a2d6ece",
+              "value": 2
+            },
+            {
+              "tag": "3f",
+              "section": null,
+              "size": 8,
+              "sha256": "1d94c73a02598216652b21d04a273cb5ae23a168621fc22a3472dce60bf7a334"
+            },
+            {
+              "tag": "40",
+              "section": null,
+              "size": 2,
+              "sha256": "fe251e4dd034dcf589c84794120c85d6015d65ca7d9a2c2ec73c9ecb5e33d83b"
+            },
+            {
+              "tag": "41",
+              "section": null,
+              "size": 1,
+              "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
+            }
+          ]
+        },
+        "reopen": {
+          "classification": "terrain_payload",
+          "records": [
+            {
+              "tag": "2b",
+              "section": null,
+              "size": 2132,
+              "sha256": "8ac0b02624f14473a519b43609d25a777779735aeb311a69df195f98ab65482b"
+            },
+            {
+              "tag": "2c",
+              "section": null,
+              "size": 1,
+              "sha256": "684888c0ebb17f374298b65ee2807526c066094c701bcc7ebbe1c1095f494fc1",
+              "value": 42
+            },
+            {
+              "tag": "2f",
+              "section": 0,
+              "size": 4040,
+              "sha256": "c770881b60a6bae811202ce551614eae457c84d7d511ee70ac34738a023de68c",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 1,
+              "size": 2772,
+              "sha256": "02a1a836ce2008ad1a44a76ba6fff28d0cbb7b2a3be6fa65ac69b1c2a14125af",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 2,
+              "size": 2668,
+              "sha256": "eee7e5c2de65774754add68c51789c3c7ea1b1897a7a69a580b5039466455e90",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 3,
+              "size": 2664,
+              "sha256": "2bcf0d31ce042c8670d292ee86083da9f57f7e77001cb713b426e40501f74817",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 4,
+              "size": 2020,
+              "sha256": "30560adc960a49553cf7fb315a3083865918ef75dd5eb7d75614ebd087c25b8c",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": 19,
+              "size": 627,
+              "sha256": "faeab837a941529159036ecbe553d72893a00dd141b1121b18939a02fc7526ca",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -4,
+              "size": 2664,
+              "sha256": "8463d208aeb2e93d556319088c7079cbea21a94663543a996c53d06555150679",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -3,
+              "size": 2150,
+              "sha256": "eb9e53d77fc314b32db9507593728e37b8ca49553c0f9d9a49b024c5e24abc38",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -2,
+              "size": 3359,
+              "sha256": "125e1fd6d1b7d9e9c43d81fea578e2e49ec7bef85104796949c5e42a6fa9af8d",
+              "encoding": 9
+            },
+            {
+              "tag": "2f",
+              "section": -1,
+              "size": 2675,
+              "sha256": "31df2a903137236a4929afd728313d8ad38146db7a330cbb4aaaf105ae741549",
+              "encoding": 9
+            },
+            {
+              "tag": "36",
+              "section": null,
+              "size": 4,
+              "sha256": "26b25d457597a7b0463f9620f666dd10aa2c4373a505967c7c8d70922a2d6ece",
+              "value": 2
+            },
+            {
+              "tag": "3f",
+              "section": null,
+              "size": 8,
+              "sha256": "1d94c73a02598216652b21d04a273cb5ae23a168621fc22a3472dce60bf7a334"
+            },
+            {
+              "tag": "40",
+              "section": null,
+              "size": 2,
+              "sha256": "fe251e4dd034dcf589c84794120c85d6015d65ca7d9a2c2ec73c9ecb5e33d83b"
+            },
+            {
+              "tag": "41",
+              "section": null,
+              "size": 1,
+              "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

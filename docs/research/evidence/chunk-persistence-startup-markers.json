@@ -1,0 +1,194 @@
+[
+  {
+    "pair": 1,
+    "flavor": "stock",
+    "world": "fresh",
+    "markers_s": {
+      "world_log": 6.1192165999964345,
+      "pack_stack": 9.385904700000538,
+      "ready": 11.079945300007239
+    }
+  },
+  {
+    "pair": 1,
+    "flavor": "stock",
+    "world": "reopened",
+    "markers_s": {
+      "world_log": 0.5500725000019884,
+      "pack_stack": 1.4914896999980556,
+      "ready": 2.663167099992279
+    }
+  },
+  {
+    "pair": 1,
+    "flavor": "resource",
+    "world": "fresh",
+    "markers_s": {
+      "world_log": 6.20066040000529,
+      "pack_stack": 9.375756900000852,
+      "ready": 11.003551500005415
+    }
+  },
+  {
+    "pair": 1,
+    "flavor": "resource",
+    "world": "reopened",
+    "markers_s": {
+      "world_log": 0.6356348000117578,
+      "pack_stack": 1.7528352000081213,
+      "ready": 2.9828713000024436
+    }
+  },
+  {
+    "pair": 1,
+    "flavor": "script",
+    "world": "fresh",
+    "markers_s": {
+      "world_log": 6.026255700009642,
+      "pack_stack": 9.31569020000461,
+      "script_module": 9.394425000005867,
+      "ready": 11.013878300000215,
+      "script_world_load": 11.330822500007343
+    }
+  },
+  {
+    "pair": 1,
+    "flavor": "script",
+    "world": "reopened",
+    "markers_s": {
+      "world_log": 0.6257553000032203,
+      "pack_stack": 1.5955653999990318,
+      "script_module": 1.6647739000036381,
+      "ready": 2.9595177000010153,
+      "script_world_load": 3.2616549999947893
+    }
+  },
+  {
+    "pair": 2,
+    "flavor": "script",
+    "world": "fresh",
+    "markers_s": {
+      "world_log": 6.3890014000062365,
+      "pack_stack": 10.442300599999726,
+      "script_module": 10.552209600005881,
+      "ready": 12.794082100008382,
+      "script_world_load": 13.193161500006681
+    }
+  },
+  {
+    "pair": 2,
+    "flavor": "script",
+    "world": "reopened",
+    "markers_s": {
+      "world_log": 1.0876332000043476,
+      "pack_stack": 2.6991955999983475,
+      "script_module": 2.7676766000076896,
+      "ready": 4.087972699999227,
+      "script_world_load": 4.485297699997318
+    }
+  },
+  {
+    "pair": 2,
+    "flavor": "resource",
+    "world": "fresh",
+    "markers_s": {
+      "world_log": 7.577704499999527,
+      "pack_stack": 11.71736609999789,
+      "ready": 14.066405200006557
+    }
+  },
+  {
+    "pair": 2,
+    "flavor": "resource",
+    "world": "reopened",
+    "markers_s": {
+      "world_log": 0.8829528000060236,
+      "pack_stack": 2.147735999998986,
+      "ready": 3.716221200011205
+    }
+  },
+  {
+    "pair": 2,
+    "flavor": "stock",
+    "world": "fresh",
+    "markers_s": {
+      "world_log": 7.543684699994628,
+      "pack_stack": 11.970861999987392,
+      "ready": 14.15225339999597
+    }
+  },
+  {
+    "pair": 2,
+    "flavor": "stock",
+    "world": "reopened",
+    "markers_s": {
+      "world_log": 0.8219264000072144,
+      "pack_stack": 2.1102345999970566,
+      "ready": 3.630356399997254
+    }
+  },
+  {
+    "pair": 3,
+    "flavor": "resource",
+    "world": "fresh",
+    "markers_s": {
+      "world_log": 7.213491699993028,
+      "pack_stack": 11.398893899997347,
+      "ready": 13.455806199999643
+    }
+  },
+  {
+    "pair": 3,
+    "flavor": "resource",
+    "world": "reopened",
+    "markers_s": {
+      "world_log": 0.8476839000068139,
+      "pack_stack": 2.1202920000068843,
+      "ready": 3.588076000000001
+    }
+  },
+  {
+    "pair": 3,
+    "flavor": "stock",
+    "world": "fresh",
+    "markers_s": {
+      "world_log": 7.501560300006531,
+      "pack_stack": 11.768101299996488,
+      "ready": 13.875393800000893
+    }
+  },
+  {
+    "pair": 3,
+    "flavor": "stock",
+    "world": "reopened",
+    "markers_s": {
+      "world_log": 0.859711299999617,
+      "pack_stack": 2.0544437000062317,
+      "ready": 3.52471539999533
+    }
+  },
+  {
+    "pair": 3,
+    "flavor": "script",
+    "world": "fresh",
+    "markers_s": {
+      "world_log": 7.150554099993315,
+      "pack_stack": 11.14787570000044,
+      "script_module": 11.240611000001081,
+      "ready": 13.19541780000145,
+      "script_world_load": 13.513707599995541
+    }
+  },
+  {
+    "pair": 3,
+    "flavor": "script",
+    "world": "reopened",
+    "markers_s": {
+      "world_log": 0.6970775999943726,
+      "pack_stack": 1.7934599000000162,
+      "script_module": 1.852184400006081,
+      "ready": 3.049041499994928,
+      "script_world_load": 3.34415020000597
+    }
+  }
+]

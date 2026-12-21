@@ -12,6 +12,8 @@ The owner requires genuine BDS acceleration and actual configurable spawn-center
 
 ## Phase B experiment
 
+The follow-up storage oracle separates terrain payloads from persisted generation markers. It found finalized-state records for all 100 targets in the native-save trial, including 95 with no terrain payload. A one-chunk loaded-and-ticking test reproduced the missing payload independently on vanilla BDS. [Chunk lifecycle and persistence follow-up](chunk-persistence.md)
+
 `tests/pregeneration_disk_probe.py` uses the native exact-count planner, places a fresh disposable world's spawn at block `(-2048, 110, -2048)` and requests terrain via stock temporary ticking areas. It checks whether the block at the center of each target chunk is readable, then hashes Overworld subchunk records in throwaway copies of the stopped database. The probe checks those hashes again after a separate server start, removal of any remaining fixture areas and a second graceful stop. A stored column here means the database contained at least one nonempty subchunk record. The reader never opens the active world database. [Stock ticking-area command](https://learn.microsoft.com/en-us/minecraft/creator/commands/commands/tickingarea?view=minecraft-bedrock-stable) · [Offline database reader](https://github.com/Amulet-Team/Amulet-LevelDB)
 
 | Windows BDS 1.26.71.1 build 54583804, Endstone 0.11.18 | Readable | Readability time | Stored after shutdown and reopen |
