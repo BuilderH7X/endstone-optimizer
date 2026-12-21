@@ -52,23 +52,25 @@ def ready(server, binary):
     server.bedrock = bedrock_process(server, binary)
 
 
-def phase(group, result, name, operation, require_pressure=True):
+def phase(group, result, name, operation, require_pressure=True, headroom_mib=16):
+    high = None
     if require_pressure:
         set_limit(group, "memory.high", "max")
         readings = []
         for _ in range(6):
             readings.append(int((group / "memory.current").read_text()))
             time.sleep(.12)
-        set_limit(group, "memory.high", max(720 * MIB, min(readings) + 24 * MIB))
+        high = max(710 * MIB, min(readings) + headroom_mib * MIB)
+        set_limit(group, "memory.high", high)
     start = counters(group)
     began = time.monotonic()
     operation()
     end = counters(group)
     changes = {k: v - start["events"][k] for k, v in end["events"].items()}
     result[name] = {"elapsed_s": time.monotonic() - began, "events_delta": changes,
-                    "current_bytes": end["current_bytes"], "peak_bytes": end["peak_bytes"]}
+                    "memory_high_bytes": high, "current_bytes": end["current_bytes"], "peak_bytes": end["peak_bytes"]}
     if require_pressure and not changes["high"]:
-        raise RuntimeError(f"The cgroup did not observe memory.high pressure during {name}")
+        result.setdefault("unverified_pressure_phases", []).append(name)
     if changes["oom_kill"]:
         raise RuntimeError(f"The cgroup killed a process during {name}")
 
@@ -109,17 +111,18 @@ def main():
         raise RuntimeError("The pressure fixture is missing its computation pack")
 
     result = {}
-    ballast = '''import sys, time
+    ballast = '''import mmap, time
 keep = bytearray(288 * 1024**2)
 for i in range(0, len(keep), 4096):
     keep[i] = 1
 print("ready", flush=True)
 while True:
-    pulse = bytearray(48 * 1024**2)
-    for i in range(0, len(pulse), 4096):
-        pulse[i] = 1
-    time.sleep(.3)
-    del pulse
+    size = 48 * 1024**2
+    with mmap.mmap(-1, size, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS) as pulse:
+        for i in range(0, size, 4096):
+            pulse[i] = 1
+        time.sleep(.28)
+    time.sleep(.10)
 '''
     set_limit(group, "memory.max", 1700 * MIB)
     set_limit(group, "memory.swap.max", 0)
@@ -135,8 +138,10 @@ while True:
         end = counters(group)
         result["world_load"] = {"events_delta": {k: v - begin["events"][k] for k, v in end["events"].items()},
                                 "peak_bytes": end["peak_bytes"]}
-        if not result["world_load"]["events_delta"]["high"] or result["world_load"]["events_delta"]["oom_kill"]:
-            raise RuntimeError("World load did not complete under reclaim without an OOM kill")
+        if not result["world_load"]["events_delta"]["high"]:
+            result.setdefault("unverified_pressure_phases", []).append("world_load")
+        if result["world_load"]["events_delta"]["oom_kill"]:
+            raise RuntimeError("The cgroup killed a process during world load")
 
         def load():
             rows, seconds, _, _ = measure(server, server.bedrock, "B", 60, 2)
@@ -162,8 +167,8 @@ while True:
                     return
                 time.sleep(.3)
 
-        phase(group, result, "report", pressured_reports)
-        phase(group, result, "regions", lambda: observe_regions(server, False))
+        phase(group, result, "report", pressured_reports, headroom_mib=4)
+        phase(group, result, "regions", lambda: observe_regions(server, False), headroom_mib=8)
         set_limit(group, "memory.high", "max")
         phase(group, result, "recovered_report", lambda: verify_report(server, world), require_pressure=False)
         result["shutdown"] = server.close()
@@ -188,6 +193,8 @@ while True:
         reopened = None
         if not result["restart_shutdown"]["graceful_shutdown"]:
             raise RuntimeError("The restored server failed to shut down gracefully")
+        if result.get("unverified_pressure_phases"):
+            raise RuntimeError(f"No cgroup high events in {result['unverified_pressure_phases']}")
     finally:
         set_limit(group, "memory.high", "max")
         for active in (server, reopened):
