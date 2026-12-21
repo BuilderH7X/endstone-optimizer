@@ -1,5 +1,8 @@
 name: Acceleration memory controls
 on:
+  push:
+    branches: [codex/v1.1.0-acceleration]
+    paths: [.github/workflows/acceleration-memory.yml]
   workflow_dispatch:
     inputs:
       minutes:
@@ -59,7 +62,7 @@ jobs:
           path: build/linux
       - name: Measure native process memory and reopen the saved world
         env:
-          MINUTES_REQUESTED: ${{ inputs.minutes }}
+          MINUTES_REQUESTED: ${{ inputs.minutes || '120' }}
           MODE: ${{ matrix.mode }}
           PACKS: ${{ matrix.packs }}
         run: |
