@@ -199,6 +199,7 @@ jobs:
           cp docs/acceleration-install.md "$dist/INSTALL.md"
           cp docs/acceleration-preview.md "$dist/RELEASE-NOTES.md"
           cp docs/v1.1.0-development-progress.md "$dist/BENCHMARKS.md"
+          cp docs/acceleration-stage-1.md "$dist/"
           python -c 'import json,sys; print(json.dumps(dict(zip(("commit","endstone","bds","bds_build","platform","plugin_version"),sys.argv[1:],strict=True)),indent=2))' "$GITHUB_SHA" 0.11.18 1.26.71.1 "$bds_build" "$target" 1.1.0-dev > "$dist/BUILD.json"
           python tests/release_package.py "$target" "$out/$bundle" --candidate --from-dist "$dist"
           python tests/release_package.py "$target" "$out/$bundle" --candidate --extract "$extracted" > "$out/SHA256SUMS"
