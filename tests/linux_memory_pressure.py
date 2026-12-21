@@ -1,0 +1,176 @@
+
+"""Exercise the pinned disposable BDS under an isolated Linux cgroup v2 limit."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks/tools"))
+from run import Server, bedrock_process, stage, write_json
+from startup import BUILD, RUNTIMES, add_workload, observe_regions, provision, sustain
+
+MIB = 1024**2
+
+
+def set_limit(group, filename, value):
+    subprocess.run(["sudo", "tee", str(group / filename)], input=f"{value}\n", text=True,
+                   stdout=subprocess.DEVNULL, check=True)
+
+
+def counters(group):
+    events = {name: int(value) for name, value in
+              (line.split() for line in (group / "memory.events").read_text().splitlines())}
+    return {"events": events, "current_bytes": int((group / "memory.current").read_text()),
+            "peak_bytes": int((group / "memory.peak").read_text())}
+
+
+def enter(group, command):
+    return ["sudo", "bash", "-ec", 'printf "%s\\n" "$$" > "$1/cgroup.procs"; shift; '
+            'exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups "$@"',
+            "optimizer-fixture", str(group), *command]
+
+
+def launcher(folder):
+    return [sys.executable, "-u", "-m", "endstone", "--no-interactive", "--yes", "--server-folder", str(folder)]
+
+
+def ready(server, binary):
+    server.wait(r"Version: 1\.26\.71\.1\b", timeout=120)
+    if server.wait(BUILD.pattern)[1] != "54583820":
+        raise RuntimeError("Pressure fixture started an unexpected BDS build")
+    server.wait(r"This server is running Endstone version: 0\.11\.18\b")
+    server.wait(r"Endstone Optimizer v1\.1\.0-dev\b")
+    server.wait(r"\[CORE-001\] Endstone Optimizer enabled")
+    server.wait(r"Server started\.")
+    server.request("list", r"0/\d+ players online")
+    server.bedrock = bedrock_process(server, binary)
+
+
+def phase(group, result, name, operation, require_pressure=True):
+    start = counters(group)
+    began = time.monotonic()
+    operation()
+    end = counters(group)
+    changes = {k: v - start["events"][k] for k, v in end["events"].items()}
+    result[name] = {"elapsed_s": time.monotonic() - began, "events_delta": changes,
+                    "current_bytes": end["current_bytes"], "peak_bytes": end["peak_bytes"]}
+    if require_pressure and not changes["high"]:
+        raise RuntimeError(f"The cgroup did not observe memory.high pressure during {name}")
+    if changes["oom_kill"]:
+        raise RuntimeError(f"The cgroup killed a process during {name}")
+
+
+def verify_report(server, folder):
+    seq = server.sequence
+    tag = server.request("eo report", r"Report queued: (history-[\d-]+)")[1]
+    server.wait(rf"Report ready: {tag}\b", after=seq, timeout=60)
+    report = json.loads((folder / "plugins/optimizer/reports" / tag / "report.json").read_text())
+    if not report["samples"] or report["optimization"]["acceleration"]["active_profile"] != "safe":
+        raise RuntimeError("The pressured report was empty or inconsistent")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--plugin", required=True, type=Path)
+    parser.add_argument("--group", required=True, type=Path)
+    args = parser.parse_args()
+    group = args.group.resolve(strict=True)
+    if group.parent != Path("/sys/fs/cgroup") or not group.name.startswith("eo-preview-pressure-"):
+        parser.error("Use the disposable group created for this fixture")
+    out = args.out.resolve()
+    out.mkdir(parents=True)
+    bds, archive = RUNTIMES["0.11.18"]
+    runtime, binary = provision(out, bds, archive["posix"])
+    world = out / "world"
+    options = SimpleNamespace(runtime=runtime, plugin=args.plugin.resolve(), seed=4310926, world_template=None,
+                              packs=0, duration=30, extended=False, incidents=False, monitoring_off=False)
+    stage(options, world, "D", {}, 34910, binary.name)
+    with (world / "server.properties").open("a") as properties:
+        properties.write("server-ip=127.0.0.1\n")
+    scripts = [p for p in add_workload(world, 10, entity_stress=True) if p["kind"] == "script"]
+
+    result = {}
+    ballast = '''import sys, time
+keep = bytearray(288 * 1024**2)
+for i in range(0, len(keep), 4096):
+    keep[i] = 1
+print("ready", flush=True)
+while True:
+    pulse = bytearray(32 * 1024**2)
+    for i in range(0, len(pulse), 4096):
+        pulse[i] = 1
+    time.sleep(.15)
+    del pulse
+'''
+    set_limit(group, "memory.max", 1700 * MIB)
+    set_limit(group, "memory.swap.max", 0)
+    set_limit(group, "memory.high", 800 * MIB)
+    server = reopened = None
+    helper = subprocess.Popen(enter(group, [sys.executable, "-u", "-c", ballast]), stdout=subprocess.PIPE, text=True)
+    try:
+        if helper.stdout.readline().strip() != "ready":
+            raise RuntimeError("Memory ballast failed to initialize")
+        begin = counters(group)
+        server = Server(enter(group, launcher(world)), world, out / "first.log", os.environ.copy())
+        ready(server, world / binary.name)
+        end = counters(group)
+        result["world_load"] = {"events_delta": {k: v - begin["events"][k] for k, v in end["events"].items()},
+                                "peak_bytes": end["peak_bytes"]}
+        if not result["world_load"]["events_delta"]["high"] or result["world_load"]["events_delta"]["oom_kill"]:
+            raise RuntimeError("World load did not complete under reclaim without an OOM kill")
+
+        def load():
+            samples = sustain(server, 60, scripts)
+            if samples["samples"][-1]["safety_stop"] or not samples["pack_results"]:
+                raise RuntimeError("The mixed workload exceeded the fixture limits")
+            result["sustained_summary"] = {"duration_s":samples["duration_s"], "script_marks": len(samples["pack_results"])}
+
+        phase(group, result, "sustained", load)
+        phase(group, result, "report", lambda: verify_report(server, world))
+        phase(group, result, "regions", lambda: observe_regions(server, False))
+        set_limit(group, "memory.high", "max")
+        phase(group, result, "recovered_report", lambda: verify_report(server, world), require_pressure=False)
+        result["shutdown"] = server.close()
+        server = None
+        if not result["shutdown"]["graceful_shutdown"]:
+            raise RuntimeError("Pressure fixture did not shut down gracefully")
+
+        scratch = out / "insufficient-memory"
+        stage(options, scratch, "D", {}, 34912, binary.name)
+        restricted = ["prlimit", f"--as={24 * MIB}", "--", *launcher(scratch)]
+        failed = subprocess.run(restricted, cwd=scratch, capture_output=True, text=True, timeout=25)
+        allocation_failure = bool(re.search(r"memoryerror|out of memory|not enough memory|cannot allocate memory|"
+                                            r"failed to map segment", failed.stdout + failed.stderr, flags=re.I))
+        result["insufficient_memory"] = {"exit_code": failed.returncode, "allocation_error": allocation_failure}
+        if failed.returncode <= 0 or not allocation_failure or (scratch / "worlds/eo-bench/db/CURRENT").exists():
+            raise RuntimeError("The scratch launch did not report a clean low-memory rejection before opening a database")
+
+        reopened = Server(launcher(world), world, out / "reopen.log", os.environ.copy())
+        ready(reopened, world / binary.name)
+        result["reopen_markers"] = observe_regions(reopened, True)["saved_test_blocks_verified"]
+        result["restart_shutdown"] = reopened.close()
+        reopened = None
+        if not result["restart_shutdown"]["graceful_shutdown"]:
+            raise RuntimeError("The restored server failed to shut down gracefully")
+    finally:
+        set_limit(group, "memory.high", "max")
+        for active in (server, reopened):
+            if active is not None:
+                active.close()
+        result["cgroup"] = counters(group)
+        write_json(out / "pressure.json", result)
+        # Only the disposable ballast remains in the dedicated scope.
+        set_limit(group, "cgroup.kill", 1)
+        helper.communicate(timeout=15)
+
+
+if __name__ == "__main__":
+    main()
+

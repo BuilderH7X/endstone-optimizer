@@ -6,7 +6,7 @@ on:
     inputs:
       benchmark:
         type: choice
-        options: [none, smoke, matrix, affinity, stable, chunks, legacy-chunks, sustained, startup-io, startup-cache, report-concurrency, history-snapshot, transport, soak15, soak240, candidate]
+        options: [none, smoke, matrix, affinity, stable, chunks, legacy-chunks, sustained, startup-io, startup-cache, report-concurrency, history-snapshot, transport, soak15, soak240, pressure, candidate]
         default: none
 permissions:
   contents: read
@@ -81,6 +81,14 @@ jobs:
         run: |
           python -m pip install endstone==0.11.18
           python benchmarks/tools/startup.py --out runs/stage1/soak --plugin build/linux/endstone_optimizer.so --variants off --repeats 1 --packs 10 --soak-minutes "${BENCHMARK#soak}"
+      - name: Test isolated cgroup memory pressure and recovery
+        if: inputs.benchmark == 'pressure' && runner.os == 'Linux'
+        run: |
+          python -m pip install endstone==0.11.18
+          group="/sys/fs/cgroup/eo-preview-pressure-$GITHUB_RUN_ID"
+          sudo mkdir "$group"
+          trap 'sudo rmdir "$group"' EXIT
+          python tests/linux_memory_pressure.py --out runs/stage1/pressure --plugin build/linux/endstone_optimizer.so --group "$group"
       - name: Attribute startup file operations
         if: inputs.benchmark == 'startup-io' && runner.os == 'Linux'
         shell: bash
@@ -235,4 +243,5 @@ jobs:
             runs/stage1/*/report-concurrency.jsonl
             runs/stage1/*/history-snapshot.jsonl
             runs/stage1/*/soak-progress.json
+            runs/stage1/*/pressure.json
           if-no-files-found: ignore
