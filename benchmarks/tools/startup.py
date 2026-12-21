@@ -249,7 +249,7 @@ def sustain(server, seconds, scripts):
 
 
 def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, region_world=None,
-           legacy_pregen=False, sustained_seconds=0, scripts=()):
+           legacy_pregen=False, sustained_seconds=0, scripts=(), workers=None):
     env = os.environ.copy()
     env.pop("EO_STARTUP_TRACE", None)
     trace_plugin = optimizer_version == "1.1.0-dev" and mode != "off"
@@ -270,6 +270,9 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
         observation(line, elapsed, events, mode != "off")
         if re.search(r"(Installing server v|Updating server from v|Download complete\. Verifying integrity)", line):
             events.setdefault("launcher_provisioning", {"elapsed_s": elapsed})
+        if workers is not None and "Contents of server.properties:" in line:
+            if match := re.search(r'"max-threads"\s*:\s*"?(\d+)"?', line):
+                events["bds_reported_worker_limit"] = {"elapsed_s": elapsed, "value": int(match[1])}
 
     server = Server(command, folder, log, env, observe)
     started = server.launch_time
@@ -334,6 +337,8 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
         raise RuntimeError("The disposable server did not stop cleanly")
     if "launcher_provisioning" in events:
         raise RuntimeError("Discarding startup trial because the launcher installed or updated BDS")
+    if workers is not None and events.get("bds_reported_worker_limit", {}).get("value") != workers:
+        raise RuntimeError("BDS did not confirm the requested max-threads setting")
     if not (folder / "worlds/eo-bench/db/CURRENT").is_file():
         raise RuntimeError("The server did not retain a world database")
     return {"build": build, "profile": mode, "events": events, "ready_resources": ready_resources,
@@ -419,7 +424,8 @@ def main():
                     report = launch(folder, folder / f"{world}.log", binary, mode, optimizer_version,
                                     cpus, bds, args.endstone, world if args.region_probe else None,
                                     args.legacy_pregen and world == "fresh",
-                                    args.sustained_seconds if world == "fresh" else 0, scripts)
+                                    args.sustained_seconds if world == "fresh" else 0, scripts,
+                                    args.max_threads)
                     report.update(repeat=repeat + 1, packs=count, variant=variant, world=world,
                                   pack_digests=[(pack["kind"], pack["sha256"]) for pack in packs])
                     trials.append(report)
