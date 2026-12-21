@@ -124,8 +124,8 @@ def provision(folder, bds, archive_hash):
     binary = runtime / ("bedrock_server.exe" if os.name == "nt" else "bedrock_server")
     if os.name != "nt":
         binary.chmod(0o755)
-    # Endstone's bootstrap marker uses the three-component game version.
-    (runtime / "version.txt").write_text(bds.rsplit(".", 1)[0], encoding="utf-8")
+    # Endstone compares its own two-component version, for example 26.71.
+    (runtime / "version.txt").write_text(bds.split(".", 1)[1].rsplit(".", 1)[0], encoding="utf-8")
     archive.unlink()
     return runtime, binary
 
