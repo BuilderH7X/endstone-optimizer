@@ -84,6 +84,8 @@ The checkpoint `167b29178e387f73e2c6f0b3e55b22e9b9b89487` passed Windows and Lin
 
 The next experiment needs a coordinate-scoped witness at the original BDS terrain generation and stored terrain load paths, with vanilla, metadata-only and edited-positive controls. Task enqueue alone cannot identify terrain origin. Keep the ladder at a single target until normal persistence and reopening without regeneration are both observed.
 
+The pinned Windows and Linux symbol manifests expose chunk scheduling, enqueue, ticking and the autosave candidate picker. They lack a verified terrain generation or storage-load boundary. The mirrored `ChunkSource` declarations for loading and creation do not supply concrete implementation bindings or an origin contract. Upstream main at `7b49e46d85e39fcd3a1d0ac4a6c47399209fff1b` did not add such a boundary relative to the pinned release. Until one is available, the probe exits unsuccessfully for unmodified terrain even when the stored-payload and readback checks pass. Its JSON reports `reopening_origin_unverified` in that case. Edited reader controls retain a separate verdict. [Pinned Windows bindings](https://github.com/EndstoneMC/endstone/blob/d90d27a2add4991c5fd24c6440bf80f3bedc92e5/src/bedrock/symbols/windows.h) · [Pinned Linux bindings](https://github.com/EndstoneMC/endstone/blob/d90d27a2add4991c5fd24c6440bf80f3bedc92e5/src/bedrock/symbols/linux.h) · [Upstream comparison](https://github.com/EndstoneMC/endstone/compare/d90d27a2add4991c5fd24c6440bf80f3bedc92e5...7b49e46d85e39fcd3a1d0ac4a6c47399209fff1b)
+
 | Gate | Status |
 | --- | --- |
 | A. Reproducible BDS engine acceleration | **BLOCKED**. Neither node reuse nor the idle-budget check demonstrated a reproducible live gain. |

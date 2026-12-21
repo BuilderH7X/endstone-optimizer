@@ -1,10 +1,16 @@
 import struct
 import unittest
 
-from pregeneration_disk_probe import chunk_record_key, classify_column, terrain_records
+from pregeneration_disk_probe import chunk_record_key, classify_column, persistence_verdict, terrain_records
 
 
 class ChunkDiskOracleTests(unittest.TestCase):
+    def test_storage_evidence_without_origin_cannot_pass_unmodified_terrain(self):
+        self.assertEqual(persistence_verdict(storage_verified=True, edited_control=False),
+                         "reopening_origin_unverified")
+        self.assertEqual(persistence_verdict(storage_verified=True, edited_control=True), "edited_control_verified")
+        self.assertEqual(persistence_verdict(storage_verified=False, edited_control=True), "storage_evidence_failed")
+
     def test_implicit_and_explicit_dimension_with_negative_positions(self):
         origin = struct.pack("<ii", -128, -129)
         self.assertEqual(chunk_record_key(origin + b"\x2f\xfc"), (-128, -129, 0, "2f", -4))

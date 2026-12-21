@@ -57,6 +57,14 @@ def terrain_records(column):
     return [entry for entry in column if entry["tag"] in TERRAIN_TAGS]
 
 
+def persistence_verdict(*, storage_verified, edited_control):
+    if not storage_verified:
+        return "storage_evidence_failed"
+    if edited_control:
+        return "edited_control_verified"
+    return "reopening_origin_unverified"
+
+
 def disk_columns(path):
     from amulet.leveldb import LevelDB
 
@@ -414,14 +422,21 @@ def run_probe(args):
                 "preserved_existing_control": all(records == protected_history["baseline"]
                                                   for records in protected_history.values()) if args.existing_control else None,
                 "coordinates": evidence}
+    storage_verified = (
+        len(after) == args.count and finalized == args.count
+        and (not args.script_ticket or matched_blocks == args.count)
+        and results["preserved_existing_control"] is not False
+        and all(results[key] for key in ("reopen_exact_subchunks", "preserved_previous_columns",
+                                        "preserved_checkpoint_columns"))
+    )
+    verdict = persistence_verdict(storage_verified=storage_verified, edited_control=args.mark_fixture)
+    results["persistence_verdict"] = verdict
     write_json(args.out / "result.json", results)
     print(json.dumps({key: value for key, value in results.items() if key != "coordinates"}, indent=2))
-    if (len(after) != args.count or finalized != args.count or
-            (args.script_ticket and matched_blocks != args.count) or results["preserved_existing_control"] is False
-            or not all(results[key] for key in (
-        "reopen_exact_subchunks", "preserved_previous_columns", "preserved_checkpoint_columns"
-    ))):
+    if verdict == "storage_evidence_failed":
         raise RuntimeError("Selected saved coverage or reopened terrain bytes did not match")
+    if verdict == "reopening_origin_unverified":
+        raise RuntimeError("Stored terrain evidence passed, but no verified engine witness identifies its reopening origin")
 
 
 if __name__ == "__main__":
