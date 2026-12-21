@@ -64,9 +64,29 @@ The source-level world-save probe calls the ordinary `ILevel::save` virtual meth
 
 The hosted research run uses Optimizer commit `09766c254b3982636ee3581785c45e8ca76a54ec` and isolated Endstone source patch equivalent to local commit `1cca809e7d3bebc9dae048a105f78b73225fd7fc`. Its benchmark compares the idle-budget flag within the same wheel and uses copies of a single disposable world template. [Hosted world-save and runtime screening](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/50877053016)
 
+### Recovered hosted results
+
+The workflow completed successfully as a research job. The native `ILevel::save` call returned on the server thread while the scripted area was ticking and the target was in state 11. The target had zero records before saving, after graceful shutdown and after separate reopening. The pre-existing protected column was preserved, and the later block samples matched. That readback can trigger regeneration. The probe observed no save-completion fence or pending-save count. Queue counters measure generation scheduling and cannot supply either save signal. The wheel SHA-256 was `d92a150573ec05c00021a868894bd54743d16ee591767a1b5a0080f9ef1092be`. [Raw Windows fixtures, samples and wheel digest](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/50877053016/artifacts/17471963178)
+
+The ten Windows pairs alternated control-first and candidate-first. Both used the same wheel and world template. The idle-budget environment flag was the tested difference. Every trial stopped gracefully and peaked at 231 loaded columns. This peak measures residency. A completed-chunk throughput count and authenticated gameplay parity remain unverified.
+
+| Metric | Control median | Candidate median | Median paired change |
+| --- | ---: | ---: | ---: |
+| Trial mean MSPT | 1.324 | 1.416 | +4.73% |
+| Trial sampled P95 MSPT | 5.330 | 5.525 | +1.17% |
+| Trial sampled P99 MSPT | 5.570 | 5.750 | +3.78% |
+| CPU, percent of one core | 98.587 | 100.479 | +0.63% |
+| Startup seconds | 3.798 | 3.730 | −3.10% |
+
+P95 and P99 describe one-second status samples. Trial mean MSPT standard deviation increased from 0.261 to 0.620 ms, and six of ten pairs had higher candidate mean MSPT. The separate traced world-save run observed 1,028 polls, two empty polls, 618 unavailable budgets and 464 dequeued tasks. The empty fast path takes the queue mutex and bypasses budget sampling before any task pop. A producer can enqueue after an empty observation, so later callbacks and the tick-driven feed remain responsible for wakeups. This experiment did not verify wakeup latency, fairness under concurrent live traffic, or teardown parity. Reject the candidate for production in this pass.
+
+The checkpoint `167b29178e387f73e2c6f0b3e55b22e9b9b89487` passed Windows and Linux preview package tests. Independent download checks matched the ZIP SHA-256 and all 15 payload checksums in each package. [Exact-checkpoint CI](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/50878561109) · [Preview downloads](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/50879856117)
+
+The next experiment needs a coordinate-scoped witness at the original BDS terrain generation and stored terrain load paths, with vanilla, metadata-only and edited-positive controls. Task enqueue alone cannot identify terrain origin. Keep the ladder at a single target until normal persistence and reopening without regeneration are both observed.
+
 | Gate | Status |
 | --- | --- |
-| A. Reproducible BDS engine acceleration | **BLOCKED**. The earlier node-reuse result was rejected. The new idle-budget check needs measured live gains and compatibility evidence. |
+| A. Reproducible BDS engine acceleration | **BLOCKED**. Neither node reuse nor the idle-budget check demonstrated a reproducible live gain. |
 | B. Configurable spawn-centered generation with verified persistence | **BLOCKED**. A reliable unmodified single target and a supported commit and recovery contract are still required. |
 | Official-runtime compatibility, regression and package tests | The monitoring preview has separate exact-commit CI. Experimental source wheels remain isolated. |
 | FastBoot and non-ticking RAM lease | **BLOCKED**. The current startup spans do not establish removable work, and the SDK has no supported non-ticking residency or accounting contract. |
