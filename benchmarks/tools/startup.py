@@ -14,6 +14,7 @@ import struct
 import sys
 import threading
 import time
+import platform
 import uuid
 import zlib
 from pathlib import Path
@@ -27,22 +28,26 @@ import psutil
 from packs import NAMESPACE, generate
 from run import Server, bedrock_process, sha256, stage, write_json
 
-BDS = "1.26.71.1"
-ARCHIVE_HASH = {
-    "nt": "eb4e3845b3d4bb31b4bbb520fa0c102e4106e2f94df3dd9b17dc57273d2d29ed",
-    "posix": "dfc2a3ff333d486442b774afac16ea1ef45bdb6f52bdd894add89573fbba2bb6",
+RUNTIMES = {
+    "0.11.18": ("1.26.71.1", {
+        "nt": "eb4e3845b3d4bb31b4bbb520fa0c102e4106e2f94df3dd9b17dc57273d2d29ed",
+        "posix": "dfc2a3ff333d486442b774afac16ea1ef45bdb6f52bdd894add89573fbba2bb6",
+    }),
+    "0.11.17": ("1.26.70.3", {
+        "nt": "f6ab4f35d22a74bfe2cb578fe071d58a99ff37bda49baff455319dfd6a9cc82c",
+        "posix": "495b0440c31fe2eb721fe9a3c57144456dda202e70c464fac96dc501670560fb",
+    }),
 }
 MARKERS = {
     "bds_start_banner": re.compile(r"Starting Server"),
-    "bds_version_banner": re.compile(rf"Version: {re.escape(BDS)}\b"),
-    "endstone_version_banner": re.compile(r"This server is running Endstone version: 0\.11\.18\b"),
+    "bds_version_banner": re.compile(r"Version: 1\.26\.(?:70\.3|71\.1)\b"),
+    "endstone_version_banner": re.compile(r"This server is running Endstone version: 0\.11\.(?:17|18)\b"),
     "world_open_reported": re.compile(r"Opening level "),
     "pack_stack_reported": re.compile(r"Pack Stack"),
     "network_listener_reported": re.compile(r"IPv[46] supported, port:|Accepting clients on"),
     "server_ready_reported": re.compile(r"Server started\."),
 }
 PLUGIN_MARKER = re.compile(r"EO_STARTUP v1 (plugin_(?:load|enable)_(?:begin|end))(?: (\d+))?$")
-VERSION = re.compile(rf"Version: {re.escape(BDS)}\b")
 BUILD = re.compile(r"Build ID: (\d+)")
 
 
@@ -103,15 +108,15 @@ def add_workload(folder, count):
     return [(pack["kind"], pack["sha256"]) for pack in behavior + resources]
 
 
-def provision(folder):
+def provision(folder, bds, archive_hash):
     platform = "win" if os.name == "nt" else "linux"
     archive = folder / "official.zip"
-    source = f"https://www.minecraft.net/bedrockdedicatedserver/bin-{platform}/bedrock-server-{BDS}.zip"
+    source = f"https://www.minecraft.net/bedrockdedicatedserver/bin-{platform}/bedrock-server-{bds}.zip"
     with urlopen(Request(source, headers={"User-Agent": "Mozilla/5.0"}), timeout=90) as response, archive.open("wb") as target:
         while block := response.read(1024 * 1024):
             target.write(block)
     digest = sha256(archive)
-    if digest != ARCHIVE_HASH[os.name]:
+    if digest != archive_hash:
         raise RuntimeError(f"Official archive digest mismatch: {digest}")
     runtime = folder / "runtime"
     with ZipFile(archive) as package:
@@ -119,6 +124,8 @@ def provision(folder):
     binary = runtime / ("bedrock_server.exe" if os.name == "nt" else "bedrock_server")
     if os.name != "nt":
         binary.chmod(0o755)
+    # Endstone's bootstrap marker uses the three-component game version.
+    (runtime / "version.txt").write_text(bds.rsplit(".", 1)[0], encoding="utf-8")
     archive.unlink()
     return runtime, binary
 
@@ -157,10 +164,11 @@ def snapshot(process, detailed=False):
         return result
 
 
-def launch(folder, log, binary, mode, plugin, cpus):
+def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone):
     env = os.environ.copy()
     env.pop("EO_STARTUP_TRACE", None)
-    if mode != "off":
+    trace_plugin = optimizer_version == "1.1.0-dev" and mode != "off"
+    if trace_plugin:
         env["EO_STARTUP_TRACE"] = "1"
     command = [sys.executable, "-u", "-m", "endstone", "--no-interactive", "--yes",
                "--server-folder", str(folder)]
@@ -169,8 +177,12 @@ def launch(folder, log, binary, mode, plugin, cpus):
     events, samples = {}, deque(maxlen=4096)
     dropped_samples = 0
     done = threading.Event()
-    server = Server(command, folder, log, env,
-                    lambda line, elapsed: observation(line, elapsed, events, mode != "off"))
+    def observe(line, elapsed):
+        observation(line, elapsed, events, mode != "off")
+        if re.search(r"(Installing server v|Updating server from v|Download complete\. Verifying integrity)", line):
+            events.setdefault("launcher_provisioning", {"elapsed_s": elapsed})
+
+    server = Server(command, folder, log, env, observe)
     started = server.launch_time
     launcher_created_s = time.monotonic() - started
 
@@ -194,13 +206,13 @@ def launch(folder, log, binary, mode, plugin, cpus):
     if mode == "detailed":
         worker.start()
     try:
-        server.wait(VERSION.pattern, timeout=180)
+        server.wait(rf"Version: {re.escape(bds)}\b", timeout=180)
         build = server.wait(BUILD.pattern).group(1)
-        server.wait(r"This server is running Endstone version: 0\.11\.18\b")
-        if plugin:
-            server.wait(r"Endstone Optimizer v1\.1\.0-dev")
+        server.wait(rf"This server is running Endstone version: {re.escape(endstone)}\b")
+        if optimizer_version:
+            server.wait(rf"Endstone Optimizer v{re.escape(optimizer_version)}\b")
             server.wait(r"\[CORE-001\] Endstone Optimizer enabled")
-            if mode != "off":
+            if trace_plugin:
                 server.wait(r"EO_STARTUP v1 plugin_enable_end \d+")
         server.wait(MARKERS["server_ready_reported"].pattern, timeout=180)
         done.set()
@@ -218,6 +230,8 @@ def launch(folder, log, binary, mode, plugin, cpus):
         shutdown = server.close()
     if not shutdown["graceful_shutdown"] or server.bedrock.is_running():
         raise RuntimeError("The disposable server did not stop cleanly")
+    if "launcher_provisioning" in events:
+        raise RuntimeError("Discarding startup trial because the launcher installed or updated BDS")
     if not (folder / "worlds/eo-bench/db/CURRENT").is_file():
         raise RuntimeError("The server did not retain a world database")
     return {"build": build, "profile": mode, "events": events, "ready_resources": ready_resources,
@@ -245,15 +259,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--plugin", required=True, type=Path)
+    parser.add_argument("--endstone", choices=RUNTIMES, default="0.11.18")
     parser.add_argument("--repeats", type=int, default=5, choices=range(1, 11))
     parser.add_argument("--packs", type=int, nargs="+", default=[0], choices=[0, 10, 25, 50])
     parser.add_argument("--variants", nargs="+", default=["stock", "off", "light", "detailed"],
                         choices=["stock", "off", "light", "detailed"])
     parser.add_argument("--max-threads", type=int, choices=[1, 2, 3, 4, 6, 8, 16])
     parser.add_argument("--cpu-count", type=int, choices=[1, 2, 3, 4, 6])
+    parser.add_argument("--port", type=int, default=34810)
     args = parser.parse_args()
-    if importlib.metadata.version("endstone") != "0.11.18":
-        parser.error("Install the pinned Endstone 0.11.18 runtime")
+    if importlib.metadata.version("endstone") != args.endstone:
+        parser.error(f"Install the pinned Endstone {args.endstone} runtime")
+    if not 1024 <= args.port < 65535 or len(set(args.packs)) != len(args.packs) or len(set(args.variants)) != len(args.variants):
+        parser.error("Use a valid port pair and unique workload counts and variants")
+    bds, archive_hashes = RUNTIMES[args.endstone]
+    archive_hash = archive_hashes[os.name]
     cpus = None
     if args.cpu_count:
         if not hasattr(os, "sched_getaffinity"):
@@ -263,10 +283,11 @@ def main():
             parser.error("The requested CPUs are unavailable")
     output = args.out.resolve()
     output.mkdir(parents=True)
-    runtime, binary = provision(output)
+    runtime, binary = provision(output, bds, archive_hash)
     # The archive is verified before extraction. Record the resulting executable too.
-    provenance = {"endstone": "0.11.18", "bds": BDS, "archive_sha256": ARCHIVE_HASH[os.name],
+    provenance = {"endstone": args.endstone, "bds": bds, "archive_sha256": archive_hash,
                   "executable_sha256": sha256(binary), "plugin_sha256": sha256(args.plugin),
+                  "platform": platform.platform(), "machine": platform.machine(),
                   "logical_cpus": os.cpu_count(), "affinity": cpus, "max_threads": args.max_threads,
                   "file_cache": "uncontrolled", "seed": 4310926}
     write_json(output / "environment.json", provenance)
@@ -279,12 +300,15 @@ def main():
                 opts = SimpleNamespace(runtime=runtime, plugin=args.plugin.resolve(), seed=provenance["seed"],
                                        world_template=None, packs=0, duration=30, extended=False,
                                        incidents=False, monitoring_off=False, bds_max_threads=args.max_threads)
-                port = 34810
-                stage(opts, folder, "B" if variant == "stock" else "D", {}, port, binary.name)
+                stage(opts, folder, "B" if variant == "stock" else "D", {}, args.port, binary.name)
+                with (folder / "server.properties").open("a", encoding="utf-8") as properties_file:
+                    properties_file.write("server-ip=127.0.0.1\n")
                 pack_digests = add_workload(folder, count)
                 mode = "off" if variant == "stock" else variant
+                optimizer_version = None if variant == "stock" else ("1.0.0" if args.endstone == "0.11.17" else "1.1.0-dev")
                 for world in ("fresh", "reopened"):
-                    report = launch(folder, folder / f"{world}.log", binary, mode, variant != "stock", cpus)
+                    report = launch(folder, folder / f"{world}.log", binary, mode, optimizer_version,
+                                    cpus, bds, args.endstone)
                     report.update(repeat=repeat + 1, packs=count, variant=variant, world=world,
                                   pack_digests=pack_digests)
                     trials.append(report)
