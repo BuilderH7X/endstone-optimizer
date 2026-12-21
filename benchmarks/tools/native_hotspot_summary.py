@@ -23,7 +23,8 @@ def summarize(path):
     capture = parse(path)
     threads = defaultdict(lambda: {"stack_roots": 0, "exclusive_weight": defaultdict(float)})
     for thread in capture["threads"]:
-        group = "server_thread" if thread["name"].strip().lower() == "server thread" else "other_threads"
+        thread_name = thread["name"].split(" (#", 1)[0].strip().lower()
+        group = "server_thread" if thread_name in ("server thread", "mc_server") else "other_threads"
         counts = threads[group]
         counts["stack_roots"] += 1
         for row in thread["hotspots"]:
