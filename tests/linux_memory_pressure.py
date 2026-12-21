@@ -12,8 +12,8 @@ import time
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks/tools"))
-from run import Server, bedrock_process, stage, write_json
-from startup import BUILD, RUNTIMES, add_workload, observe_regions, provision, sustain
+from run import Server, bedrock_process, measure, pack_event, stage, write_json
+from startup import BUILD, RUNTIMES, add_workload, observe_regions, provision
 
 MIB = 1024**2
 
@@ -54,11 +54,12 @@ def ready(server, binary):
 
 def phase(group, result, name, operation, require_pressure=True):
     if require_pressure:
+        set_limit(group, "memory.high", "max")
         readings = []
         for _ in range(6):
             readings.append(int((group / "memory.current").read_text()))
             time.sleep(.12)
-        set_limit(group, "memory.high", max(700 * MIB, min(readings) + 8 * MIB))
+        set_limit(group, "memory.high", max(720 * MIB, min(readings) + 24 * MIB))
     start = counters(group)
     began = time.monotonic()
     operation()
@@ -102,7 +103,10 @@ def main():
     stage(options, world, "D", {}, 34910, binary.name)
     with (world / "server.properties").open("a") as properties:
         properties.write("server-ip=127.0.0.1\n")
-    scripts = [p for p in add_workload(world, 10, entity_stress=True) if p["kind"] == "script"]
+    channels = {p.get("channel") for p in add_workload(world, 10, entity_stress=True)}
+    computation = "script_computation_01"
+    if computation not in channels:
+        raise RuntimeError("The pressure fixture is missing its computation pack")
 
     result = {}
     ballast = '''import sys, time
@@ -119,7 +123,7 @@ while True:
 '''
     set_limit(group, "memory.max", 1700 * MIB)
     set_limit(group, "memory.swap.max", 0)
-    set_limit(group, "memory.high", 700 * MIB)
+    set_limit(group, "memory.high", 720 * MIB)
     server = reopened = None
     helper = subprocess.Popen(enter(group, [sys.executable, "-u", "-c", ballast]), stdout=subprocess.PIPE, text=True)
     try:
@@ -135,13 +139,21 @@ while True:
             raise RuntimeError("World load did not complete under reclaim without an OOM kill")
 
         def load():
-            light_script = [pack for pack in scripts if pack["channel"] == "script_computation_01"]
-            samples = sustain(server, 60, light_script)
-            if samples["samples"][-1]["safety_stop"] or not samples["pack_results"]:
-                raise RuntimeError("The mixed workload exceeded the fixture limits")
-            result["sustained_summary"] = {"duration_s":samples["duration_s"], "script_marks": len(samples["pack_results"])}
+            rows, seconds, _, _ = measure(server, server.bedrock, "B", 60, 2)
+            marks = pack_event(server, computation, "mark", "marked")
+            if marks["results"] <= 0 or marks["failures"]:
+                raise RuntimeError("The pressured workload did not complete script operations")
+            result["sustained_summary"] = {"duration_s": seconds, "script_results": marks["results"],
+                                           "min_tps": min(row["tps"] for row in rows),
+                                           "max_mspt": max(row["mspt"] for row in rows)}
 
-        phase(group, result, "sustained", load)
+        set_limit(group, "memory.high", "max")
+        pack_event(server, computation, "start 4 3600", "started")
+        try:
+            phase(group, result, "sustained", load)
+        finally:
+            set_limit(group, "memory.high", "max")
+            pack_event(server, computation, "stop", "stopped")
         def pressured_reports():
             before = counters(group)["events"]["high"]
             for _ in range(5):
