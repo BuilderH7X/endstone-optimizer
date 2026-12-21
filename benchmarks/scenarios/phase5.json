@@ -29,6 +29,7 @@
   },
   "world-reopen": {"template_required": true},
   "world-chunk-cycle": {"region_cycle_s": 30, "region_cycle_areas": 4},
+  "world-chunk-idle-budget": {"region_cycle_s": 8, "region_cycle_areas": 4},
   "world-mixed-cycle": {"mode": "script-mixed", "ticking_area": true, "weight": 12,
                        "region_cycle_s": 30, "region_cycle_areas": 4},
   "world-extended-cycle": {"mode": "script-mixed", "ticking_area": true, "weight": 8,

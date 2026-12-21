@@ -1,0 +1,138 @@
+diff --git a/src/endstone/core/command/command_map.cpp b/src/endstone/core/command/command_map.cpp
+index 187530bf6..55c35902b 100644
+--- a/src/endstone/core/command/command_map.cpp
++++ b/src/endstone/core/command/command_map.cpp
+@@ -34,4 +34,5 @@
+ #include "bedrock/world/level/chunk/level_chunk.h"
+ #include "bedrock/world/level/dimension/dimension.h"
++#include "bedrock/world/level/level.h"
+ #include "endstone/core/command/command_usage_parser.h"
+ #include "endstone/core/command/defaults/ban_command.h"
+@@ -50,4 +51,5 @@
+ #include "endstone/core/permissions/default_permissions.h"
+ #include "endstone/core/level/dimension.h"
++#include "endstone/core/level/chunk_task_queue.h"
+ #include "endstone/core/server.h"
+
+@@ -73,5 +75,6 @@ public:
+         }
+         int x{}, z{};
+-        if (args.size() != 3 || (args[0] != "state" && args[0] != "save") ||
++        if (args.size() != 3 ||
++            (args[0] != "state" && args[0] != "save" && args[0] != "world-save" && args[0] != "queue") ||
+             !parse(args[1], x) || !parse(args[2], z)) {
+             return false;
+@@ -81,4 +84,10 @@ public:
+             return true;
+         }
++        if (args[0] == "queue") {
++            const auto counts = ChunkTaskQueue::getResearchPollCounts();
++            sender.sendMessage("EO_CHUNK_QUEUE calls={} empty={} budget_unavailable={} dequeued={}", counts.calls,
++                               counts.empty, counts.budget_unavailable, counts.dequeued);
++            return true;
++        }
+         auto *level = server.getEndstoneLevel();
+         auto *dimension = level ? level->getDimension("overworld") : nullptr;
+@@ -94,5 +103,9 @@ public:
+         const bool before = source.isChunkSaved(position);
+         const bool eligible = chunk && state == ChunkState::Loaded && !before;
+-        const bool submitted = args[0] == "save" && eligible && source.saveLiveChunk(*chunk);
++        bool submitted = args[0] == "save" && eligible && source.saveLiveChunk(*chunk);
++        if (args[0] == "world-save" && chunk && state == ChunkState::Loaded && !std::exchange(world_save_called_, true)) {
++            level->getHandle().save();
++            submitted = true;
++        }
+         sender.sendMessage("EO_CHUNK_RESEARCH {} {} state={} before={} eligible={} submitted={} after={}",
+                            x, z, static_cast<int>(state), before, eligible, submitted,
+@@ -102,4 +115,6 @@ public:
+
+ private:
++    mutable bool world_save_called_ = false;
++
+     static bool parse(const std::string &arg, int &value)
+     {
+diff --git a/src/endstone/core/level/chunk_task_queue.cpp b/src/endstone/core/level/chunk_task_queue.cpp
+index 7f5413d3f..30e2e21cf 100644
+--- a/src/endstone/core/level/chunk_task_queue.cpp
++++ b/src/endstone/core/level/chunk_task_queue.cpp
+@@ -16,4 +16,6 @@
+
+ #include <algorithm>
++#include <cstdlib>
++#include <string_view>
+
+ #include "bedrock/core/threading/worker_pool.h"
+@@ -27,4 +29,11 @@ std::mutex queues_mutex;
+ std::vector<ChunkTaskQueue *> queues;
+ std::atomic<const WorkerPool *> worker_pool{nullptr};
++std::atomic<std::uint64_t> poll_calls{0}, empty_polls{0}, budget_unavailable{0}, dequeued{0};
++
++bool researchFlag(const char *name)
++{
++    const auto *value = std::getenv(name);
++    return value && std::string_view(value) == "1";
++}
+ }  // namespace
+
+@@ -109,9 +118,27 @@ std::unique_lock<std::mutex> ChunkTaskQueue::lockFeed()
+ std::vector<ChunkTaskQueue::ChunkTask> ChunkTaskQueue::pollTasks()
+ {
++    // Keep the existing budget and priority checks authoritative whenever work is present.
++    static const bool skip_idle_budget = researchFlag("ENDSTONE_IDLE_CHUNK_BUDGET_RESEARCH");
++    static const bool observe = researchFlag("ENDSTONE_CHUNK_POLL_TRACE");
++    if (observe) {
++        poll_calls.fetch_add(1, std::memory_order_relaxed);
++    }
++    if (skip_idle_budget && !queue_.peekFirst()) {
++        if (observe) {
++            empty_polls.fetch_add(1, std::memory_order_relaxed);
++        }
++        return {};
++    }
+     std::vector<ChunkTask> tasks;
+     const auto budget = getLaunchBudget();
++    if (observe && budget == 0) {
++        budget_unavailable.fetch_add(1, std::memory_order_relaxed);
++    }
+     while (tasks.size() < budget) {
+         const auto first = queue_.peekFirst();
+         if (first == nullptr) {
++            if (observe && tasks.empty()) {
++                empty_polls.fetch_add(1, std::memory_order_relaxed);
++            }
+             break;
+         }
+@@ -127,7 +154,16 @@ std::vector<ChunkTaskQueue::ChunkTask> ChunkTaskQueue::pollTasks()
+         tasks.push_back(*task);
+     }
++    if (observe && !tasks.empty()) {
++        dequeued.fetch_add(tasks.size(), std::memory_order_relaxed);
++    }
+     return tasks;
+ }
+
++ChunkTaskQueue::ResearchPollCounts ChunkTaskQueue::getResearchPollCounts()
++{
++    return {poll_calls.load(std::memory_order_relaxed), empty_polls.load(std::memory_order_relaxed),
++            budget_unavailable.load(std::memory_order_relaxed), dequeued.load(std::memory_order_relaxed)};
++}
++
+ std::size_t ChunkTaskQueue::getLaunchBudget() const
+ {
+diff --git a/src/endstone/core/level/chunk_task_queue.h b/src/endstone/core/level/chunk_task_queue.h
+index e2dd90327..03479b129 100644
+--- a/src/endstone/core/level/chunk_task_queue.h
++++ b/src/endstone/core/level/chunk_task_queue.h
+@@ -47,4 +47,12 @@ public:
+     static void launchQueuedTasks();
+
++    struct ResearchPollCounts {
++        std::uint64_t calls;
++        std::uint64_t empty;
++        std::uint64_t budget_unavailable;
++        std::uint64_t dequeued;
++    };
++    [[nodiscard]] static ResearchPollCounts getResearchPollCounts();
++
+     void queueTask(const ChunkTask &task);
+     [[nodiscard]] std::unique_lock<std::mutex> lockFeed();

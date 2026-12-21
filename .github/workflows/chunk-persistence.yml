@@ -1,0 +1,112 @@
+name: Chunk persistence research
+
+on:
+  push:
+    branches: [codex/v1.1.0-acceleration]
+    paths:
+      - '.github/workflows/chunk-persistence.yml'
+      - 'benchmarks/pack/chunk_persistence.js'
+      - 'docs/research/patches/endstone-0.11.18-world-save-idle-budget-probe.patch'
+      - 'tests/pregeneration_disk_probe.py'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-research:
+    runs-on: windows-2022
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Build the isolated Endstone wheel and coordinate planner
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $locator = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $locator -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Missing Windows x64 toolchain' }
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $env:Path = "C:\Program Files\LLVM\bin;$env:Path"
+          python -m pip install uv psutil
+          New-Item -ItemType Directory runs/evidence, runs/wheels, runs/bds | Out-Null
+          git clone --branch v0.11.18 --depth 1 https://github.com/EndstoneMC/endstone.git runs/endstone
+          if ((git -C runs/endstone rev-parse HEAD) -ne 'd90d27a2add4991c5fd24c6440bf80f3bedc92e5') {
+            throw 'Upstream source commit mismatch'
+          }
+          $patches = (Resolve-Path docs/research/patches).Path
+          $wheels = (Resolve-Path runs/wheels).Path
+          git -C runs/endstone apply "$patches/endstone-0.11.18-chunk-save-probe.patch"
+          git -C runs/endstone apply "$patches/endstone-0.11.18-world-save-idle-budget-probe.patch"
+          Push-Location runs/endstone
+          try {
+            $env:SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ENDSTONE = '0.11.18+chunkprobe.4'
+            python -m pip wheel --no-deps --wheel-dir $wheels .
+          } finally {
+            Pop-Location
+          }
+          $wheel = Get-ChildItem runs/wheels '*chunkprobe.4*.whl'
+          '{0}  {1}' -f (Get-FileHash $wheel.FullName).Hash.ToLowerInvariant(), $wheel.Name |
+            Set-Content runs/evidence/research-wheel-sha256.txt
+          cmake --preset windows-clang '-DOPTIMIZER_ENDSTONE_SDK=0.11.18'
+          cmake --build build/windows --target optimizer-tools --parallel
+      - name: Prepare the pinned BDS and storage reader
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:PYTHONPATH = (Resolve-Path benchmarks/tools).Path
+          @'
+          import os
+          from pathlib import Path
+          from startup import RUNTIMES, provision
+          version, archives = RUNTIMES["0.11.18"]
+          provision(Path("runs/bds"), version, archives[os.name])
+          '@ | python -
+          $wheel = Get-ChildItem runs/wheels '*chunkprobe.4*.whl'
+          python -m pip install $wheel.FullName amulet-leveldb==2.0.1a0.post250609161055
+      - name: Compare vanilla, the positive control and the native world-save probe
+        run: |
+          $reader = (Get-Command python).Source
+          function Invoke-Probe($Label, [string[]]$Extra) {
+            $output = "runs/$Label"
+            python tests/pregeneration_disk_probe.py --runtime runs/bds/runtime `
+              --executable-sha256 b291c6ad67f821e3fedef46a0b6f11a18c9168de7b4f321c7db8d69ad3680cd0 `
+              --reader $reader --tool build/windows/optimizer-tools.exe --workers 2 `
+              --port 41924 --count 1 --out $output @Extra
+            $probeExit = $LASTEXITCODE
+            if (!(Test-Path "$output/result.json")) { throw "Probe $Label stopped before disk readback ($probeExit)" }
+            Copy-Item "$output/result.json" "runs/evidence/$Label.json"
+          }
+          Invoke-Probe 'vanilla-ticket' @('--standalone', '--script-ticket', '--existing-control')
+          Invoke-Probe 'vanilla-block-edit' @('--standalone', '--mark-fixture')
+          Invoke-Probe 'native-world-save' @('--script-ticket', '--native-world-save', '--existing-control', '--settle-seconds', '10')
+          exit 0
+      - name: Screen the idle-budget change with ten matched pairs
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          Remove-Item Env:ENDSTONE_CHUNK_RESEARCH, Env:ENDSTONE_CHUNK_POLL_TRACE -ErrorAction SilentlyContinue
+          foreach ($pair in 1..10) {
+            $order = if ($pair % 2) { 0, 1 } else { 1, 0 }
+            foreach ($variant in $order) {
+              $env:ENDSTONE_IDLE_CHUNK_BUDGET_RESEARCH = [string]$variant
+              $out = "runs/pair-$pair-$variant"
+              python benchmarks/tools/run.py --runtime runs/bds/runtime --bds-version 1.26.71.1 `
+                --scenario world-chunk-idle-budget --variants B --loopback `
+                --world-template runs/vanilla-ticket/server/worlds/eo-bench --out $out `
+                --port 41924 --repeats 1 --warmup 3 --duration 26 --interval 1
+              Copy-Item "$out/results.json" "runs/evidence/pair-$pair-$variant.json"
+              Copy-Item "$out/01-B/samples.csv" "runs/evidence/pair-$pair-$variant.csv"
+            }
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: chunk-persistence-windows-evidence
+          path: runs/evidence/
+          if-no-files-found: warn

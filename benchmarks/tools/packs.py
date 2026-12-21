@@ -13,7 +13,7 @@ MODES = ("entity-query", "script-computation", "custom-entity-ai",
          "entity-lifecycle", "json-repeated", "json-reused")
 SCRIPT_MODES = ("script-dimension", "script-entity", "script-block", "script-properties",
                 "script-items", "script-callback", "script-mixed")
-MODES += SCRIPT_MODES
+MODES += SCRIPT_MODES + ("chunk-persistence",)
 NAMESPACE = uuid.UUID("182825c6-6ab1-499a-8e2d-84cf9d787370")
 SCRIPT_API = "2.11.0"
 MAX_PACKS = 200
@@ -42,6 +42,8 @@ def generate(mode, index, destination, *, tick_limit=76000, with_script=True):
         entry = "script_api.js"
     if mode in ("json-repeated", "json-reused"):
         entry = "value_serialization.js"
+    if mode == "chunk-persistence":
+        entry = "chunk_persistence.js"
     script = (ROOT / "pack" / entry).read_text(encoding="utf-8")
     if tick_limit > 76000 and mode in SCRIPT_MODES:
         script = script.replace("ticks > 76000", f"ticks > {tick_limit}")

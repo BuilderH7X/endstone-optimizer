@@ -57,6 +57,7 @@ jobs:
           python -m pip install psutil==7.2.2
           ctest --test-dir build/${{ matrix.platform }} --output-on-failure
           python tests/test_startup.py
+          python tests/test_chunk_disk_oracle.py
       - name: Measure owned report calculations in serial and parallel
         if: inputs.benchmark == 'report-concurrency'
         shell: bash

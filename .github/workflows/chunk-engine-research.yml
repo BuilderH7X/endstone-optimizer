@@ -12,7 +12,6 @@ on:
       - 'benchmarks/tools/run.py'
       - 'tests/chunk_queue_benchmark.cpp'
       - 'tests/compare_chunk_queue.py'
-      - 'tests/pregeneration_disk_probe.py'
 
 permissions:
   contents: read
