@@ -3,6 +3,7 @@
 
 import argparse
 import itertools
+from importlib.metadata import version
 import json
 import os
 from pathlib import Path
@@ -41,13 +42,20 @@ def snapshot_database(reader, path):
 
 
 def rectangles(coordinates):
-    # Horizontal contiguous runs select only planner coordinates and stay within the game's area limit.
-    by_z = sorted((z, x) for x, z in coordinates)
-    for z, row in itertools.groupby(by_z, key=lambda pair: pair[0]):
+    rows = defaultdict(list)
+    for z, row in itertools.groupby(sorted((z, x) for x, z in coordinates), key=lambda pair: pair[0]):
         for _, run in itertools.groupby(enumerate(x for _, x in row), key=lambda item: item[1] - item[0]):
             xs = [x for _, x in run]
             for offset in range(0, len(xs), 100):
-                yield z, xs[offset:offset + 100]
+                span = xs[offset:offset + 100]
+                rows[span[0], span[-1]].append(z)
+    for (x_min, x_max), zs in sorted(rows.items()):
+        height = 100 // (x_max - x_min + 1)
+        for _, run in itertools.groupby(enumerate(zs), key=lambda item: item[1] - item[0]):
+            streak = [z for _, z in run]
+            for offset in range(0, len(streak), height):
+                band = streak[offset:offset + height]
+                yield x_min, band[0], x_max, band[-1]
 
 
 def wait_readable(server, x, z):
@@ -63,53 +71,120 @@ def wait_readable(server, x, z):
     raise RuntimeError(f"Planned chunk ({x}, {z}) did not become readable")
 
 
+def save_for_backup(server):
+    server.send("save hold")
+    began = time.monotonic()
+    try:
+        deadline = began + 60
+        while time.monotonic() < deadline:
+            reply = server.request("save query", r"(?i)ready to be copied|files are not ready|saving\.\.\.|syntax error|no save", timeout=8)
+            if "ready to be copied" in reply[0].lower():
+                return time.monotonic() - began
+            if re.search(r"(?i)syntax error|no save", reply[0]):
+                raise RuntimeError("The disposable server did not start a backup save")
+            time.sleep(.5)
+        raise RuntimeError("Backup snapshot did not become ready")
+    finally:
+        server.request("save resume", r"(?i)resum", timeout=10)
+
+
+def request_native_save(server, x, z):
+    prefix = rf"EO_CHUNK_RESEARCH {x} {z} "
+    state = prefix + r"state=(\d+) before=(true|false) eligible=(true|false) submitted=(true|false) after=(true|false)"
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        result = server.request(f"eochunkresearch state {x} {z}", state, timeout=5)
+        if result[2] == "true":
+            return "already_reported_saved"
+        if result[3] == "true":
+            saved = server.request(f"eochunkresearch save {x} {z}", state, timeout=5)
+            return "submitted" if saved[4] == "true" else "not_submitted"
+        time.sleep(.2)
+    return "never_loaded"
+
+
 def run_probe(args):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks/tools"))
     from run import Server, bedrock_process, sha256 as file_digest, stage, write_json
 
-    args.out.mkdir(parents=True)
+    runtime_version = version("endstone")
+    if (not args.native_save and runtime_version != "0.11.18") or (
+        args.native_save and runtime_version != "0.11.18+chunkprobe.1"
+    ):
+        raise RuntimeError(f"Unexpected installed Endstone build for this experiment: {runtime_version}")
     executable = "bedrock_server.exe" if sys.platform == "win32" else "bedrock_server"
     if file_digest(args.runtime / executable) != args.executable_sha256:
         raise RuntimeError("The research runtime digest did not match the pinned Bedrock executable")
     plan = json.loads(subprocess.check_output(
         [args.tool, "plan-chunks", "-2048", "-2048", "exact", str(args.count), "square"], text=True, timeout=15))
     coordinates = [tuple(chunk) for chunk in plan["coordinates"]]
-    assert len(set(coordinates)) == args.count and coordinates[0] == (-128, -128)
+    if len(coordinates) != args.count or len(set(coordinates)) != args.count or coordinates[0] != (-128, -128):
+        raise RuntimeError("Unexpected coordinate plan for the fixed fixture")
     keys = {f"{x},{z}" for x, z in coordinates}
     folder = args.out / "server"
     options = SimpleNamespace(runtime=args.runtime, seed=4310926, world_template=None, packs=0)
-    stage(options, folder, "B", {}, args.port, executable)
-    with (folder / "server.properties").open("a") as properties:
-        properties.write("server-ip=127.0.0.1\n")
     command = [sys.executable, "-u", "-m", "endstone", "--no-interactive", "--yes", "--server-folder", str(folder)]
     database = folder / "worlds/eo-bench/db"
     results = {}
+    save_results = defaultdict(int)
+    env = os.environ.copy()
+    env.pop("ENDSTONE_CHUNK_RESEARCH", None)
+    if args.native_save:
+        env["ENDSTONE_CHUNK_RESEARCH"] = "1"
+    areas = list(rectangles(coordinates))
+    coverage = [(x, z) for x1, z1, x2, z2 in areas for z in range(z1, z2 + 1) for x in range(x1, x2 + 1)]
+    if len(coverage) != args.count or set(coverage) != set(coordinates):
+        raise RuntimeError("Temporary areas must cover each planned coordinate exactly once")
+    if args.hold_areas and len(areas) > 10:
+        raise RuntimeError(f"Held coverage needs {len(areas)} areas, above the stock limit of ten")
+    args.out.mkdir(parents=True)
+    stage(options, folder, "B", {}, args.port, executable)
+    with (folder / "server.properties").open("a") as properties:
+        properties.write("server-ip=127.0.0.1\n")
+    held_names = []
     for mode in ("baseline", "generate", "reopen"):
-        server = Server(command, folder, args.out / f"{mode}.log", os.environ.copy())
+        server = Server(command, folder, args.out / f"{mode}.log", env)
         try:
             server.wait(r"Version: 1\.26\.71\.1\b", timeout=120)
-            server.wait(r"This server is running Endstone version: 0\.11\.18\b")
+            server.wait(rf"This server is running Endstone version: {re.escape(runtime_version)}(?=\s|$)")
             server.wait(r"Server started\.")
             server.bedrock = bedrock_process(server, folder / executable)
             server.request("list", r"0/\d+ players online")
             if mode == "baseline":
                 server.request("setworldspawn -2048 110 -2048", r"(?i)set.*world spawn")
-            if mode == "generate":
+            elif mode == "reopen":
+                for name in reversed(held_names):
+                    server.request(f"tickingarea remove {name}", "Removed ticking area")
+            elif mode == "generate":
                 started = time.monotonic()
                 elapsed = []
-                for z, xs in rectangles(coordinates):
+                for index, (x1, z1, x2, z2) in enumerate(areas):
                     begin = time.monotonic()
-                    server.request(f"tickingarea add {16*xs[0]} 64 {16*z} {16*xs[-1]} 64 {16*z} eo_disk_probe true",
+                    name = f"eo_disk_probe_{index}"
+                    server.request(f"tickingarea add {16*x1} 64 {16*z1} {16*x2} 64 {16*z2} {name} true",
                                    "Added ticking area")
                     try:
-                        for x in xs:
-                            wait_readable(server, x, z)
+                        for z in range(z1, z2 + 1):
+                            for x in range(x1, x2 + 1):
+                                wait_readable(server, x, z)
+                                if args.native_save:
+                                    save_results[request_native_save(server, x, z)] += 1
+                        if args.backup_snapshot and not args.hold_areas:
+                            results.setdefault("backup_snapshot_s", []).append(save_for_backup(server))
                     finally:
-                        server.request("tickingarea remove eo_disk_probe", "Removed ticking area")
+                        if args.hold_areas:
+                            held_names.append(name)
+                        else:
+                            server.request(f"tickingarea remove {name}", "Removed ticking area")
                     elapsed.append(time.monotonic() - begin)
-                results["generation_s"] = time.monotonic() - started
+                results["readable_s"] = time.monotonic() - started
                 results["area_wall_s"] = elapsed
-            server.request("tickingarea list", r"(?i)no ticking areas")
+                if args.backup_snapshot and args.hold_areas:
+                    results["backup_snapshot_s"] = [save_for_backup(server)]
+                if args.settle_seconds:
+                    time.sleep(args.settle_seconds)
+            if mode != "generate" or not args.hold_areas:
+                server.request("tickingarea list", r"(?i)no ticking areas")
         finally:
             shutdown = server.close()
         if not shutdown["graceful_shutdown"]:
@@ -123,6 +198,9 @@ def run_probe(args):
     reopened = results["reopen"].pop("selected")
     results |= {"pinned_executable_sha256": args.executable_sha256, "count": args.count,
                 "spawn_blocks": [-2048, 110, -2048], "platform": sys.platform,
+                "areas": len(areas), "held_through_stop": args.hold_areas,
+                "settle_seconds": args.settle_seconds, "native_save_results": dict(save_results),
+                "endstone_runtime": runtime_version,
                 "new_selected_columns": len(after.keys() - before.keys()),
                 "preserved_previous_columns": all(after.get(k) == v for k, v in before.items()),
                 "reopen_exact_subchunks": after == reopened}
@@ -139,8 +217,12 @@ if __name__ == "__main__":
     parser.add_argument("--tool", type=Path)
     parser.add_argument("--reader", type=Path)
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--count", type=int, choices=[100, 500, 1000, 5000, 10000], default=100)
+    parser.add_argument("--count", type=int, choices=[100, 500, 1000, 5000], default=100)
     parser.add_argument("--port", type=int, default=41926)
+    parser.add_argument("--hold-areas", action="store_true")
+    parser.add_argument("--settle-seconds", type=int, choices=range(0, 361), default=0, metavar="0..360")
+    parser.add_argument("--backup-snapshot", action="store_true")
+    parser.add_argument("--native-save", action="store_true")
     parser.add_argument("--inspect-copy", type=Path)
     args = parser.parse_args()
     if args.inspect_copy:
@@ -148,7 +230,6 @@ if __name__ == "__main__":
     else:
         if not all((args.runtime, args.executable_sha256, args.tool, args.reader, args.out)):
             parser.error("The fixture requires a pinned runtime, tool, LevelDB reader, and isolated output directory")
-        assert not args.out.exists()
         args.out = args.out.resolve()
         args.runtime = args.runtime.resolve(strict=True)
         run_probe(args)

@@ -1,0 +1,94 @@
+diff --git a/src/endstone/core/command/command_map.cpp b/src/endstone/core/command/command_map.cpp
+index 84df678ac..187530bf6 100644
+--- a/src/endstone/core/command/command_map.cpp
++++ b/src/endstone/core/command/command_map.cpp
+@@ -16,4 +16,6 @@
+
+ #include <algorithm>
++#include <charconv>
++#include <cstdlib>
+ #include <cctype>
+ #include <format>
+@@ -29,4 +31,7 @@
+ #include "bedrock/server/commands/command_registry.h"
+ #include "bedrock/server/server_instance.h"
++#include "bedrock/world/level/chunk/chunk_source.h"
++#include "bedrock/world/level/chunk/level_chunk.h"
++#include "bedrock/world/level/dimension/dimension.h"
+ #include "endstone/core/command/command_usage_parser.h"
+ #include "endstone/core/command/defaults/ban_command.h"
+@@ -44,8 +49,66 @@
+ #include "endstone/core/command/minecraft_command_wrapper.h"
+ #include "endstone/core/permissions/default_permissions.h"
++#include "endstone/core/level/dimension.h"
+ #include "endstone/core/server.h"
+
+ namespace endstone::core {
+
++namespace {
++// Console-only research command. No exported ABI changes and no retained world objects.
++class ChunkResearchCommand final : public EndstoneCommand {
++public:
++    ChunkResearchCommand() : EndstoneCommand("eochunkresearch")
++    {
++        setDescription("Inspect or submit a save for one loaded research chunk.");
++        setUsages("/eochunkresearch <mode: string> <x: int> <z: int>");
++        setPermissions("endstone.command.status");
++    }
++
++    bool execute(CommandSender &sender, const std::vector<std::string> &args) const override
++    {
++        auto &server = EndstoneServer::getInstance();
++        if (sender.asConsole() != &server.getCommandSender() || !server.isPrimaryThread()) {
++            sender.sendErrorMessage("Research requires the local server console.");
++            return true;
++        }
++        int x{}, z{};
++        if (args.size() != 3 || (args[0] != "state" && args[0] != "save") ||
++            !parse(args[1], x) || !parse(args[2], z)) {
++            return false;
++        }
++        if (!server.getOnlinePlayers().empty()) {
++            sender.sendErrorMessage("Research requires a world without connected players.");
++            return true;
++        }
++        auto *level = server.getEndstoneLevel();
++        auto *dimension = level ? level->getDimension("overworld") : nullptr;
++        if (!dimension) {
++            sender.sendErrorMessage("Research needs a loaded Overworld.");
++            return true;
++        }
++
++        auto &source = static_cast<EndstoneDimension *>(dimension)->getHandle().getChunkSource();
++        const ChunkPos position(x, z);
++        auto chunk = source.getExistingChunk(position);
++        const auto state = chunk ? chunk->getState() : ChunkState::Unloaded;
++        const bool before = source.isChunkSaved(position);
++        const bool eligible = chunk && state == ChunkState::Loaded && !before;
++        const bool submitted = args[0] == "save" && eligible && source.saveLiveChunk(*chunk);
++        sender.sendMessage("EO_CHUNK_RESEARCH {} {} state={} before={} eligible={} submitted={} after={}",
++                           x, z, static_cast<int>(state), before, eligible, submitted,
++                           source.isChunkSaved(position));
++        return true;
++    }
++
++private:
++    static bool parse(const std::string &arg, int &value)
++    {
++        const auto *end = arg.data() + arg.size();
++        const auto result = std::from_chars(arg.data(), end, value);
++        return result.ec == std::errc{} && result.ptr == end && value >= -4096 && value <= 4096;
++    }
++};
++}  // namespace
++
+ EndstoneCommandMap::EndstoneCommandMap(EndstoneServer &server) : server_(server)
+ {
+@@ -230,4 +293,7 @@ void EndstoneCommandMap::setDefaultCommands()
+     registerCommand<SeedCommand>();
+     registerCommand<StatusCommand>();
++    if (const auto *research = std::getenv("ENDSTONE_CHUNK_RESEARCH"); research && std::string_view(research) == "1") {
++        registerCommand<ChunkResearchCommand>();
++    }
+     registerCommand<VersionCommand>();
+ }

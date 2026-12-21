@@ -1,0 +1,14 @@
+diff --git a/src/endstone/core/level/prioritised_task_queue.cpp b/src/endstone/core/level/prioritised_task_queue.cpp
+index db318a32b..641ec6ad4 100644
+--- a/src/endstone/core/level/prioritised_task_queue.cpp
++++ b/src/endstone/core/level/prioritised_task_queue.cpp
+@@ -109,5 +109,6 @@ void PrioritisedTaskQueue::PrioritisedQueuedTask::updateHolder(std::int32_t prio
+     }
+-    const auto old_holder = *holder_;
+-    holder_ = executor_.tasks_.insert({shared_from_this(), priority, sub_order}).first;
+-    executor_.tasks_.erase(old_holder);
++    auto node = executor_.tasks_.extract(*holder_);
++    node.value().priority = priority;
++    node.value().sub_order = sub_order;
++    holder_ = executor_.tasks_.insert(std::move(node)).position;
+ }

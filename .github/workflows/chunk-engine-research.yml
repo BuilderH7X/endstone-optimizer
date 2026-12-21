@@ -1,0 +1,42 @@
+name: Native chunk queue research
+
+on:
+  push:
+    branches: [codex/v1.1.0-acceleration]
+    paths:
+      - '.github/workflows/chunk-engine-research.yml'
+      - 'docs/research/patches/endstone-0.11.18-chunk-queue-node-reuse.patch'
+      - 'tests/chunk_queue_benchmark.cpp'
+      - 'tests/compare_chunk_queue.py'
+
+permissions:
+  contents: read
+
+jobs:
+  linux-component:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and compare the original and patched Endstone queue
+        run: |
+          mkdir -p runs/queue-results
+          git clone --branch v0.11.18 --depth 1 https://github.com/EndstoneMC/endstone.git runs/endstone
+          test "$(git -C runs/endstone rev-parse HEAD)" = d90d27a2add4991c5fd24c6440bf80f3bedc92e5
+          g++-14 -std=c++20 -O2 -DNDEBUG -pthread -I runs/endstone/src tests/chunk_queue_benchmark.cpp \
+            runs/endstone/src/endstone/core/level/prioritised_task_queue.cpp -o runs/queue-stock
+          git -C runs/endstone apply "$PWD/docs/research/patches/endstone-0.11.18-chunk-queue-node-reuse.patch"
+          g++-14 -std=c++20 -O2 -DNDEBUG -pthread -I runs/endstone/src tests/chunk_queue_benchmark.cpp \
+            runs/endstone/src/endstone/core/level/prioritised_task_queue.cpp -o runs/queue-candidate
+          python3 tests/compare_chunk_queue.py runs/queue-stock runs/queue-candidate > runs/queue-results/paired.json
+          g++-14 -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -pthread \
+            -I runs/endstone/src tests/chunk_queue_benchmark.cpp \
+            runs/endstone/src/endstone/core/level/prioritised_task_queue.cpp -o runs/queue-sanitized
+          UBSAN_OPTIONS=halt_on_error=1 runs/queue-sanitized
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: chunk-queue-linux-results
+          path: runs/queue-results/paired.json
+          if-no-files-found: error
