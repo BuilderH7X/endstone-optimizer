@@ -55,6 +55,21 @@ Both hosted native builds passed their regression suites and four startup config
 
 Each cell has one trial. These timings are smoke evidence, with no conclusion about profiler cost or acceleration. [Smoke JSON and CSV](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/50707573237)
 
+## Repeated Linux startup results
+
+Each cell is the median across five trials, in seconds from launcher invocation to the ready message. The fresh and reopened worlds are shown in that order. The matrix completed 160 clean launches on the new pairing. Equivalent stock and stable tests used the verified v1.0.0 binary and its own pinned pairing. Raw CSV includes minimum, maximum, standard deviation and p95. [Stage 1 matrix](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/50707595867) · [Stable comparison](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/50707599111)
+
+| Synthetic packs | Old stock | Old Optimizer | New stock | New Optimizer off | New lightweight | New detailed |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 1.048 / 1.027 | 1.038 / 1.134 | 1.174 / 1.169 | 1.173 / 1.241 | 1.228 / 1.190 | 1.199 / 1.174 |
+| 10 | 1.165 / 1.157 | 1.099 / 1.095 | 1.197 / 1.247 | 1.308 / 1.346 | 1.291 / 1.284 | 1.229 / 1.230 |
+| 25 | 1.148 / 1.157 | 1.146 / 1.140 | 1.303 / 1.332 | 1.288 / 1.294 | 1.378 / 1.270 | 1.255 / 1.475 |
+| 50 | 1.230 / 1.240 | 1.240 / 1.235 | 1.430 / 1.364 | 1.440 / 1.443 | 1.416 / 1.360 | 1.452 / 1.402 |
+
+On new Linux with no packs, lightweight recording moved fresh median readiness from 1.173 to 1.228 s, and detailed recording to 1.199 s. The direction varies across pack counts and across reopen trials. The five-trial ranges overlap for many conditions, so the observed differences provide no reliable fixed overhead estimate. An atypical Linux stock reopen took 2.208 s. The workloads use original fixtures with distinct content and IDs. Authorized third-party add-ons and Bedrock clients were unavailable for this matrix.
+
+The no-pack lightweight fresh fixture recorded median timestamps of 0.274 s for the BDS start banner, 0.355 s for Optimizer's load callback entry, 0.630 s for the listener message, 0.664 s for the pack-stack message, 1.228 s for the ready message, and 1.407 s for Optimizer enable completion. These are medians of observed milestones rather than exclusive engine spans. The two widest gaps worth investigating are the time before the first BDS banner and the interval between the pack-stack and ready messages. The latter can cover several unrelated engine stages. The server-ready message preceded plugin enable completion in this sample.
+
 ## CPU affinity and stock workers
 
 Hosted Linux completed three fresh and three reopened trials per configuration. The CPU mask was applied to the launcher before BDS started. Stock BDS worker settings were the same across this set. The runner exposed four logical CPUs, so the four-CPU mask and unrestricted case used the same number of CPUs. A single startup status reading showed 20 TPS in each trial. [Affinity raw trials](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/50707602053)
@@ -81,6 +96,8 @@ Three fresh and three reopened trials per platform used four separated radius-on
 | 4 | 274 / 146.57 MiB | 274 / 144.11 MiB | 230 / 143.39 MiB | 274 / 151.14 MiB |
 
 Median times to read the requested center ranged from 1.449–2.073 s for Windows fresh and 1.154–1.604 s for Linux fresh. After reopen they ranged from 1.371–1.885 s on Windows and 1.104–1.354 s on Linux. The console polling interval and ordinary tick scheduling are included. This measures an upper bound on visibility of one block per request. A generation throughput figure requires an independent count of newly generated chunks and completion timestamps.
+
+The published v1.0.0 controller observed a single requested loaded coordinate at `(-80, 80)` in three disposable worlds per platform. Median elapsed time from its start command was 7.052 s on Windows and 6.025 s on Linux, including its control loop and headroom checks. The active marker cleared in all six cases. Each world reopened after shutdown. This validates a loaded-coordinate observation and cleanup, with no claim about the speed of terrain generation. [Legacy controller benchmark](https://github.com/BuilderH7X/endstone-optimizer/actions/runs/50708212076)
 
 ## Telemetry consumers
 
