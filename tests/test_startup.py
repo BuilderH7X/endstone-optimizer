@@ -1,5 +1,7 @@
 """Checks for startup event provenance and deterministic mixed pack counts."""
 
+import base64
+import gzip
 import json
 from pathlib import Path
 import sys
@@ -9,6 +11,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks/tools"))
 from startup import add_workload, aggregate, observation
 from startup_io import summarize
+from script_memory import read_capture
 
 
 class StartupTests(unittest.TestCase):
@@ -50,6 +53,25 @@ class StartupTests(unittest.TestCase):
         cold, warm = aggregate([common | {"cache_mode": "cold"},
                                 common | {"cache_mode": "warm", "prefetch_s": .2}])
         self.assertEqual((1, 1.2), (cold["median_s"], warm["median_s"]))
+
+    def test_script_memory_capture_exports_only_allowed_stats(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "diagnostics_fixture.mcstats"
+            stats = [
+                {"name": "runtime_memory", "children": [
+                    {"name": "used", "values": [12]},
+                    {"name": "allocated", "values": [15]},
+                ]},
+                {"name": "scripting_engine", "children": [{"name": "Object Count", "values": [3]}]},
+                {"name": "private_path", "children": [{"name": "/fixture/private", "values": [123]}]},
+            ]
+            encoded = base64.b64encode(gzip.compress(json.dumps({"stats": stats}).encode())).decode()
+            path.write_text(json.dumps({"encoding": "base64-gzip"}) + "\n" + encoded + "\n" + encoded)
+            report = read_capture(path)
+            self.assertEqual({"runtime_memory.used", "runtime_memory.allocated", "scripting_engine.Object Count"},
+                             report.keys())
+            self.assertEqual(2, report["runtime_memory.used"]["samples"])
+            self.assertEqual(12, report["runtime_memory.used"]["median"])
 
     def test_mixed_payloads_are_repeatable(self):
         with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
