@@ -258,6 +258,10 @@ int main() try {
         raw_host.executable_sha256 = "b291c6ad67f821e3fedef46a0b6f11a18c9168de7b4f321c7db8d69ad3680cd0";
         const auto verified = verify_runtime_fingerprint(raw_host, "0.11.18", "1.26.71.1", "0.11", true);
         check(verified.pinned_match && !verified.matched_profile.empty(), "Pinned 0.11.18 Win64 fingerprint accepted");
+        check(!verify_runtime_fingerprint(raw_host, "0.11.18", "26.70", "0.11", true).pinned_match,
+              "Known executable digest does not authorize a different reported Bedrock version");
+        check(!verify_runtime_fingerprint(raw_host, "0.11.18", "26.71", "0.12", true).pinned_match,
+              "Known executable digest does not authorize a different API version");
         const auto mismatch_os = verify_runtime_fingerprint(raw_host, "0.11.18", "1.26.71.1", "0.11", false);
         check(!mismatch_os.pinned_match, "Win64 digest rejected on Linux");
         RuntimeFingerprint bad_host = raw_host;
@@ -294,6 +298,10 @@ int main() try {
         check(reg.try_register(nullptr, verified, true) == ExtensionRejectReason::NullDescriptor, "Reject null descriptor");
         check(reg.try_register(&ext, verified, false) == ExtensionRejectReason::OptInRequired, "Require explicit opt-in");
         check(reg.try_register(&ext, unverified, true) == ExtensionRejectReason::UnverifiedHostBinary, "Reject unverified host");
+        auto inconsistent_host = verified;
+        inconsistent_host.api_version = "0.12";
+        check(reg.try_register(&ext, inconsistent_host, true) == ExtensionRejectReason::UnverifiedHostBinary,
+              "Reject stale fingerprint approval after an API mismatch");
         ext.abi_version = kExtensionAbiVersion + 1;
         check(reg.try_register(&ext, verified, true) == ExtensionRejectReason::AbiMismatch, "Reject ABI mismatch");
         ext.abi_version = kExtensionAbiVersion;

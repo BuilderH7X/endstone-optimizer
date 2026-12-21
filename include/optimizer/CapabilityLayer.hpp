@@ -99,8 +99,13 @@ struct EngineExtensionInterface {
 
 class ExtensionRegistry {
 public:
+    ExtensionRegistry() = default;
+    ExtensionRegistry(const ExtensionRegistry &) = delete;
+    ExtensionRegistry &operator=(const ExtensionRegistry &) = delete;
     ~ExtensionRegistry();
 
+    // Lifecycle methods run on the owning server thread. The descriptor and its callbacks must
+    // outlive registration, including shutdown. Callbacks must not re-enter this registry.
     ExtensionRejectReason try_register(const EngineExtensionInterface *ext,
                                        const RuntimeFingerprint &host,
                                        bool explicit_opt_in);

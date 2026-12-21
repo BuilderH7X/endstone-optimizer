@@ -32,6 +32,10 @@ Teardown via `shutdown_all()` is idempotent and runs automatically in `Optimizer
 
 ## 3. Supported vs. Unsupported Engine Capabilities (`Endstone 0.11.18 / BDS 1.26.71.1`)
 
+The audited gate checks the exact executable digest, a known Endstone version, the matching Bedrock version family or full version, the plugin API version, and the x86-64 platform. The registry independently rechecks the cached fingerprint metadata. Linux opens the running image through `/proc/self/exe`. The hash is cached for the lifetime of the loaded Optimizer module, and the opt-in startup trace records the fingerprint and verification cost. This identifies a supported host combination. It does not authenticate the loaded Endstone module or prove a custom adapter's concrete ABI. A functional extension still needs verified bindings and a matching trusted runtime build.
+
+The registry is non-copyable. Registration, status and teardown are server-thread owned, and descriptors and callback code must remain alive until shutdown completes. A future adapter must demonstrate balanced subscriptions, rollback after failed initialization, and safe callback cancellation. The current preview contains no adapter. SDK dimension, block and entity lookups remain useful read-only measurement surfaces. The pinned binding inventory supplies no verified terrain-origin or durable-save completion hook. The [upstream API proposal](chunk-api-proposal.md) remains the implementation prerequisite for a generation extension.
+
 | Capability ID | State | Requires Extension | Exact Technical Reason |
 | --- | --- | :---: | --- |
 | `runtime_fingerprint` | `supported` | No | Host executable SHA-256 verified against pinned BDS table (basename + hash only; full path omitted from reports). |

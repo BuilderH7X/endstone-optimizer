@@ -211,12 +211,21 @@ std::optional<std::string> sha256_file_hex(const std::filesystem::path &path, st
 }
 
 RuntimeFingerprint host_executable_fingerprint() {
-    RuntimeFingerprint fp;
-    if (const auto path = current_executable_path()) {
-        fp.executable_basename = path->filename().string();
-        fp.executable_sha256 = sha256_file_hex(*path);
-    }
-    return fp;
+    static const auto fingerprint = [] {
+        RuntimeFingerprint fp;
+#if defined(_M_X64) || defined(__x86_64__)
+        if (const auto path = current_executable_path()) {
+            fp.executable_basename = path->filename().string();
+#ifdef __linux__
+            fp.executable_sha256 = sha256_file_hex("/proc/self/exe");
+#else
+            fp.executable_sha256 = sha256_file_hex(*path);
+#endif
+        }
+#endif
+        return fp;
+    }();
+    return fingerprint;
 }
 
 RuntimeFingerprint verify_runtime_fingerprint(const RuntimeFingerprint &host,
@@ -234,6 +243,16 @@ RuntimeFingerprint verify_runtime_fingerprint(const RuntimeFingerprint &host,
 
     if (!fp.executable_sha256 || fp.executable_sha256->empty()) {
         fp.verification_note = "Host executable SHA-256 unavailable; native extensions fail closed.";
+        return fp;
+    }
+    const bool known_version = runtime_support(endstone_version, bedrock_version, api_version, windows_x64)
+                                   != Support::Unsupported
+                               && !endstone_version.empty() && !bedrock_version.empty() && !api_version.empty();
+    const bool exact_version = api_version == "0.11"
+                               && ((endstone_version == "0.11.18" && bedrock_version == "1.26.71.1")
+                                   || (endstone_version == "0.11.17" && bedrock_version == "1.26.70.3"));
+    if (!known_version && !exact_version) {
+        fp.verification_note = "Reported Bedrock or SDK API version does not match the pinned runtime.";
         return fp;
     }
     for (const auto &pinned : kPinnedRuntimes) {
@@ -334,7 +353,10 @@ ExtensionRejectReason ExtensionRegistry::try_register(const EngineExtensionInter
     }
     if (ext->abi_version != kExtensionAbiVersion) return reject(ExtensionRejectReason::AbiMismatch);
     if (!explicit_opt_in) return reject(ExtensionRejectReason::OptInRequired);
-    if (!host.pinned_match || !host.executable_sha256) return reject(ExtensionRejectReason::UnverifiedHostBinary);
+    if (!host.pinned_match || !verify_runtime_fingerprint(host, host.endstone_version, host.bedrock_version,
+                                                          host.api_version, host.windows_x64).pinned_match) {
+        return reject(ExtensionRejectReason::UnverifiedHostBinary);
+    }
     if (host.endstone_version != ext->required_endstone) return reject(ExtensionRejectReason::EndstoneVersionMismatch);
     if (!equals_ignore_case(*host.executable_sha256, ext->required_bds_sha256)) {
         return reject(ExtensionRejectReason::BdsDigestMismatch);

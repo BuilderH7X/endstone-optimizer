@@ -70,7 +70,9 @@ public:
                                 OPTIMIZER_ENDSTONE_SDK, endstone_);
         }
         try {
+            const auto fingerprint_start = startup_trace_ ? Clock::now() : Clock::time_point{};
             fingerprint_ = verify_runtime_fingerprint(host_executable_fingerprint(), endstone_, bedrock_, api_, windows_x64);
+            if (startup_trace_) getLogger().info("EO_STARTUP v1 plugin_fingerprint {:.0f}", elapsed_us(fingerprint_start));
             capabilities_ = evaluate_capabilities(fingerprint_, extensions_.active_capabilities());
         } catch (const std::exception &) {
             fingerprint_.verification_note = "Host fingerprint check failed; native extensions fail closed.";
