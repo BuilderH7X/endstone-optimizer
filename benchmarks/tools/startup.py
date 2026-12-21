@@ -167,11 +167,9 @@ def snapshot(process, detailed=False):
 
 def observe_regions(server, reopened):
     def resources():
-        server.send("status")
-        loaded = int(server.wait(CHUNK_COUNT, after=checkpoint)[1])
+        loaded = int(server.request("status", CHUNK_COUNT)[1])
         return snapshot(server.bedrock, detailed=True) | {"loaded_overworld_chunks": loaded}
 
-    checkpoint = server.sequence
     baseline = resources()
     ladder = []
     active = []
@@ -199,14 +197,12 @@ def observe_regions(server, reopened):
             if not reopened:
                 server.send(f"setblock {x} 64 {z} minecraft:glass")
                 server.request(f"testforblock {x} 64 {z} glass", success)
-            checkpoint = server.sequence
             ladder.append({"active_ticking_areas": index, "request_accepted_s": accepted - started,
                            "center_readable_s": readable - started, **resources()})
     finally:
         for name in reversed(active):
             server.request(f"tickingarea remove {name}", "Removed ticking area")
     time.sleep(2)
-    checkpoint = server.sequence
     return {"baseline": baseline, "ladder": ladder, "two_seconds_after_removal": resources(),
             "saved_test_blocks_verified": reopened}
 
@@ -267,6 +263,11 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
             worker.join()
         server.bedrock = bedrock_process(server, folder / binary.name)
         ready_resources = snapshot(server.bedrock)
+        if cpus:
+            applied = sorted(server.bedrock.cpu_affinity())
+            if applied != cpus:
+                raise RuntimeError(f"Expected BDS affinity {cpus}, observed {applied}")
+            ready_resources["applied_affinity"] = applied
         server.request("list", r"\b0/\d+ players online\b")
         console_ready = time.monotonic() - started
         status = server.request("status", r"Current TPS: ([\d.]+).*? MSPT: ([\d.]+)ms")
@@ -275,6 +276,11 @@ def launch(folder, log, binary, mode, optimizer_version, cpus, bds, endstone, re
         done.set()
         if worker.is_alive():
             worker.join()
+        if server.bedrock is None:
+            try:
+                server.bedrock = bedrock_process(server, folder / binary.name)
+            except (RuntimeError, psutil.Error):
+                pass
         shutdown = server.close()
     if not shutdown["graceful_shutdown"] or server.bedrock.is_running():
         raise RuntimeError("The disposable server did not stop cleanly")

@@ -6,6 +6,8 @@
 | Linux x86-64, Endstone 0.11.17, Bedrock 26.70 | Build 53798479 on hosted Ubuntu 24.04. Scope covers isolated native plugin and headless runtime fixtures. |
 | Other reported versions | Outside the validated scope. Public telemetry may remain available if the SDK loader accepts the plugin. |
 
+The [Acceleration Stage 1 report](acceleration-stage-1.md) documents the separate Endstone 0.11.18 SDK build and its BDS 1.26.71.1 research fixtures.
+
 ## Runtime pins introduced in Phase 9
 
 Endstone tag `v0.11.17` resolves to commit `8504e04d2660d616a33fbe0730419e357f27d840`. Builds fetch that exact Git commit and its source tree `4b6ff95161e69c149d85c1fcf4ce84425d5e9908`. Phase 9 recorded the tag archive SHA-256 `b02ca7f1016875d80c517353617607bcd0a79d9a97639ce0ad88311a18790ec5`. During final CI the archive bytes changed while the tag still resolved to the same commit. The Git revision pin keeps the build tied to the verified SDK source. SDK API and plugin ABI line remain **0.11**. Windows uses the clang-cl MSVC ABI and hosted Linux uses Clang with libc++. [Endstone release](https://github.com/EndstoneMC/endstone/releases/tag/v0.11.17)
