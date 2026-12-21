@@ -175,12 +175,14 @@ def stage(options, destination, variant, scenario, port, executable):
 
 
 class Server:
-    def __init__(self, command, folder, log, env):
+    def __init__(self, command, folder, log, env, observe=None):
         self.log = log
         self.records = deque(maxlen=4096)
         self.condition = threading.Condition()
         self.sequence = 0
         self.bedrock = None
+        self.observe = observe
+        self.launch_time = time.monotonic()
         self.process = subprocess.Popen(command, cwd=folder, env=env, stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                         text=True, encoding="utf-8", errors="replace", bufsize=1)
@@ -191,6 +193,8 @@ class Server:
         with self.process.stdout, self.log.open("w", encoding="utf-8") as log:
             for raw in self.process.stdout:
                 line = ANSI.sub("", raw).rstrip()
+                if self.observe is not None:
+                    self.observe(line, time.monotonic() - self.launch_time)
                 log.write(line + "\n")
                 log.flush()
                 with self.condition:
