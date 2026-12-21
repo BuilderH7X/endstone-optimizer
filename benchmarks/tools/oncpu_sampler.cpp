@@ -290,6 +290,10 @@ std::vector<std::pair<std::string, uint64_t>> top_entries(const std::unordered_m
 void write_group_json(std::ostream &os, const std::string &name, const GroupStats &g, bool trailing_comma) {
     os << "    \"" << json_escape(name) << "\": {\n";
     os << "      \"samples\": " << g.samples << ",\n";
+    os << "      \"confirmed_nonwait_samples\": " << g.oncpu_nonwait_samples << ",\n";
+    os << "      \"captured_in_wait_samples\": " << g.wait_transition_samples << ",\n";
+    os << "      \"wait_capture_bias_pct\": " << std::fixed << std::setprecision(2)
+       << (g.samples ? 100.0 * static_cast<double>(g.wait_transition_samples) / static_cast<double>(g.samples) : 0.0) << ",\n";
     os << "      \"oncpu_nonwait_samples\": " << g.oncpu_nonwait_samples << ",\n";
     os << "      \"wait_transition_samples\": " << g.wait_transition_samples << ",\n";
     os << "      \"resolved_leaf_samples\": " << g.resolved_leaf_samples << ",\n";
@@ -337,6 +341,7 @@ int main(int argc, char **argv) {
     std::string out_json;
     std::string out_folded;
 
+    bool deferred_symbols = true;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg = argv[i];
         if (arg == "--pid" && i + 1 < argc) {
@@ -349,6 +354,10 @@ int main(int argc, char **argv) {
             out_json = argv[++i];
         } else if (arg == "--folded" && i + 1 < argc) {
             out_folded = argv[++i];
+        } else if (arg == "--deferred-symbols") {
+            deferred_symbols = true;
+        } else if (arg == "--live-symbols") {
+            deferred_symbols = false;
         }
     }
 
@@ -364,12 +373,23 @@ int main(int argc, char **argv) {
     }
 
     SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_FAIL_CRITICAL_ERRORS);
-    const BOOL sym_ok = SymInitialize(hProcess, nullptr, TRUE);
-    if (!sym_ok) {
-        std::fprintf(stderr, "Warning: SymInitialize failed err=%lu; falling back to module+RVA\n", GetLastError());
+    BOOL sym_ok = FALSE;
+    std::vector<ModuleEntry> modules;
+    if (!deferred_symbols) {
+        sym_ok = SymInitialize(hProcess, nullptr, TRUE);
+        if (!sym_ok) {
+            std::fprintf(stderr, "Warning: SymInitialize failed err=%lu; falling back to module+RVA\n", GetLastError());
+        }
+        modules = refresh_modules(hProcess);
     }
-
-    auto modules = refresh_modules(hProcess);
+    struct RawSample {
+        DWORD tid = 0;
+        bool is_server = false;
+        std::string name;
+        std::vector<uint64_t> ips;
+    };
+    std::vector<RawSample> deferred_queue;
+    if (deferred_symbols) deferred_queue.reserve(4096);
     std::unordered_map<uint64_t, FrameInfo> sym_cache;
     std::unordered_map<DWORD, ThreadState> threads;
     GroupStats server_stats, worker_stats;
@@ -404,7 +424,7 @@ int main(int argc, char **argv) {
             break;
         }
         const auto now = std::chrono::steady_clock::now();
-        if (now >= next_mod_refresh) {
+        if (!deferred_symbols && now >= next_mod_refresh) {
             modules = refresh_modules(hProcess);
             next_mod_refresh = now + std::chrono::seconds(5);
         }
@@ -508,6 +528,9 @@ int main(int argc, char **argv) {
 
             if (raw_ips.empty()) {
                 ++walk_zero_frames;
+            } else if (deferred_symbols) {
+                ++st.samples;
+                deferred_queue.push_back(RawSample{tid, st.is_server, st.name, raw_ips});
             } else {
                 ++st.samples;
                 GroupStats &g = st.is_server ? server_stats : worker_stats;
@@ -554,16 +577,52 @@ int main(int argc, char **argv) {
         Sleep(static_cast<DWORD>(interval_ms));
     }
     timeEndPeriod(1);
+    const double elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    GetProcessTimes(GetCurrentProcess(), &self_c, &self_e, &self_k1, &self_u1);
+    GetProcessTimes(hProcess, &tgt_c, &tgt_e, &tgt_k1, &tgt_u1);
+    if (deferred_symbols) {
+        modules = refresh_modules(hProcess);
+        sym_ok = SymInitialize(hProcess, nullptr, TRUE);
+        for (const auto &rs : deferred_queue) {
+            GroupStats &g = rs.is_server ? server_stats : worker_stats;
+            ++g.samples;
+            std::vector<FrameInfo> frames;
+            frames.reserve(rs.ips.size());
+            for (uint64_t ip : rs.ips) {
+                frames.push_back(resolve_addr(hProcess, modules, ip, sym_cache));
+            }
+            const FrameInfo &leaf = frames.front();
+            g.leaf_module_group[leaf.module_group] += 1;
+            g.leaf_counts[leaf.label] += 1;
+            if (leaf.is_wait) ++g.wait_transition_samples;
+            else ++g.oncpu_nonwait_samples;
+            if (leaf.resolved) ++g.resolved_leaf_samples;
+            else ++g.unresolved_leaf_samples;
+
+            std::unordered_map<std::string, bool> seen_in_stack;
+            std::string folded;
+            folded.reserve(256);
+            folded += rs.is_server ? "MC_SERVER" : (rs.name.empty() ? "worker_" + std::to_string(rs.tid) : rs.name);
+            for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
+                ++g.total_frames;
+                if (it->resolved) ++g.resolved_frames;
+                else ++g.unresolved_frames;
+                if (!seen_in_stack.contains(it->label)) {
+                    seen_in_stack[it->label] = true;
+                    g.inclusive_counts[it->label] += 1;
+                }
+                folded += ';';
+                folded += it->label;
+            }
+            g.folded_stacks[folded] += 1;
+        }
+    }
     for (auto &[tid, st] : threads) {
         if (st.handle) {
             CloseHandle(st.handle);
             st.handle = nullptr;
         }
     }
-
-    const double elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    GetProcessTimes(GetCurrentProcess(), &self_c, &self_e, &self_k1, &self_u1);
-    GetProcessTimes(hProcess, &tgt_c, &tgt_e, &tgt_k1, &tgt_u1);
 
     const double self_cpu_ms = static_cast<double>((filetime_to_u64(self_k1) - filetime_to_u64(self_k0)) +
                                                    (filetime_to_u64(self_u1) - filetime_to_u64(self_u0))) / 10000.0;
@@ -579,6 +638,8 @@ int main(int argc, char **argv) {
     js << "  \"pid\": " << pid << ",\n";
     js << "  \"elapsed_s\": " << std::fixed << std::setprecision(3) << elapsed_s << ",\n";
     js << "  \"interval_ms\": " << interval_ms << ",\n";
+    js << "  \"sampling_method\": \"" << (deferred_symbols ? "cycle_gated_deferred_symbols" : "cycle_gated_live_symbols") << "\",\n";
+    js << "  \"bias_note\": \"A thread that accumulated CPU cycles before suspension may already have entered wait when its stack is captured; cycle-gated samples are split into confirmed_nonwait_samples vs. captured_in_wait_samples.\",\n";
     js << "  \"sym_initialized\": " << (sym_ok ? "true" : "false") << ",\n";
     js << "  \"total_polls\": " << total_polls << ",\n";
     js << "  \"idle_polls_skipped\": " << total_idle_polls << ",\n";

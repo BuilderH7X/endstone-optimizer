@@ -1,5 +1,6 @@
 #include "optimizer/Analysis.hpp"
 #include "optimizer/Advisor.hpp"
+#include "optimizer/CapabilityLayer.hpp"
 #include "optimizer/Pregeneration.hpp"
 #include "optimizer/EntityAnalysis.hpp"
 #include "optimizer/Topology.hpp"
@@ -69,6 +70,13 @@ public:
                                 OPTIMIZER_ENDSTONE_SDK, endstone_);
         }
         try {
+            fingerprint_ = verify_runtime_fingerprint(host_executable_fingerprint(), endstone_, bedrock_, api_, windows_x64);
+            capabilities_ = evaluate_capabilities(fingerprint_, extensions_.active_capabilities());
+        } catch (const std::exception &) {
+            fingerprint_.verification_note = "Host fingerprint check failed; native extensions fail closed.";
+            capabilities_ = evaluate_capabilities(fingerprint_, 0);
+        }
+        try {
             topology_ = cpu_topology();
         } catch (const std::exception &) {
             getLogger().warning("[RUNTIME-002] CPU topology unavailable");
@@ -81,6 +89,9 @@ public:
         if (support_ != Support::Supported)
             getLogger().warning("[COMPATIBILITY-002] Runtime outside the verified telemetry baseline");
         getLogger().info("[HOOKS-001] Experimental native hooks disabled");
+        getLogger().info("[CAPABILITY-001] Host binary fingerprint: {} ({})",
+                         fingerprint_.pinned_match ? "pinned_match" : "unverified",
+                         fingerprint_.executable_sha256 ? fingerprint_.executable_sha256->substr(0, 12) + "..." : "unavailable");
         try {
             configure_sampler(config_);
             getLogger().info("[TELEMETRY-001] Sampled telemetry {}", task_ ? "active" : "disabled");
@@ -106,6 +117,7 @@ public:
         if (pending_config_.valid()) pending_config_.wait();
         if (benchmark_.stop()) getLogger().info("[BENCHMARK-004] Active recording canceled during shutdown");
         finish_report(true);
+        extensions_.shutdown_all();
         getLogger().info("[CORE-002] Endstone Optimizer stopped");
     }
 
@@ -159,7 +171,10 @@ public:
             else for (const auto &change : plan.at("recommendations")) send(change.dump());
         } else if (action == "compatibility") {
             send(compatibility());
-            send("Exact binary identity unavailable through the SDK. Native hook eligibility disabled.");
+            send(std::format("Host fingerprint: {} | {}",
+                             fingerprint_.pinned_match ? "pinned_match" : "unverified",
+                             fingerprint_.verification_note));
+            send("Native hook extensions remain disabled (fail-closed) until verified ABI and gain.");
         } else if (action == "version") {
             send("Endstone Optimizer v" OPTIMIZER_VERSION);
             send(compatibility());
@@ -636,7 +651,9 @@ private:
                  {"bedrock", bedrock_}, {"api", api_}, {"os", os_name}, {"architecture", architecture},
                  {"interval_ticks", config_.interval}, {"profile", config_.profile}, {"native_hooks", false},
                  {"analysis_schema_version", 2}, {"incidents", incidents_.records()},
-                 {"optimization", optimization_report()}, {"entity_observations", entity_history_}};
+                 {"optimization", optimization_report()}, {"entity_observations", entity_history_},
+                 {"capability_layer", capability_layer_json(fingerprint_, capabilities_, extensions_.active_capabilities())},
+                 {"extension_registry", extensions_.status()}};
             if (std::string_view(kind) == "advisor") {
                 metadata["advisor"] = advice(samples);
                 metadata["tuning"] = make_tuning_plan();
@@ -663,6 +680,9 @@ private:
 
     Config config_;
     nlohmann::json topology_;
+    RuntimeFingerprint fingerprint_;
+    std::vector<CapabilityEntry> capabilities_;
+    ExtensionRegistry extensions_;
     Support support_ = Support::Unknown;
     bool startup_trace_ = false;
     std::string endstone_, bedrock_, api_;

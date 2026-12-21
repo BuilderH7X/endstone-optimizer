@@ -1,5 +1,6 @@
 #include "optimizer/Analysis.hpp"
 #include "optimizer/Advisor.hpp"
+#include "optimizer/CapabilityLayer.hpp"
 #include "optimizer/EntityAnalysis.hpp"
 #include "optimizer/Topology.hpp"
 
@@ -247,6 +248,68 @@ int main() try {
     check(valid_command({}) && valid_command({"benchmark", "start"}) && !valid_command({"benchmark"}) &&
           !valid_command({"debug", "maybe"}) && !valid_command({"status", "extra"}), "Command arguments");
     check(allowed(false, false) && !allowed(true, false) && allowed(true, true), "Operator permissions");
+
+    // CapabilityLayer & fail-closed ExtensionRegistry tests
+    check(sha256_hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "SHA-256 empty vector");
+    check(sha256_hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "SHA-256 abc vector");
+    {
+        RuntimeFingerprint raw_host;
+        raw_host.executable_basename = "bedrock_server.exe";
+        raw_host.executable_sha256 = "b291c6ad67f821e3fedef46a0b6f11a18c9168de7b4f321c7db8d69ad3680cd0";
+        const auto verified = verify_runtime_fingerprint(raw_host, "0.11.18", "1.26.71.1", "0.11", true);
+        check(verified.pinned_match && !verified.matched_profile.empty(), "Pinned 0.11.18 Win64 fingerprint accepted");
+        const auto mismatch_os = verify_runtime_fingerprint(raw_host, "0.11.18", "1.26.71.1", "0.11", false);
+        check(!mismatch_os.pinned_match, "Win64 digest rejected on Linux");
+        RuntimeFingerprint bad_host = raw_host;
+        bad_host.executable_sha256 = "0000000000000000000000000000000000000000000000000000000000000000";
+        const auto unverified = verify_runtime_fingerprint(bad_host, "0.11.18", "1.26.71.1", "0.11", true);
+        check(!unverified.pinned_match, "Unknown digest rejected fail-closed");
+
+        const auto caps = evaluate_capabilities(verified, 0);
+        const auto cj = capability_layer_json(verified, caps, 0);
+        check(cj["extension_abi_version"] == kExtensionAbiVersion && cj["pinned_match"] == true &&
+              cj["capabilities"].size() == 10, "Capability layer JSON schema");
+        bool hooks_unavailable = false, origin_unavailable = false;
+        for (const auto &c : caps) {
+            if (c.id == "engine_acceleration_hooks" && c.state == CapabilityState::Unavailable) hooks_unavailable = true;
+            if (c.id == "terrain_origin_witness" && c.state == CapabilityState::Unavailable) origin_unavailable = true;
+        }
+        check(hooks_unavailable && origin_unavailable, "Unverified engine capabilities stay unavailable");
+
+        static int init_calls = 0, shutdown_calls = 0;
+        init_calls = 0;
+        shutdown_calls = 0;
+        EngineExtensionInterface ext{};
+        ext.abi_version = kExtensionAbiVersion;
+        ext.id = "test_research_ext";
+        ext.version = "0.0.1";
+        ext.required_endstone = "0.11.18";
+        ext.required_bds_sha256 = "b291c6ad67f821e3fedef46a0b6f11a18c9168de7b4f321c7db8d69ad3680cd0";
+        ext.capabilities_mask = static_cast<std::uint64_t>(ExtensionCapabilityBit::StartupInstrumentation);
+        ext.init = [](const RuntimeFingerprint &) { ++init_calls; return true; };
+        ext.shutdown = []() { ++shutdown_calls; };
+        ext.status_json = []() { return std::string("ok"); };
+
+        ExtensionRegistry reg;
+        check(reg.try_register(nullptr, verified, true) == ExtensionRejectReason::NullDescriptor, "Reject null descriptor");
+        check(reg.try_register(&ext, verified, false) == ExtensionRejectReason::OptInRequired, "Require explicit opt-in");
+        check(reg.try_register(&ext, unverified, true) == ExtensionRejectReason::UnverifiedHostBinary, "Reject unverified host");
+        ext.abi_version = kExtensionAbiVersion + 1;
+        check(reg.try_register(&ext, verified, true) == ExtensionRejectReason::AbiMismatch, "Reject ABI mismatch");
+        ext.abi_version = kExtensionAbiVersion;
+        ext.required_endstone = "0.11.17";
+        check(reg.try_register(&ext, verified, true) == ExtensionRejectReason::EndstoneVersionMismatch, "Reject Endstone mismatch");
+        ext.required_endstone = "0.11.18";
+        ext.required_bds_sha256 = "1111111111111111111111111111111111111111111111111111111111111111";
+        check(reg.try_register(&ext, verified, true) == ExtensionRejectReason::BdsDigestMismatch, "Reject BDS digest mismatch");
+        ext.required_bds_sha256 = "b291c6ad67f821e3fedef46a0b6f11a18c9168de7b4f321c7db8d69ad3680cd0";
+        check(reg.try_register(&ext, verified, true) == ExtensionRejectReason::None && reg.has_active(), "Register matching extension");
+        check(reg.try_register(&ext, verified, true) == ExtensionRejectReason::AlreadyRegistered, "Reject duplicate registration");
+        check(init_calls == 1 && reg.status()["active"] == true, "Init invoked once");
+        reg.shutdown_all();
+        reg.shutdown_all();
+        check(shutdown_calls == 1 && !reg.has_active(), "Idempotent shutdown");
+    }
     return 0;
 } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
