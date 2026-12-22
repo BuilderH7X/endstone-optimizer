@@ -30,6 +30,7 @@
 
 namespace endstone {
 
+class Dimension;
 class Plugin;
 
 /**
@@ -74,22 +75,25 @@ enum class ChunkLifecycleStatus : std::uint8_t {
 /**
  * @brief Strength of persistence acknowledgement achieved by a storage backend.
  *
- * Implementations MUST report only the highest level they actually guarantee.
- * Never report CrashDurable unless the backend guarantees survival across
- * sudden power loss (for example, an explicit durable sync barrier).
+ * Write acknowledgement, clean-shutdown persistence, and power-loss durability
+ * are intentionally distinct guarantees. Implementations MUST report only the
+ * highest level actually guaranteed by their underlying storage abstraction.
  */
 enum class ChunkDurabilityLevel : std::uint8_t {
     Unknown = 0,
-    /// Request validated and accepted by the server thread.
+    /// Request validated and accepted on the server thread (not yet queued).
     Accepted = 1,
-    /// Save task enqueued onto an internal save queue (NOT persisted).
+    /// Save task enqueued onto an internal save queue (NOT written or durable).
     Queued = 2,
-    /// Storage layer acknowledged receiving and writing the payload.
-    StorageAcknowledged = 3,
-    /// Database commit completed; data survives clean process termination.
-    DatabaseCommitted = 4,
-    /// Synced durably to survive crash or power loss (only if backend guarantees it).
-    CrashDurable = 5,
+    /// Storage layer acknowledged writing the payload to the active database handle.
+    /// Survival across process termination or power loss is NOT guaranteed.
+    StorageWriteAcknowledged = 3,
+    /// Commit/flush barrier completed under a contract expected to survive normal
+    /// graceful shutdown. Only report if the backend exposes such a barrier.
+    CleanShutdownVerified = 4,
+    /// Explicit synchronous flush/fsync to non-volatile media guaranteeing survival
+    /// across sudden power loss. Only report if the backend enforces it.
+    PowerLossDurable = 5,
 };
 
 /**
@@ -106,6 +110,10 @@ enum class ChunkSaveOutcome : std::uint8_t {
 
 /**
  * @brief Result passed to a deferred chunk request callback on the owning server thread.
+ *
+ * Note: `dimension_name` is a descriptive label matching `Dimension::getName()`,
+ * not a globally unique cross-process UUID. In-process identity is guaranteed
+ * by the owning `Dimension &` returned by `IChunkLifecycleApi::getDimension()`.
  */
 struct ChunkRequestResult {
     std::uint64_t request_id = 0;
@@ -151,15 +159,24 @@ struct ChunkSaveReceipt {
     std::vector<ChunkSaveEntry> entries;
     std::string detail;
 
-    [[nodiscard]] bool allTerrainVerified() const noexcept
+    /**
+     * @brief Returns true only if every deduplicated chunk holds verified terrain
+     *        at or above @p min_durability.
+     *
+     * Always returns false when @p min_durability is weaker than
+     * `StorageWriteAcknowledged`, preventing `Accepted` or `Queued` saves from
+     * passing verification.
+     */
+    [[nodiscard]] bool allTerrainVerified(
+        ChunkDurabilityLevel min_durability = ChunkDurabilityLevel::CleanShutdownVerified) const noexcept
     {
-        if (entries.empty() || status != ChunkLifecycleStatus::Completed ||
-            achieved_durability < ChunkDurabilityLevel::DatabaseCommitted) {
+        if (min_durability < ChunkDurabilityLevel::StorageWriteAcknowledged || entries.empty() ||
+            status != ChunkLifecycleStatus::Completed || achieved_durability < min_durability) {
             return false;
         }
         for (const auto &entry : entries) {
             if (entry.outcome != ChunkSaveOutcome::VerifiedTerrainStored || !entry.terrain_verified ||
-                entry.durability < ChunkDurabilityLevel::DatabaseCommitted) {
+                entry.durability < min_durability) {
                 return false;
             }
         }
@@ -201,7 +218,8 @@ public:
     ChunkResidencyLease &operator=(ChunkResidencyLease &&) noexcept = default;
     virtual ~ChunkResidencyLease() = default;
 
-    [[nodiscard]] virtual std::string_view getDimensionName() const = 0;
+    /// Returns the owning dimension's name by value (matching `Dimension::getName()`).
+    [[nodiscard]] virtual std::string getDimensionName() const = 0;
     [[nodiscard]] virtual int getX() const = 0;
     [[nodiscard]] virtual int getZ() const = 0;
     [[nodiscard]] virtual bool isValid() const = 0;
@@ -211,33 +229,38 @@ public:
 };
 
 /**
- * @brief Dimension-scoped optional capability interface for chunk provenance,
+ * @brief Dimension-scoped public SDK interface for chunk provenance,
  *        durable-save fences, and non-ticking residency.
  *
  * Acquisition (proposed SDK extension):
  *   IChunkLifecycleApi *Dimension::getChunkLifecycleApi(); // nullptr when unsupported.
  *
- * Each instance is strictly bound to one world and one Dimension. All requests,
- * receipts, leases, callbacks, and statistics produced by this instance carry
- * that Dimension's identity.
+ * Ownership & identity:
+ * - Each instance is strictly owned by one `Dimension` (and its parent `Level`).
+ * - Exact in-process identity is guaranteed by `getDimension()` (`&api.getDimension() == &dim`).
+ * - `getWorldName()` and `getDimensionName()` return `std::string` by value matching
+ *   `Level::getName()` and `Dimension::getName()`, avoiding dangling `string_view`
+ *   lifetimes across ABI or wrapper boundaries.
  *
  * Thread affinity: all methods MUST be called on the owning server thread.
  *
- * Callback safety & ordering contract:
- * - Callbacks are ALWAYS deferred (never invoked synchronously inside
- *   requestChunk(), flushChunkSaveFence(), or cancelRequest()).
- * - Callbacks execute on the owning server thread and are safe to re-enter
- *   this interface (for example, submitting or cancelling further requests).
- * - Every accepted request receives EXACTLY ONE terminal callback unless the
- *   owning plugin has been disabled, in which case pending callbacks are
- *   dropped cleanly and ZERO callbacks execute into the unloaded plugin.
- * - Cancelling a Queued request prevents execution and delivers Cancelled.
- *   Cancelling an already-Running request is best-effort: it delivers either
- *   Cancelled OR Completed, never both.
+ * Unified callback contract (applies to both `requestChunk` and `flushChunkSaveFence`):
+ * - Callbacks are ALWAYS deferred (never invoked synchronously inside `requestChunk()`,
+ *   `flushChunkSaveFence()`, `cancelRequest()`, or `cancelSaveFence()`).
+ * - Callbacks execute on the owning server thread and are safe to re-enter this interface.
+ * - Every accepted `request_id` or `fence_id` receives EXACTLY ONE terminal callback unless
+ *   the owning plugin is disabled first, in which case pending callbacks are suppressed and
+ *   ZERO callbacks execute into the unloaded plugin.
+ * - Cancelling a Queued request or Queued save fence prevents execution and delivers Cancelled.
+ * - Cancelling an already-Running request is best-effort (delivers Cancelled OR Completed, never both).
+ * - Already-Running storage writes for a save fence are NEVER forcibly aborted mid-write; they
+ *   complete safely inside the engine. If the owner is still enabled, the fence emits exactly
+ *   one terminal receipt (`Cancelled` or `Completed`, never both). If the owner was disabled or
+ *   the world is closing, the write finishes safely and disabled plugins receive ZERO callbacks.
  *
- * Fail-closed contract: runtimes lacking verified internals MUST return false
- * from the corresponding supports*() query and reject calls without pretending
- * to support the feature.
+ * Host lifecycle notifications (plugin disable, world close) are intentionally NOT part of
+ * this public interface; they live in the implementation-only `endstone::core::IChunkLifecycleHost`
+ * header under `src/endstone/core/level/chunk_lifecycle_host.h`.
  */
 class IChunkLifecycleApi {
 public:
@@ -246,8 +269,14 @@ public:
 
     virtual ~IChunkLifecycleApi() = default;
 
-    [[nodiscard]] virtual std::string_view getWorldName() const = 0;
-    [[nodiscard]] virtual std::string_view getDimensionName() const = 0;
+    /// Returns the owning Dimension providing exact in-process identity.
+    [[nodiscard]] virtual Dimension &getDimension() const = 0;
+
+    /// Descriptive world name by value (matching `Level::getName()`).
+    [[nodiscard]] virtual std::string getWorldName() const = 0;
+
+    /// Descriptive dimension name by value (matching `Dimension::getName()`).
+    [[nodiscard]] virtual std::string getDimensionName() const = 0;
 
     [[nodiscard]] virtual bool supportsOriginWitness() const = 0;
     [[nodiscard]] virtual bool supportsDurableSaveFence() const = 0;
@@ -256,43 +285,37 @@ public:
 
     /**
      * @brief Submits a scoped chunk load or generation request within this Dimension.
-     *
-     * @param owner Requesting plugin used for quota accounting and automatic cleanup.
-     * @param chunk_x Target chunk X coordinate.
-     * @param chunk_z Target chunk Z coordinate.
-     * @param allow_generate If false, missing terrain fails without generating new chunks.
-     * @param on_complete Deferred callback invoked on the owning server thread.
-     * @return Opaque non-zero request ID on acceptance, or an error describing rejection.
      */
     [[nodiscard]] virtual Result<std::uint64_t> requestChunk(Plugin &owner, int chunk_x, int chunk_z,
                                                              bool allow_generate, RequestCallback on_complete) = 0;
 
     /**
      * @brief Requests cancellation of a queued or in-flight request belonging to owner.
-     *
-     * Returns true if cancellation was accepted (queued work will complete with Cancelled;
-     * running work is best-effort and still delivers exactly one terminal outcome).
-     * Returns false if the request ID is unknown, belongs to another plugin, or is already terminal.
      */
     virtual bool cancelRequest(Plugin &owner, std::uint64_t request_id) = 0;
 
     /**
-     * @brief Cancels all pending requests and invalidates all leases held by owner in this Dimension.
+     * @brief Cancels all queued requests/fences and invalidates leases held by owner in this Dimension.
+     *        Already-running storage writes are allowed to complete safely.
      */
     virtual void cancelAll(Plugin &owner) = 0;
 
     /**
-     * @brief Requests a durable-save completion fence for the given coordinates in this Dimension.
+     * @brief Requests a save-fence verification for the given coordinates in this Dimension.
      *
      * Empty spans are rejected upfront. Duplicate coordinates are deduplicated deterministically.
-     *
-     * @param owner Requesting plugin.
-     * @param coords Target chunk coordinates to verify as durably stored.
-     * @param on_durable Deferred callback invoked after storage acknowledgement or failure.
-     * @return Opaque non-zero fence ID on acceptance, or an error describing rejection.
      */
     [[nodiscard]] virtual Result<std::uint64_t> flushChunkSaveFence(
         Plugin &owner, std::span<const std::pair<int, int>> coords, SaveFenceCallback on_durable) = 0;
+
+    /**
+     * @brief Requests cancellation of a queued or in-flight save fence belonging to owner.
+     *
+     * Queued fences are prevented from executing and emit Cancelled (deferred, once).
+     * Running storage writes are NEVER aborted mid-write; they complete safely and emit
+     * exactly one terminal receipt if owner remains enabled.
+     */
+    virtual bool cancelSaveFence(Plugin &owner, std::uint64_t fence_id) = 0;
 
     /**
      * @brief Acquires a non-ticking residency lease for an already-generated chunk in this Dimension.
@@ -302,29 +325,6 @@ public:
 
     [[nodiscard]] virtual ChunkResidencyStats getResidencyStats() const = 0;
 };
-
-namespace detail {
-
-/**
- * @brief Internal host-lifecycle interface (implementation-only; NOT exposed to plugins).
- *
- * Called by Endstone's server/plugin lifecycle hooks so pending callbacks and
- * active leases are torn down cleanly before plugin unloading or world close.
- */
-class IChunkLifecycleHost {
-public:
-    virtual ~IChunkLifecycleHost() = default;
-
-    /// Invoked when a plugin is disabled; cancels pending work, invalidates leases,
-    /// and suppresses any further callbacks into the disabled plugin.
-    virtual void onPluginDisabled(Plugin &owner) = 0;
-
-    /// Invoked when the owning world/dimension begins closing; delivers
-    /// FailedWorldClosing to still-enabled plugins and invalidates all active leases.
-    virtual void onWorldClosing() = 0;
-};
-
-}  // namespace detail
 
 constexpr std::string_view to_string(ChunkLoadOrigin origin) noexcept
 {
@@ -375,12 +375,12 @@ constexpr std::string_view to_string(ChunkDurabilityLevel level) noexcept
         return "accepted";
     case ChunkDurabilityLevel::Queued:
         return "queued";
-    case ChunkDurabilityLevel::StorageAcknowledged:
-        return "storage_acknowledged";
-    case ChunkDurabilityLevel::DatabaseCommitted:
-        return "database_committed";
-    case ChunkDurabilityLevel::CrashDurable:
-        return "crash_durable";
+    case ChunkDurabilityLevel::StorageWriteAcknowledged:
+        return "storage_write_acknowledged";
+    case ChunkDurabilityLevel::CleanShutdownVerified:
+        return "clean_shutdown_verified";
+    case ChunkDurabilityLevel::PowerLossDurable:
+        return "power_loss_durable";
     }
     return "unknown";
 }

@@ -74,6 +74,7 @@ if(BUILD_TESTING)
     FetchContent_GetProperties(expected-lite)
     target_include_directories(optimizer_upstream_chunk_api PRIVATE
         upstream/endstone-chunk-lifecycle/include
+        upstream/endstone-chunk-lifecycle/src
         "${endstone_SOURCE_DIR}/include"
         "${expected-lite_SOURCE_DIR}/include")
     if(NOT expected-lite_SOURCE_DIR)
