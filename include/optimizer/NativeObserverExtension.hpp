@@ -20,7 +20,9 @@ struct ObserverTickRecord {
     std::uint64_t cpu_cycles_delta = 0;
     double wall_ms_delta = 0.0;
     double first_tick_readiness_ms = -1.0;
+    double last_observer_overhead_us = 0.0;
     std::uint64_t tick_observations = 0;
+    std::uint64_t chunk_count_refreshes = 0;
     std::vector<DimensionSnapshot> dimensions;
 };
 
@@ -39,7 +41,10 @@ const EngineExtensionInterface *native_observer_extension_descriptor(const Runti
 
 // Called on the server thread to record a live boundary observation when active.
 void native_observer_mark_enable();
-void native_observer_record_sample(const std::vector<DimensionSnapshot> &dimensions);
+bool native_observer_should_refresh_chunks();
+void native_observer_record_sample(const std::vector<DimensionSnapshot> &dimensions,
+                                   double overhead_us = 0.0,
+                                   bool refreshed_chunks = false);
 nlohmann::json native_observer_status_json();
 
 } // namespace eo

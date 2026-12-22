@@ -654,14 +654,34 @@ private:
         finish_fingerprint(false);
         auto &server = getServer();
         if ((extensions_.active_capabilities() & static_cast<std::uint64_t>(ExtensionCapabilityBit::StartupInstrumentation)) != 0) {
+            const auto obs_start = Clock::now();
+            const bool refresh_chunks = native_observer_should_refresh_chunks();
             std::vector<DimensionSnapshot> dims;
             if (auto *level = server.getLevel()) {
-                for (auto *dim : level->getDimensions()) {
+                // Single-pass world actor grouping avoids N x EndstoneDimension::getActors() full scans.
+                std::unordered_map<const endstone::Dimension *, std::size_t> actor_counts;
+                for (const auto *actor : level->getActors()) {
+                    if (actor) {
+                        ++actor_counts[&actor->getDimension()];
+                    }
+                }
+                const auto dimensions = level->getDimensions();
+                dims.reserve(dimensions.size());
+                for (auto *dim : dimensions) {
                     if (!dim) continue;
-                    dims.push_back({dim->getName(), dim->getLoadedChunks().size(), dim->getActors().size()});
+                    const std::string dim_name = dim->getName();
+                    std::size_t chunk_count = 0;
+                    if (refresh_chunks) {
+                        chunk_count = dim->getLoadedChunks().size();
+                        cached_dim_chunks_[dim_name] = chunk_count;
+                    } else if (const auto it = cached_dim_chunks_.find(dim_name); it != cached_dim_chunks_.end()) {
+                        chunk_count = it->second;
+                    }
+                    const auto ait = actor_counts.find(dim);
+                    dims.push_back({dim_name, chunk_count, ait != actor_counts.end() ? ait->second : 0});
                 }
             }
-            native_observer_record_sample(dims);
+            native_observer_record_sample(dims, elapsed_us(obs_start), refresh_chunks);
         }
         Sample s;
         s.uptime_s = std::chrono::duration<double>(begin - started_).count();
@@ -776,6 +796,7 @@ private:
     bool startup_trace_ = false;
     bool experimental_ext_opt_in_ = false;
     std::future<FingerprintResult> pending_fingerprint_;
+    std::unordered_map<std::string, std::size_t> cached_dim_chunks_;
     std::string endstone_, bedrock_, api_;
     Clock::time_point started_{};
     std::int64_t stamp_{};

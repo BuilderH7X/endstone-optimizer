@@ -375,10 +375,13 @@ int main() try {
                   "Observer requires explicit opt-in");
             check(reg.try_register(obs, rt_host, true) == ExtensionRejectReason::None,
                   "Observer registers on verified pinned runtime");
-            native_observer_record_sample({{"overworld", 49, 25}});
-            native_observer_record_sample({{"overworld", 52, 26}});
+            check(native_observer_should_refresh_chunks(), "Observer refreshes chunks on first observation");
+            native_observer_record_sample({{"overworld", 49, 25}}, 12.5, true);
+            check(!native_observer_should_refresh_chunks(), "Observer skips O(N) chunk enumeration between cadences");
+            native_observer_record_sample({{"overworld", 52, 26}}, 3.2, false);
             const auto st = native_observer_status_json();
-            check(st["active"] == true && st["tick_observations"] == 2 && st["engine_acceleration"] == false &&
+            check(st["active"] == true && st["tick_observations"] == 2 && st["chunk_count_refreshes"] == 1 &&
+                  st["last_observer_overhead_us"] == 3.2 && st["engine_acceleration"] == false &&
                   st["dimensions"].size() == 1 && st["dimensions"][0]["loaded_chunks"] == 52,
                   "Observer records live boundary observations and never claims acceleration");
             check(current_thread_cpu_counter() > 0, "Native thread CPU counter returns non-zero");

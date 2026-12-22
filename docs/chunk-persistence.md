@@ -98,6 +98,20 @@ The pinned Windows and Linux symbol manifests expose chunk scheduling, enqueue, 
 - Latest official Endstone release remains **`v0.11.18`** (`2026-12-16T22:48:32Z`).
 - Upstream [PR #527](https://github.com/EndstoneMC/endstone/pull/527) remains **`open`** (`merged=False`) at `2572cd304b5ca2d094e02a1b2f969f7632ea44f6`.
 - Direct audit of pinned `d90d27a2add4991c5fd24c6440bf80f3bedc92e5` `src/bedrock/symbols/windows.h` and `src/bedrock/symbols/linux.h` confirms **zero** bindings for `DBChunkStorage`, `ChunkSource::loadChunk`, `ChunkSource::createNewChunk`, or `LevelChunk::serialize`. Only scheduling (`checkAndLaunchChunkGenerationTasks`, `enqueueChunkForProcessing`), ticking (`tickImpl`), autosave cursor (`getRandomChunk`), and chunk-publisher symbols are bound.
-- **Result**: No supported disk-load vs. generation origin witness exists in stock Endstone `0.11.18`. Gate B stays **OPEN** until upstream or a dedicated supported source adapter exposes generation-completion, durable-save, and load-origin boundaries. An unsubmitted upstream API extension draft building on PR #527 is prepared in [upstream-chunk-api-draft.md](upstream-chunk-api-draft.md).
+- **Result**: No supported disk-load vs. generation origin witness exists in stock Endstone `0.11.18`. Gate B stays **OPEN** until upstream or a dedicated supported source adapter exposes generation-completion, durable-save, and load-origin boundaries. An unsubmitted upstream API extension package building on PR #527 is prepared in [`upstream/endstone-chunk-lifecycle/`](../upstream/endstone-chunk-lifecycle/DESIGN.md) (summarized in [upstream-chunk-api-draft.md](upstream-chunk-api-draft.md)).
+
+## Five-concept separation (chunk preparation)
+
+To prevent conflating scheduling, memory presence, metadata markers, and durable terrain storage, Optimizer tracks five strictly separate concepts:
+
+| Concept | Question Answered | Observable on Stock `0.11.18`? | Legitimate Mechanism |
+| --- | --- | :---: | --- |
+| **1. Terrain generation** | Did the engine generate terrain for `(x, z)`? | Partial (via player travel or temporary `tickingarea`) | Authorized real player travel; temporary `tickingarea` is a measurement fixture only |
+| **2. Loading existing terrain** | Did `(x, z)` come from stored terrain vs. fresh/regenerated generation? | **No** (no `DBChunkStorage` / `loadChunk` origin witness) | Requires upstream `ChunkLoadOrigin` contract |
+| **3. Saving terrain** | Did the engine submit a save for `(x, z)`? | Partial (`saveLiveChunk` / `ILevel::save` submit only) | Normal BDS autosave / graceful shutdown (metadata-only risk on unmodified chunks) |
+| **4. Persistence verification** | Did non-empty terrain subchunk payloads commit durably and reopen without regeneration? | **No** (LevelDB oracle sees offline bytes only; readback can regenerate) | Requires upstream `ChunkSaveReceipt` durable-save fence + separate-process `LoadedFromStorage` witness |
+| **5. Non-ticking residency** | Can an already-generated chunk stay in RAM without ticking/simulating? | **No** (`tickingarea` forces ticking) | Requires upstream move-only `ChunkResidencyLease` |
+
+No fabricated players, authentication bypasses, artificial block edits, or direct LevelDB writes are permitted. Legitimate real-client exploration remains usable for manual world preparation, but is **not** automated native pregeneration.
 
 **CONTINUE DEVELOPMENT — ACCELERATION GATES OPEN.**

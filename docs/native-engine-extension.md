@@ -97,4 +97,36 @@ See [chunk-api-proposal.md](chunk-api-proposal.md) for the full contract.
   - No safely removable BDS startup cost was identified inside the public runtime surface.
 - **RAM Retention**: Blocked on pinned `0.11.18`. Permanent `tickingarea` zones tick entities/redstone and cannot substitute for a non-ticking read-only cache lease.
 
-See [upstream-chunk-api-draft.md](upstream-chunk-api-draft.md) for the unsubmitted upstream Endstone API draft addressing Gate B.
+See [`upstream/endstone-chunk-lifecycle/DESIGN.md`](../upstream/endstone-chunk-lifecycle/DESIGN.md) and [upstream-chunk-api-draft.md](upstream-chunk-api-draft.md) for the complete unsubmitted upstream Endstone API package addressing Gate B.
+
+## 7. Official Extension Feasibility Matrix (`Endstone 0.11.18 / BDS 1.26.71.1`)
+
+| Mechanism | Access to BDS Internals | ABI / Upgrade Safety | Gate A / B Suitability | Status |
+| --- | --- | --- | --- | --- |
+| Official Endstone C++/Python plugin SDK | Public wrappers only (`Dimension`, `Level`, `Chunk`, `Actor`) | High | Read-only monitoring & collection fixes only; lacks origin/save-fence/non-ticking lease | Shipping (Core + `NativeObserverExtension`) |
+| Upstream Endstone source changes (PR #527 + `IChunkLifecycleApi`) | Yes (upstream-maintained hooks) | High once merged | Proper path to unblock Gate B (`DBChunkStorage` / `serialize` / save fence) & safe chunk APIs | Draft ready under [`upstream/endstone-chunk-lifecycle/`](../upstream/endstone-chunk-lifecycle/DESIGN.md) |
+| Runtime-version-specific source adapter (optional external build) | Yes (pinned build only) | Medium (re-verify per BDS build) | Viable research path; cannot be redistributed as proprietary BDS binaries | Architecture ready (`CapabilityLayer` + `ExtensionRegistry`) |
+| Publicly supported Bedrock Script API (`@minecraft/server`) | Scripting VM only | High | No terrain-origin witness or durable-save fence; cannot remove BDS-internal overhead | Benchmark fixtures only |
+| Unverified proprietary BDS RVA hooking | Fragile/opaque | Low | Rejected per fail-closed rules; never assume RVAs are stable | Prohibited |
+
+## 8. `NativeObserverExtension` Overhead & Endstone C++ SDK Collection Comparison
+
+Optimized `Plugin.cpp::sample()` to use a **single** `level->getActors()` grouped pass (eliminating `N × EndstoneDimension::getActors()` full world scans) and gated `dim->getLoadedChunks()` heap allocations to refresh every 10th observation (`chunk_count_refreshes: 3` across `24` observations — **87.5%** fewer O(N) chunk enumerations).
+
+Alternating `ABBAAB` benchmark (`n=3` pairs, 30 samples each, 10 `realistic-gameplay` packs + 25 chickens + ticking area, BDS `1.26.71.1` / Endstone `0.11.18`, `runs/engine-research/observer-overhead/summary.json`):
+
+| Variant | Median MSPT | Median CPU (1 core) | Median RSS | Observer Self-Overhead |
+| --- | ---: | ---: | ---: | --- |
+| Observer OFF (default) | `4.75 ms` | `9.13%` | `541.38 MiB` | — |
+| Observer ON (`EO_EXPERIMENTAL_EXTENSION=1`) | `4.71 ms` | `9.88%` | `541.41 MiB` | **`30.6 – 37.2 µs` / obs** (`+0.03 MiB` RSS) |
+
+Live alternating Endstone C++ SDK shadow-validation scan (`interval_seconds: 5`, `n=5` observations, `runs/engine-research/observer-overhead/shadow-scan.json`):
+- **Single-pass `level->getActors()` grouping:** **`4.8 µs` median** (`0.1, 3.5, 5.9, 4.8, 6.8`)
+- **Repeated 3× `dim->getActors()`:** **`9.9 µs` median** (`2.8, 9.6, 9.9, 13.5, 10.7`) — **`2.06×` faster Endstone C++ SDK collection** (note: improves Endstone plugin calls only; does **not** accelerate BDS Script API execution or close Gate A).
+
+## 9. Remaining Upstream C++ SDK Candidates (Independent of Gate A)
+
+Documented in [`upstream/endstone-chunk-lifecycle/DESIGN.md`](../upstream/endstone-chunk-lifecycle/DESIGN.md):
+1. `EndstoneDimension::getActors()` (`dimension.cpp:123–136`): filter directly over `getUsers()` / `getEntities()` instead of calling `level_.getActors()`.
+2. `EndstoneLevel::getActors()` (`level.cpp:56–75`): `result.reserve(users.size() + entities.size())`.
+3. `Dimension::getLoadedChunkCount()`: avoid O(N) `EndstoneChunk` heap allocations when only the count is needed.

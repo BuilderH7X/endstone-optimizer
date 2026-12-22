@@ -127,7 +127,17 @@ void native_observer_mark_enable() {
     s.has_enable_time = true;
 }
 
-void native_observer_record_sample(const std::vector<DimensionSnapshot> &dimensions) {
+bool native_observer_should_refresh_chunks() {
+    auto &s = state();
+    std::lock_guard lock(s.mutex);
+    if (!s.active) return false;
+    // Refresh O(N) loaded-chunk enumeration on first observation and every 10th observation (~10 s).
+    return (s.last.tick_observations % 10ULL) == 0ULL;
+}
+
+void native_observer_record_sample(const std::vector<DimensionSnapshot> &dimensions,
+                                   double overhead_us,
+                                   bool refreshed_chunks) {
     const auto now_wall = SteadyClock::now();
     const auto now_cpu = current_thread_cpu_counter();
 
@@ -147,6 +157,8 @@ void native_observer_record_sample(const std::vector<DimensionSnapshot> &dimensi
     s.prev_cpu = now_cpu;
     s.prev_wall = now_wall;
     s.has_prev = true;
+    s.last.last_observer_overhead_us = overhead_us;
+    if (refreshed_chunks) ++s.last.chunk_count_refreshes;
     ++s.last.tick_observations;
     s.last.dimensions = dimensions;
 }
@@ -168,6 +180,8 @@ nlohmann::json native_observer_status_json() {
         {"active", s.active},
         {"counter_unit", current_thread_cpu_unit()},
         {"tick_observations", s.last.tick_observations},
+        {"chunk_count_refreshes", s.last.chunk_count_refreshes},
+        {"last_observer_overhead_us", s.last.last_observer_overhead_us},
         {"last_thread_cpu_delta", s.last.cpu_cycles_delta},
         {"last_wall_ms_delta", s.last.wall_ms_delta},
         {"first_tick_readiness_ms",

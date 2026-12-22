@@ -1,6 +1,8 @@
 # Upstream Endstone Chunk API Draft (Not Submitted)
 
-> **Status:** Draft only — **do not submit publicly without owner approval.**
+> **Status:** Complete local draft package (not submitted publicly — **do not submit without owner approval.**)
+>
+> **Full package:** [`upstream/endstone-chunk-lifecycle/`](../upstream/endstone-chunk-lifecycle/DESIGN.md) — includes the Endstone-style public header [`chunk_lifecycle.h`](../upstream/endstone-chunk-lifecycle/include/endstone/level/chunk_lifecycle.h), contract test suite [`chunk_lifecycle_contract_test.cpp`](../upstream/endstone-chunk-lifecycle/tests/chunk_lifecycle_contract_test.cpp) (CTest target `optimizer-upstream-chunk-api`, 8 invariants), implementation boundary design, compatibility analysis, and runtime acceptance spec.
 >
 > **Target upstream:** `EndstoneMC/endstone` (building on open [PR #527](https://github.com/EndstoneMC/endstone/pull/527) at `2572cd304b5ca2d094e02a1b2f969f7632ea44f6`)
 >
