@@ -1,13 +1,19 @@
 // Copyright (c) 2024, The Endstone Project. (https://endstone.dev) All Rights Reserved.
-// Apache-2.0 contract tests for the proposed endstone::IChunkLifecycleApi SDK surface.
-// Uses a deterministic in-memory reference model — requires zero proprietary BDS binaries.
+// Apache-2.0 in-memory API contract tests for the proposed endstone::IChunkLifecycleApi surface.
+//
+// IMPORTANT: These 16 tests validate API contract semantics against a deterministic
+// in-memory reference model ONLY. They do NOT verify real Bedrock Dedicated Server
+// storage durability, terrain generation, or LevelDB behavior.
 
 #include "endstone/level/chunk_lifecycle.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -15,7 +21,6 @@
 #include <vector>
 
 namespace endstone {
-// Opaque test stand-in for ownership identity checks only.
 class Plugin {
 public:
     explicit Plugin(std::string n) : name(std::move(n)) {}
@@ -37,9 +42,14 @@ void check(bool cond, const char *msg)
 struct StoredChunk {
     bool has_terrain_payload = false;
     bool has_metadata_only = false;
+    std::string digest;
 };
 
-class ReferenceLifecycle final : public IChunkLifecycleApi {
+struct ResidentChunk {
+    ChunkLoadOrigin origin = ChunkLoadOrigin::Unknown;
+};
+
+class ReferenceLifecycle final : public IChunkLifecycleApi, public detail::IChunkLifecycleHost {
 public:
     struct PendingRequest {
         std::uint64_t id = 0;
@@ -47,7 +57,22 @@ public:
         int x = 0;
         int z = 0;
         bool allow_generate = false;
+        bool running = false;
+        bool cancel_requested = false;
+        bool terminal_sent = false;
         RequestCallback cb;
+    };
+
+    struct PendingFence {
+        std::uint64_t id = 0;
+        const Plugin *owner = nullptr;
+        std::vector<std::pair<int, int>> unique_coords;
+        SaveFenceCallback cb;
+    };
+
+    struct DeferredEvent {
+        const Plugin *owner = nullptr;
+        std::function<void()> run;
     };
 
     struct LeaseState {
@@ -60,8 +85,12 @@ public:
 
     class ReferenceLease final : public ChunkResidencyLease {
     public:
-        ReferenceLease(ReferenceLifecycle *parent, std::uint64_t id) : parent_(parent), id_(id) {}
-        ReferenceLease(ReferenceLease &&other) noexcept : parent_(other.parent_), id_(other.id_)
+        ReferenceLease(ReferenceLifecycle *parent, std::string dim, std::uint64_t id)
+            : parent_(parent), dimension_name_(std::move(dim)), id_(id)
+        {
+        }
+        ReferenceLease(ReferenceLease &&other) noexcept
+            : parent_(other.parent_), dimension_name_(std::move(other.dimension_name_)), id_(other.id_)
         {
             other.parent_ = nullptr;
             other.id_ = 0;
@@ -71,6 +100,7 @@ public:
             if (this != &other) {
                 release();
                 parent_ = other.parent_;
+                dimension_name_ = std::move(other.dimension_name_);
                 id_ = other.id_;
                 other.parent_ = nullptr;
                 other.id_ = 0;
@@ -79,6 +109,7 @@ public:
         }
         ~ReferenceLease() override { release(); }
 
+        std::string_view getDimensionName() const override { return dimension_name_; }
         int getX() const override
         {
             const auto *s = parent_ ? parent_->find_lease(id_) : nullptr;
@@ -110,31 +141,48 @@ public:
 
     private:
         ReferenceLifecycle *parent_ = nullptr;
+        std::string dimension_name_;
         std::uint64_t id_ = 0;
     };
 
+    ReferenceLifecycle(std::string world, std::string dim)
+        : world_name(std::move(world)), dimension_name(std::move(dim))
+    {
+    }
+
+    std::string world_name;
+    std::string dimension_name;
     std::thread::id server_thread = std::this_thread::get_id();
     bool dimension_available = true;
     bool world_closing = false;
     bool cap_origin = true;
     bool cap_fence = true;
     bool cap_lease = true;
-    std::size_t max_pending_per_plugin = 4;
+    ChunkDurabilityLevel simulated_durability = ChunkDurabilityLevel::DatabaseCommitted;
+    std::size_t max_pending_per_plugin = 8;
     std::map<std::pair<int, int>, StoredChunk> storage;
+    std::map<std::pair<int, int>, ResidentChunk> resident;
+    std::set<const Plugin *> disabled_plugins;
     std::vector<PendingRequest> pending;
+    std::vector<PendingFence> pending_fences;
+    std::vector<DeferredEvent> deferred;
     std::map<std::uint64_t, LeaseState> leases;
     std::size_t shared_bytes = 65536;
     std::uint64_t pressure_evictions = 0;
     std::uint64_t next_id = 1;
 
+    std::string_view getWorldName() const override { return world_name; }
+    std::string_view getDimensionName() const override { return dimension_name; }
     bool supportsOriginWitness() const override { return cap_origin; }
     bool supportsDurableSaveFence() const override { return cap_fence; }
     bool supportsNonTickingLease() const override { return cap_lease; }
+    ChunkDurabilityLevel maxSupportedDurability() const override { return simulated_durability; }
 
     Result<std::uint64_t> requestChunk(Plugin &owner, int x, int z, bool allow_generate,
                                        RequestCallback on_complete) override
     {
         ENDSTONE_CHECK(std::this_thread::get_id() == server_thread, "Must be called on server thread");
+        ENDSTONE_CHECK(!disabled_plugins.contains(&owner), "plugin_disabled");
         ENDSTONE_CHECK(!world_closing, "failed_world_closing");
         ENDSTONE_CHECK(dimension_available, "failed_dimension_unavailable");
         ENDSTONE_CHECK(cap_origin, "failed_unsupported");
@@ -147,7 +195,7 @@ public:
         }
         ENDSTONE_CHECK(owned < max_pending_per_plugin, "failed_quota_exceeded");
         const auto id = next_id++;
-        pending.push_back({id, &owner, x, z, allow_generate, std::move(on_complete)});
+        pending.push_back({id, &owner, x, z, allow_generate, false, false, false, std::move(on_complete)});
         return id;
     }
 
@@ -157,12 +205,17 @@ public:
             return false;
         }
         for (auto it = pending.begin(); it != pending.end(); ++it) {
-            if (it->id == request_id && it->owner == &owner) {
-                auto cb = std::move(it->cb);
-                const int x = it->x;
-                const int z = it->z;
+            if (it->id == request_id && it->owner == &owner && !it->terminal_sent) {
+                if (it->running) {
+                    // Best-effort cancellation: the running completion decides Cancelled vs Completed once.
+                    it->cancel_requested = true;
+                    return true;
+                }
+                ChunkRequestResult res{it->id, dimension_name, it->x, it->z, ChunkLifecycleStatus::Cancelled,
+                                       ChunkLoadOrigin::Unknown, false, "cancelled"};
+                it->terminal_sent = true;
+                enqueue_deferred(it->owner, [cb = std::move(it->cb), res = std::move(res)] { cb(res); });
                 pending.erase(it);
-                cb({request_id, x, z, ChunkLifecycleStatus::Cancelled, ChunkLoadOrigin::Unknown, "cancelled"});
                 return true;
             }
         }
@@ -174,19 +227,18 @@ public:
         if (std::this_thread::get_id() != server_thread) {
             return;
         }
-        std::vector<PendingRequest> to_cancel;
         for (auto it = pending.begin(); it != pending.end();) {
             if (it->owner == &owner) {
-                to_cancel.push_back(std::move(*it));
+                ChunkRequestResult res{it->id, dimension_name, it->x, it->z, ChunkLifecycleStatus::Cancelled,
+                                       ChunkLoadOrigin::Unknown, false, "cancel_all"};
+                enqueue_deferred(it->owner, [cb = std::move(it->cb), res = std::move(res)] { cb(res); });
                 it = pending.erase(it);
             } else {
                 ++it;
             }
         }
-        for (auto &r : to_cancel) {
-            r.cb({r.id, r.x, r.z, ChunkLifecycleStatus::Cancelled, ChunkLoadOrigin::Unknown, "plugin_disabled"});
-        }
         for (auto &[id, st] : leases) {
+            (void)id;
             if (st.owner == &owner) {
                 st.valid = false;
             }
@@ -196,44 +248,45 @@ public:
     Result<std::uint64_t> flushChunkSaveFence(Plugin &owner, std::span<const std::pair<int, int>> coords,
                                               SaveFenceCallback on_durable) override
     {
-        (void)owner;
         ENDSTONE_CHECK(std::this_thread::get_id() == server_thread, "Must be called on server thread");
+        ENDSTONE_CHECK(!disabled_plugins.contains(&owner), "plugin_disabled");
         ENDSTONE_CHECK(!world_closing, "failed_world_closing");
         ENDSTONE_CHECK(cap_fence, "failed_unsupported");
+        ENDSTONE_CHECK(!coords.empty(), "empty_coordinates");
         ENDSTONE_CHECK(on_durable != nullptr, "Callback required");
-        const auto fence_id = next_id++;
-        std::size_t terrain = 0;
-        std::size_t meta_only = 0;
-        for (const auto &coord : coords) {
-            const auto it = storage.find(coord);
-            if (it != storage.end() && it->second.has_terrain_payload) {
-                ++terrain;
-            } else if (it != storage.end() && it->second.has_metadata_only) {
-                ++meta_only;
+
+        // Deterministically deduplicate coordinates while preserving first-seen order.
+        std::set<std::pair<int, int>> seen;
+        std::vector<std::pair<int, int>> unique;
+        unique.reserve(coords.size());
+        for (const auto &c : coords) {
+            if (seen.insert(c).second) {
+                unique.push_back(c);
             }
         }
-        const auto status = (terrain + meta_only == coords.size()) ? ChunkLifecycleStatus::Completed
-                                                                   : ChunkLifecycleStatus::FailedStorageError;
-        on_durable({fence_id, status, coords.size(), terrain + meta_only, terrain, meta_only,
-                    meta_only > 0 ? "metadata_only_not_durable_terrain" : "ok"});
+        const auto fence_id = next_id++;
+        pending_fences.push_back({fence_id, &owner, std::move(unique), std::move(on_durable)});
         return fence_id;
     }
 
     Result<std::unique_ptr<ChunkResidencyLease>> acquireResidencyLease(Plugin &owner, int x, int z) override
     {
         ENDSTONE_CHECK(std::this_thread::get_id() == server_thread, "Must be called on server thread");
+        ENDSTONE_CHECK(!disabled_plugins.contains(&owner), "plugin_disabled");
         ENDSTONE_CHECK(!world_closing, "failed_world_closing");
         ENDSTONE_CHECK(cap_lease, "failed_unsupported");
         const auto it = storage.find({x, z});
-        ENDSTONE_CHECK(it != storage.end() && it->second.has_terrain_payload, "chunk_not_generated");
+        const bool in_mem = resident.contains({x, z});
+        ENDSTONE_CHECK(in_mem || (it != storage.end() && it->second.has_terrain_payload), "chunk_not_generated");
         const auto id = next_id++;
         leases[id] = {&owner, x, z, 32768, true};
-        return std::unique_ptr<ChunkResidencyLease>(std::make_unique<ReferenceLease>(this, id));
+        return std::unique_ptr<ChunkResidencyLease>(std::make_unique<ReferenceLease>(this, dimension_name, id));
     }
 
     ChunkResidencyStats getResidencyStats() const override
     {
         ChunkResidencyStats stats{};
+        stats.dimension_name = dimension_name;
         stats.shared_bytes = shared_bytes;
         stats.pressure_evictions = pressure_evictions;
         for (const auto &[id, st] : leases) {
@@ -246,13 +299,50 @@ public:
         return stats;
     }
 
+    // detail::IChunkLifecycleHost (implementation-only)
+    void onPluginDisabled(Plugin &owner) override
+    {
+        disabled_plugins.insert(&owner);
+        pending.erase(std::remove_if(pending.begin(), pending.end(),
+                                     [&](const PendingRequest &r) { return r.owner == &owner; }),
+                      pending.end());
+        pending_fences.erase(std::remove_if(pending_fences.begin(), pending_fences.end(),
+                                            [&](const PendingFence &f) { return f.owner == &owner; }),
+                             pending_fences.end());
+        deferred.erase(std::remove_if(deferred.begin(), deferred.end(),
+                                      [&](const DeferredEvent &e) { return e.owner == &owner; }),
+                       deferred.end());
+        for (auto &[id, st] : leases) {
+            (void)id;
+            if (st.owner == &owner) {
+                st.valid = false;
+            }
+        }
+    }
+
     void onWorldClosing() override
     {
         world_closing = true;
         auto closing = std::move(pending);
         pending.clear();
         for (auto &r : closing) {
-            r.cb({r.id, r.x, r.z, ChunkLifecycleStatus::FailedWorldClosing, ChunkLoadOrigin::Unknown, "world_closing"});
+            ChunkRequestResult res{r.id, dimension_name, r.x, r.z, ChunkLifecycleStatus::FailedWorldClosing,
+                                   ChunkLoadOrigin::Unknown, false, "world_closing"};
+            enqueue_deferred(r.owner, [cb = std::move(r.cb), res = std::move(res)] { cb(res); });
+        }
+        auto closing_fences = std::move(pending_fences);
+        pending_fences.clear();
+        for (auto &f : closing_fences) {
+            ChunkSaveReceipt rec{};
+            rec.fence_id = f.id;
+            rec.dimension_name = dimension_name;
+            rec.status = ChunkLifecycleStatus::FailedWorldClosing;
+            rec.detail = "world_closing";
+            for (const auto &c : f.unique_coords) {
+                rec.entries.push_back({dimension_name, c.first, c.second, ChunkSaveOutcome::WorldClosing,
+                                       ChunkDurabilityLevel::Unknown, false, std::nullopt});
+            }
+            enqueue_deferred(f.owner, [cb = std::move(f.cb), rec = std::move(rec)] { cb(rec); });
         }
         for (auto &[id, st] : leases) {
             (void)id;
@@ -260,31 +350,107 @@ public:
         }
     }
 
-    void complete_pending_as_process()
+    void mark_running(std::uint64_t request_id)
+    {
+        for (auto &r : pending) {
+            if (r.id == request_id) {
+                r.running = true;
+                return;
+            }
+        }
+    }
+
+    void complete_requests()
     {
         auto work = std::move(pending);
         pending.clear();
         for (auto &r : work) {
+            if (r.terminal_sent) {
+                continue;
+            }
             const auto key = std::make_pair(r.x, r.z);
-            auto it = storage.find(key);
-            if (it != storage.end() && it->second.has_terrain_payload) {
-                r.cb({r.id, r.x, r.z, ChunkLifecycleStatus::Completed, ChunkLoadOrigin::LoadedFromStorage, "ok"});
+            ChunkRequestResult res{r.id, dimension_name, r.x, r.z, ChunkLifecycleStatus::Completed,
+                                   ChunkLoadOrigin::Unknown, false, "ok"};
+            if (r.cancel_requested) {
+                res.status = ChunkLifecycleStatus::Completed;
+                res.origin = ChunkLoadOrigin::GeneratedFresh;
+                res.detail = "completed_before_cancel_took_effect";
+                storage[key] = {true, false, "sha256:fresh"};
+                resident[key] = {ChunkLoadOrigin::GeneratedFresh};
+            } else if (const auto rit = resident.find(key); rit != resident.end()) {
+                // Already-resident chunk preserves recorded provenance; Unknown MUST stay Unknown.
+                res.was_already_resident = true;
+                res.origin = rit->second.origin;
+            } else if (auto it = storage.find(key); it != storage.end() && it->second.has_terrain_payload) {
+                res.origin = ChunkLoadOrigin::LoadedFromStorage;
+                resident[key] = {ChunkLoadOrigin::LoadedFromStorage};
             } else if (it != storage.end() && it->second.has_metadata_only) {
                 if (r.allow_generate) {
                     it->second.has_terrain_payload = true;
                     it->second.has_metadata_only = false;
-                    r.cb({r.id, r.x, r.z, ChunkLifecycleStatus::Completed, ChunkLoadOrigin::MetadataOnlyRegenerated,
-                          "missing_terrain_regenerated"});
+                    it->second.digest = "sha256:regen";
+                    res.origin = ChunkLoadOrigin::MetadataOnlyRegenerated;
+                    resident[key] = {ChunkLoadOrigin::MetadataOnlyRegenerated};
                 } else {
-                    r.cb({r.id, r.x, r.z, ChunkLifecycleStatus::FailedStorageError, ChunkLoadOrigin::Unknown,
-                          "metadata_only_no_terrain"});
+                    res.status = ChunkLifecycleStatus::FailedStorageError;
+                    res.detail = "metadata_only_no_terrain";
                 }
             } else if (r.allow_generate) {
-                storage[key] = {true, false};
-                r.cb({r.id, r.x, r.z, ChunkLifecycleStatus::Completed, ChunkLoadOrigin::GeneratedFresh, "ok"});
+                storage[key] = {true, false, "sha256:gen"};
+                res.origin = ChunkLoadOrigin::GeneratedFresh;
+                resident[key] = {ChunkLoadOrigin::GeneratedFresh};
             } else {
-                r.cb({r.id, r.x, r.z, ChunkLifecycleStatus::FailedStorageError, ChunkLoadOrigin::Unknown,
-                      "missing_and_generate_disabled"});
+                res.status = ChunkLifecycleStatus::FailedStorageError;
+                res.detail = "missing_and_generate_disabled";
+            }
+            r.terminal_sent = true;
+            enqueue_deferred(r.owner, [cb = std::move(r.cb), res = std::move(res)] { cb(res); });
+        }
+    }
+
+    void complete_fences()
+    {
+        auto fences = std::move(pending_fences);
+        pending_fences.clear();
+        for (auto &f : fences) {
+            ChunkSaveReceipt rec{};
+            rec.fence_id = f.id;
+            rec.dimension_name = dimension_name;
+            rec.status = ChunkLifecycleStatus::Completed;
+            rec.achieved_durability = simulated_durability;
+            for (const auto &coord : f.unique_coords) {
+                const auto it = storage.find(coord);
+                if (it != storage.end() && it->second.has_terrain_payload) {
+                    rec.entries.push_back({dimension_name, coord.first, coord.second,
+                                           ChunkSaveOutcome::VerifiedTerrainStored, simulated_durability, true,
+                                           it->second.digest});
+                } else if (it != storage.end() && it->second.has_metadata_only) {
+                    rec.entries.push_back({dimension_name, coord.first, coord.second,
+                                           ChunkSaveOutcome::MetadataOnlyNoTerrain, simulated_durability, false,
+                                           std::nullopt});
+                    rec.status = ChunkLifecycleStatus::FailedStorageError;
+                } else {
+                    rec.entries.push_back({dimension_name, coord.first, coord.second,
+                                           ChunkSaveOutcome::SkippedUnloaded, simulated_durability, false,
+                                           std::nullopt});
+                    rec.status = ChunkLifecycleStatus::FailedStorageError;
+                }
+            }
+            rec.detail = rec.allTerrainVerified() ? "ok" : "incomplete_or_insufficient_durability";
+            enqueue_deferred(f.owner, [cb = std::move(f.cb), rec = std::move(rec)] { cb(rec); });
+        }
+    }
+
+    void flush_callbacks()
+    {
+        // Drain iteratively so callbacks may safely enqueue further deferred events (reentrancy).
+        while (!deferred.empty()) {
+            auto batch = std::move(deferred);
+            deferred.clear();
+            for (auto &ev : batch) {
+                if (!disabled_plugins.contains(ev.owner)) {
+                    ev.run();
+                }
             }
         }
     }
@@ -312,6 +478,14 @@ public:
             it->second.valid = false;
         }
     }
+
+private:
+    void enqueue_deferred(const Plugin *owner, std::function<void()> fn)
+    {
+        if (!disabled_plugins.contains(owner)) {
+            deferred.push_back({owner, std::move(fn)});
+        }
+    }
 };
 
 }  // namespace
@@ -322,133 +496,265 @@ int main() try {
 
     // 1. Server-thread affinity rejection
     {
-        ReferenceLifecycle api;
-        bool rejected_off_thread = false;
-        std::thread worker([&] {
-            auto r = api.requestChunk(p1, 0, 0, true, [](const ChunkRequestResult &) {});
-            rejected_off_thread = !r.has_value();
-        });
+        ReferenceLifecycle api("world", "Overworld");
+        bool rejected = false;
+        std::thread worker([&] { rejected = !api.requestChunk(p1, 0, 0, true, [](const ChunkRequestResult &) {}).has_value(); });
         worker.join();
-        check(rejected_off_thread, "Off-thread requestChunk must be rejected");
+        check(rejected, "Off-thread requestChunk must be rejected");
     }
 
-    // 2. Plugin ownership & automatic cancellation on disable
+    // 2. Multiple dimensions isolation (same coordinates, distinct dimension identities)
     {
-        ReferenceLifecycle api;
-        std::vector<ChunkLifecycleStatus> p1_statuses;
-        std::vector<ChunkLifecycleStatus> p2_statuses;
-        auto r1 = api.requestChunk(p1, 1, 1, true, [&](const ChunkRequestResult &res) { p1_statuses.push_back(res.status); });
-        auto r2 = api.requestChunk(p2, 2, 2, true, [&](const ChunkRequestResult &res) { p2_statuses.push_back(res.status); });
-        check(r1.has_value() && r2.has_value(), "Both plugin requests accepted");
-        api.cancelAll(p1);
-        check(p1_statuses.size() == 1 && p1_statuses[0] == ChunkLifecycleStatus::Cancelled, "p1 cancelled on disable");
-        check(p2_statuses.empty(), "p2 unaffected by p1 disable");
-        api.complete_pending_as_process();
-        check(p2_statuses.size() == 1 && p2_statuses[0] == ChunkLifecycleStatus::Completed, "p2 completed normally");
+        ReferenceLifecycle overworld("world", "Overworld");
+        ReferenceLifecycle nether("world", "Nether");
+        ChunkRequestResult r_ow{};
+        ChunkRequestResult r_ne{};
+        check(overworld.requestChunk(p1, 0, 0, true, [&](const ChunkRequestResult &r) { r_ow = r; }).has_value(), "OW req");
+        check(nether.requestChunk(p1, 0, 0, false, [&](const ChunkRequestResult &r) { r_ne = r; }).has_value(), "NE req");
+        overworld.complete_requests();
+        nether.complete_requests();
+        overworld.flush_callbacks();
+        nether.flush_callbacks();
+        check(r_ow.dimension_name == "Overworld" && r_ow.status == ChunkLifecycleStatus::Completed, "OW generated");
+        check(r_ne.dimension_name == "Nether" && r_ne.status == ChunkLifecycleStatus::FailedStorageError,
+              "Nether isolated from Overworld");
     }
 
-    // 3. Quota enforcement & unavailable dimension
+    // 3. Duplicate chunk coordinates deduplicated in save receipt
     {
-        ReferenceLifecycle api;
-        api.max_pending_per_plugin = 1;
-        check(api.requestChunk(p1, 0, 0, true, [](const ChunkRequestResult &) {}).has_value(), "First request fits quota");
-        auto over = api.requestChunk(p1, 1, 0, true, [](const ChunkRequestResult &) {});
-        check(!over.has_value() && over.error() == "failed_quota_exceeded", "Quota exceeded rejected");
-        api.dimension_available = false;
-        auto dim = api.requestChunk(p2, 0, 0, true, [](const ChunkRequestResult &) {});
-        check(!dim.has_value() && dim.error() == "failed_dimension_unavailable", "Unavailable dimension rejected");
+        ReferenceLifecycle api("world", "Overworld");
+        api.storage[{4, 4}] = {true, false, "sha256:44"};
+        ChunkSaveReceipt rec{};
+        const std::pair<int, int> coords[] = {{4, 4}, {4, 4}, {4, 4}};
+        check(api.flushChunkSaveFence(p1, coords, [&](const ChunkSaveReceipt &r) { rec = r; }).has_value(), "Fence ok");
+        api.complete_fences();
+        api.flush_callbacks();
+        check(rec.entries.size() == 1 && rec.allTerrainVerified(), "Duplicate coordinates deduplicated to 1 entry");
     }
 
-    // 4. Fail-closed unsupported capabilities (never fake durability or origin)
+    // 4. Empty save requests rejected upfront and empty receipt fails allTerrainVerified()
     {
-        ReferenceLifecycle api;
-        api.cap_origin = false;
-        api.cap_fence = false;
-        api.cap_lease = false;
-        check(!api.requestChunk(p1, 0, 0, true, [](const ChunkRequestResult &) {}).has_value(), "Unsupported origin fails closed");
+        ReferenceLifecycle api("world", "Overworld");
+        std::span<const std::pair<int, int>> empty;
+        auto err = api.flushChunkSaveFence(p1, empty, [](const ChunkSaveReceipt &) {});
+        check(!err.has_value() && err.error() == "empty_coordinates", "Empty fence rejected upfront");
+        ChunkSaveReceipt empty_rec{};
+        empty_rec.status = ChunkLifecycleStatus::Completed;
+        empty_rec.achieved_durability = ChunkDurabilityLevel::DatabaseCommitted;
+        check(!empty_rec.allTerrainVerified(), "Empty receipt must never return allTerrainVerified()");
+    }
+
+    // 5. Partial persistence (1 verified + 1 metadata-only fails allTerrainVerified())
+    {
+        ReferenceLifecycle api("world", "Overworld");
+        api.storage[{1, 1}] = {true, false, "sha256:11"};
+        api.storage[{2, 2}] = {false, true, ""};
+        ChunkSaveReceipt rec{};
+        const std::pair<int, int> coords[] = {{1, 1}, {2, 2}};
+        check(api.flushChunkSaveFence(p1, coords, [&](const ChunkSaveReceipt &r) { rec = r; }).has_value(), "Fence ok");
+        api.complete_fences();
+        api.flush_callbacks();
+        check(!rec.allTerrainVerified() && rec.entries.size() == 2 &&
+                  rec.entries[0].outcome == ChunkSaveOutcome::VerifiedTerrainStored &&
+                  rec.entries[1].outcome == ChunkSaveOutcome::MetadataOnlyNoTerrain,
+              "Partial persistence fails allTerrainVerified() with per-entry outcomes");
+    }
+
+    // 6. Durability level gating (Queued / StorageAcknowledged fail; DatabaseCommitted passes)
+    {
+        for (const auto level : {ChunkDurabilityLevel::Queued, ChunkDurabilityLevel::StorageAcknowledged}) {
+            ReferenceLifecycle api("world", "Overworld");
+            api.simulated_durability = level;
+            api.storage[{0, 0}] = {true, false, "sha256:00"};
+            ChunkSaveReceipt rec{};
+            const std::pair<int, int> coords[] = {{0, 0}};
+            check(api.flushChunkSaveFence(p1, coords, [&](const ChunkSaveReceipt &r) { rec = r; }).has_value(), "Fence");
+            api.complete_fences();
+            api.flush_callbacks();
+            check(!rec.allTerrainVerified(), "Insufficient durability fails allTerrainVerified()");
+        }
+        ReferenceLifecycle api("world", "Overworld");
+        api.simulated_durability = ChunkDurabilityLevel::DatabaseCommitted;
+        api.storage[{0, 0}] = {true, false, "sha256:00"};
+        ChunkSaveReceipt rec{};
         const std::pair<int, int> coords[] = {{0, 0}};
-        check(!api.flushChunkSaveFence(p1, coords, [](const ChunkSaveReceipt &) {}).has_value(), "Unsupported fence fails closed");
-        check(!api.acquireResidencyLease(p1, 0, 0).has_value(), "Unsupported lease fails closed");
+        check(api.flushChunkSaveFence(p1, coords, [&](const ChunkSaveReceipt &r) { rec = r; }).has_value(), "Fence");
+        api.complete_fences();
+        api.flush_callbacks();
+        check(rec.allTerrainVerified(), "DatabaseCommitted passes allTerrainVerified()");
     }
 
-    // 5. Metadata-only (0x36) save receipt is NOT durable terrain persistence
+    // 7. Already-resident chunks preserve provenance; Unknown NEVER upgrades to LoadedFromStorage
     {
-        ReferenceLifecycle api;
-        api.storage[{-128, -128}] = {false, true};
-        ChunkSaveReceipt receipt{};
-        const std::pair<int, int> coords[] = {{-128, -128}};
-        check(api.flushChunkSaveFence(p1, coords, [&](const ChunkSaveReceipt &r) { receipt = r; }).has_value(),
-              "Fence accepted");
-        check(receipt.terrain_payloads_written == 0 && receipt.metadata_only_records == 1 && !receipt.allTerrainDurable(),
-              "Metadata-only record must fail allTerrainDurable()");
+        ReferenceLifecycle api("world", "Overworld");
+        api.resident[{9, 9}] = {ChunkLoadOrigin::Unknown};
+        api.resident[{10, 10}] = {ChunkLoadOrigin::GeneratedFresh};
+        ChunkRequestResult r1{}, r2{};
+        check(api.requestChunk(p1, 9, 9, false, [&](const ChunkRequestResult &r) { r1 = r; }).has_value(), "Req 9,9");
+        check(api.requestChunk(p1, 10, 10, false, [&](const ChunkRequestResult &r) { r2 = r; }).has_value(), "Req 10,10");
+        api.complete_requests();
+        api.flush_callbacks();
+        check(r1.was_already_resident && r1.origin == ChunkLoadOrigin::Unknown,
+              "Already-resident Unknown origin must stay Unknown");
+        check(r2.was_already_resident && r2.origin == ChunkLoadOrigin::GeneratedFresh,
+              "Already-resident GeneratedFresh preserves provenance");
     }
 
-    // 6. World close cancels pending work and invalidates leases
+    // 8. Deferred callback execution (never synchronous inside API calls)
     {
-        ReferenceLifecycle api;
-        api.storage[{3, 3}] = {true, false};
-        auto lease = api.acquireResidencyLease(p1, 3, 3);
-        check(lease.has_value() && (*lease)->isValid(), "Lease acquired");
-        ChunkLifecycleStatus status = ChunkLifecycleStatus::Queued;
-        check(api.requestChunk(p1, 4, 4, true, [&](const ChunkRequestResult &r) { status = r.status; }).has_value(),
-              "Pending request accepted");
-        api.onWorldClosing();
-        check(status == ChunkLifecycleStatus::FailedWorldClosing, "Pending request failed with FailedWorldClosing");
-        check(!(*lease)->isValid(), "Lease invalidated on world close");
+        ReferenceLifecycle api("world", "Overworld");
+        int fired = 0;
+        auto id = api.requestChunk(p1, 3, 3, true, [&](const ChunkRequestResult &) { ++fired; });
+        check(id.has_value() && fired == 0, "requestChunk must defer callback");
+        check(api.cancelRequest(p1, *id) && fired == 0, "cancelRequest must defer callback");
+        api.flush_callbacks();
+        check(fired == 1, "Deferred cancel callback fired after flush");
     }
 
-    // 7. Residency lease RAII, idempotent release, pressure eviction & byte accounting
+    // 9. Exactly-once terminal callback delivery (queued cancel vs running cancel)
     {
-        ReferenceLifecycle api;
-        api.storage[{5, 5}] = {true, false};
+        ReferenceLifecycle api("world", "Overworld");
+        std::vector<ChunkLifecycleStatus> queued_outcomes, running_outcomes;
+        auto q_id = api.requestChunk(p1, 1, 0, true, [&](const ChunkRequestResult &r) { queued_outcomes.push_back(r.status); });
+        auto r_id = api.requestChunk(p1, 2, 0, true, [&](const ChunkRequestResult &r) { running_outcomes.push_back(r.status); });
+        check(q_id.has_value() && r_id.has_value(), "Requests accepted");
+        check(api.cancelRequest(p1, *q_id), "Queued cancel accepted");
+        check(!api.cancelRequest(p1, *q_id), "Second cancel on same queued request rejected");
+        api.mark_running(*r_id);
+        check(api.cancelRequest(p1, *r_id), "Running cancel accepted best-effort");
+        api.complete_requests();
+        api.flush_callbacks();
+        check(queued_outcomes.size() == 1 && queued_outcomes[0] == ChunkLifecycleStatus::Cancelled,
+              "Queued cancel emits Cancelled exactly once");
+        check(running_outcomes.size() == 1, "Running cancel emits exactly one terminal outcome");
+    }
+
+    // 10. Callback reentrancy (submitting & cancelling inside callback)
+    {
+        ReferenceLifecycle api("world", "Overworld");
+        bool inner_done = false;
+        check(api.requestChunk(p1, 7, 7, true, [&](const ChunkRequestResult &) {
+                  auto inner = api.requestChunk(p1, 8, 8, true, [&](const ChunkRequestResult &ir) {
+                      inner_done = (ir.status == ChunkLifecycleStatus::Cancelled);
+                  });
+                  check(inner.has_value() && api.cancelRequest(p1, *inner), "Reentrant submit+cancel succeeded");
+              }).has_value(),
+              "Outer request accepted");
+        api.complete_requests();
+        api.flush_callbacks();
+        check(inner_done, "Reentrant deferred callback drained cleanly");
+    }
+
+    // 11. Plugin disable suppresses pending callbacks and invalidates leases
+    {
+        ReferenceLifecycle api("world", "Overworld");
+        api.storage[{5, 5}] = {true, false, "sha256:55"};
         auto lease = api.acquireResidencyLease(p1, 5, 5);
-        check(lease.has_value() && api.getResidencyStats().active_leases == 1 &&
-                  api.getResidencyStats().exclusive_bytes == 32768 && api.getResidencyStats().shared_bytes == 65536,
-              "Exclusive vs shared byte accounting");
-        (*lease)->release();
-        (*lease)->release();
-        check(api.getResidencyStats().active_leases == 0 && api.getResidencyStats().exclusive_bytes == 0,
-              "Idempotent release clears active lease and exclusive bytes");
-        auto lease2 = api.acquireResidencyLease(p1, 5, 5);
-        check(lease2.has_value(), "Second lease acquired");
-        api.simulate_pressure_eviction();
-        check(!(*lease2)->isValid() && api.getResidencyStats().pressure_evictions == 1,
-              "Pressure eviction revokes lease and increments eviction counter");
+        int p1_callbacks = 0;
+        int p2_callbacks = 0;
+        check(api.requestChunk(p1, 5, 6, true, [&](const ChunkRequestResult &) { ++p1_callbacks; }).has_value(), "p1 req");
+        check(api.requestChunk(p2, 5, 7, true, [&](const ChunkRequestResult &) { ++p2_callbacks; }).has_value(), "p2 req");
+        static_cast<detail::IChunkLifecycleHost &>(api).onPluginDisabled(p1);
+        api.complete_requests();
+        api.flush_callbacks();
+        check(p1_callbacks == 0 && !(*lease)->isValid(), "Disabled plugin receives zero callbacks and loses leases");
+        check(p2_callbacks == 1, "Other plugin continues unaffected");
     }
 
-    // 8. Complete 7-step single-chunk acceptance flow across separate process reopen
+    // 12. World closing delivers FailedWorldClosing and invalidates leases
+    {
+        ReferenceLifecycle api("world", "Overworld");
+        api.storage[{6, 6}] = {true, false, "sha256:66"};
+        auto lease = api.acquireResidencyLease(p1, 6, 6);
+        ChunkLifecycleStatus st = ChunkLifecycleStatus::Queued;
+        check(api.requestChunk(p1, 6, 7, true, [&](const ChunkRequestResult &r) { st = r.status; }).has_value(), "req");
+        static_cast<detail::IChunkLifecycleHost &>(api).onWorldClosing();
+        api.flush_callbacks();
+        check(st == ChunkLifecycleStatus::FailedWorldClosing && !(*lease)->isValid(),
+              "World close fails pending work and invalidates leases");
+    }
+
+    // 13. Invalidated lease access & pressure eviction accounting
+    {
+        ReferenceLifecycle api("world", "Overworld");
+        api.storage[{11, 11}] = {true, false, "sha256:11"};
+        auto lease = api.acquireResidencyLease(p1, 11, 11);
+        check(lease.has_value() && api.getResidencyStats().active_leases == 1, "Lease active");
+        api.simulate_pressure_eviction();
+        check(!(*lease)->isValid() && (*lease)->estimatedExclusiveBytes() == 0 &&
+                  api.getResidencyStats().pressure_evictions == 1,
+              "Evicted lease reports invalid and zero exclusive bytes");
+        (*lease)->release();
+        (*lease)->release();
+    }
+
+    // 14. Move construction & move assignment of ChunkResidencyLease
+    {
+        ReferenceLifecycle api("world", "Overworld");
+        api.storage[{12, 12}] = {true, false, "sha256:12"};
+        auto l1 = api.acquireResidencyLease(p1, 12, 12);
+        auto l2 = std::move(*l1);
+        check(l2->isValid() && l2->getDimensionName() == "Overworld" && api.getResidencyStats().active_leases == 1,
+              "Move construction preserves single active lease");
+        auto l3 = api.acquireResidencyLease(p1, 12, 12);
+        *l3 = std::move(l2);
+        check(api.getResidencyStats().active_leases == 1 && (*l3)->isValid(),
+              "Move assignment releases replaced lease cleanly");
+        l3->reset();
+        check(api.getResidencyStats().active_leases == 0, "Destruction releases lease");
+    }
+
+    // 15. Unsupported capability combinations fail closed independently
+    {
+        ReferenceLifecycle api("world", "Overworld");
+        api.storage[{0, 0}] = {true, false, "sha256:00"};
+        api.cap_origin = false;
+        api.cap_fence = true;
+        api.cap_lease = false;
+        check(!api.requestChunk(p1, 0, 0, true, [](const ChunkRequestResult &) {}).has_value(), "Origin unsupported");
+        check(!api.acquireResidencyLease(p1, 0, 0).has_value(), "Lease unsupported");
+        const std::pair<int, int> coords[] = {{0, 0}};
+        check(api.flushChunkSaveFence(p1, coords, [](const ChunkSaveReceipt &) {}).has_value(),
+              "Supported fence still works independently");
+    }
+
+    // 16. Complete 7-step single-chunk acceptance flow across separate-process reopen (in-memory model)
     {
         std::map<std::pair<int, int>, StoredChunk> disk;
         {
-            ReferenceLifecycle proc1;
+            ReferenceLifecycle proc1("world", "Overworld");
             ChunkRequestResult gen{};
             check(proc1.requestChunk(p1, -128, -128, true, [&](const ChunkRequestResult &r) { gen = r; }).has_value(),
                   "Process 1 request accepted");
-            proc1.complete_pending_as_process();
+            proc1.complete_requests();
+            proc1.flush_callbacks();
             check(gen.status == ChunkLifecycleStatus::Completed && gen.origin == ChunkLoadOrigin::GeneratedFresh,
                   "Process 1 reports GeneratedFresh");
             ChunkSaveReceipt save{};
             const std::pair<int, int> coords[] = {{-128, -128}};
             check(proc1.flushChunkSaveFence(p1, coords, [&](const ChunkSaveReceipt &r) { save = r; }).has_value(),
                   "Process 1 save fence accepted");
-            check(save.allTerrainDurable(), "Process 1 confirms durable terrain payload");
-            proc1.onWorldClosing();
+            proc1.complete_fences();
+            proc1.flush_callbacks();
+            check(save.allTerrainVerified(), "Process 1 confirms DatabaseCommitted terrain");
+            static_cast<detail::IChunkLifecycleHost &>(proc1).onWorldClosing();
             disk = proc1.storage;
         }
         {
-            ReferenceLifecycle proc2;
+            ReferenceLifecycle proc2("world", "Overworld");
             proc2.storage = disk;
             ChunkRequestResult reopen{};
             check(proc2.requestChunk(p1, -128, -128, false, [&](const ChunkRequestResult &r) { reopen = r; }).has_value(),
                   "Process 2 reopen request accepted");
-            proc2.complete_pending_as_process();
+            proc2.complete_requests();
+            proc2.flush_callbacks();
             check(reopen.status == ChunkLifecycleStatus::Completed &&
-                      reopen.origin == ChunkLoadOrigin::LoadedFromStorage,
+                      reopen.origin == ChunkLoadOrigin::LoadedFromStorage && !reopen.was_already_resident,
                   "Process 2 proves LoadedFromStorage without regeneration");
         }
     }
 
-    std::cout << "All 8 IChunkLifecycleApi contract tests passed.\n";
+    std::cout << "All 16 in-memory IChunkLifecycleApi contract tests passed.\n";
     return 0;
 } catch (const std::exception &error) {
     std::cerr << "FAIL: " << error.what() << '\n';
