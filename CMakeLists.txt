@@ -33,7 +33,7 @@ set(JSON_BuildTests OFF CACHE INTERNAL "")
 FetchContent_MakeAvailable(endstone json)
 find_package(Threads REQUIRED)
 
-add_library(optimizer_core OBJECT src/Core.cpp src/Analysis.cpp src/EntityAnalysis.cpp src/Topology.cpp src/Advisor.cpp src/CapabilityLayer.cpp)
+add_library(optimizer_core OBJECT src/Core.cpp src/Analysis.cpp src/EntityAnalysis.cpp src/Topology.cpp src/Advisor.cpp src/CapabilityLayer.cpp src/NativeObserverExtension.cpp)
 target_include_directories(optimizer_core PUBLIC include)
 target_link_libraries(optimizer_core PUBLIC nlohmann_json::nlohmann_json Threads::Threads)
 set_target_properties(optimizer_core PROPERTIES POSITION_INDEPENDENT_CODE ON

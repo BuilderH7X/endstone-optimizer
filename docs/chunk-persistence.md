@@ -98,6 +98,6 @@ The pinned Windows and Linux symbol manifests expose chunk scheduling, enqueue, 
 - Latest official Endstone release remains **`v0.11.18`** (`2026-12-16T22:48:32Z`).
 - Upstream [PR #527](https://github.com/EndstoneMC/endstone/pull/527) remains **`open`** (`merged=False`) at `2572cd304b5ca2d094e02a1b2f969f7632ea44f6`.
 - Direct audit of pinned `d90d27a2add4991c5fd24c6440bf80f3bedc92e5` `src/bedrock/symbols/windows.h` and `src/bedrock/symbols/linux.h` confirms **zero** bindings for `DBChunkStorage`, `ChunkSource::loadChunk`, `ChunkSource::createNewChunk`, or `LevelChunk::serialize`. Only scheduling (`checkAndLaunchChunkGenerationTasks`, `enqueueChunkForProcessing`), ticking (`tickImpl`), autosave cursor (`getRandomChunk`), and chunk-publisher symbols are bound.
-- **Result**: No supported disk-load vs. generation origin witness exists in stock Endstone `0.11.18`. Gate B stays **OPEN** until upstream or a dedicated supported source adapter exposes generation-completion, durable-save, and load-origin boundaries.
+- **Result**: No supported disk-load vs. generation origin witness exists in stock Endstone `0.11.18`. Gate B stays **OPEN** until upstream or a dedicated supported source adapter exposes generation-completion, durable-save, and load-origin boundaries. An unsubmitted upstream API extension draft building on PR #527 is prepared in [upstream-chunk-api-draft.md](upstream-chunk-api-draft.md).
 
 **CONTINUE DEVELOPMENT — ACCELERATION GATES OPEN.**

@@ -7,16 +7,32 @@ This document defines the maintainable 3-tier architecture introduced on `codex/
 | Tier | Component | Status | Responsibility |
 | --- | --- | --- | --- |
 | **1. Core** | `endstone_optimizer` (`src/Plugin.cpp`, `optimizer_core`) | **Supported (shipping)** | Telemetry sampling, incident detection, bounded history rings, offline dependency audits, offline chunk coordinate planning, advisor reports, and reviewed config tuning. Works identically with **zero** extensions loaded. |
-| **2. Native Capability Layer** | `include/optimizer/CapabilityLayer.hpp`, `src/CapabilityLayer.cpp` | **Supported (shipping)** | Pure C++20 FIPS 180-4 SHA-256 host executable fingerprinting (`GetModuleFileNameW` / `/proc/self/exe`), pinned runtime verification, explicit capability matrix (`supported` / `experimental` / `unavailable`), report metadata export, and fail-closed `ExtensionRegistry`. |
-| **3. Experimental Engine Extension** | `EngineExtensionInterface` (`ABI v1`) | **Fail-closed / None active** | Opt-in version-specific native adapter interface for future verified engine hooks, generation completion, durable-save fences, terrain-origin witnesses, startup subspans, and non-ticking chunk residency. |
+| **2. Native Capability Layer** | `include/optimizer/CapabilityLayer.hpp`, `src/CapabilityLayer.cpp` | **Supported (shipping)** | Pure C++20 FIPS 180-4 SHA-256 host executable + `endstone_runtime` module fingerprinting (`GetModuleFileNameW`/`GetModuleHandleW` on Win64, `/proc/self/exe`/`dl_iterate_phdr` on Linux), run **asynchronously** in `onEnable()` via `std::async`, pinned runtime verification, explicit capability matrix (`supported` / `experimental` / `unavailable`), report metadata export, and mutex-guarded fail-closed `ExtensionRegistry`. |
+| **3. Experimental Engine Extension** | `include/optimizer/NativeObserverExtension.hpp`, `src/NativeObserverExtension.cpp` (`ABI v1`) | **Opt-in (`EO_EXPERIMENTAL_EXTENSION=1`)** | First functional native extension registered through `CapabilityLayer`: server-thread boundary instrumentation using `QueryThreadCycleTime` (Win64) / `clock_gettime(CLOCK_THREAD_CPUTIME_ID)` (Linux) + live dimension/chunk/actor snapshots. Sets **only** `StartupInstrumentation` (`capabilities_mask: 32`) — **never** `EngineAcceleration` (`engine_acceleration: false`). |
 
 ## 2. Fail-Closed Safety Contract
 
 Live verified on Windows BDS `1.26.71.1` build `54583804` / Endstone `0.11.18`:
 ```text
+# Default mode (EO_EXPERIMENTAL_EXTENSION unset):
 [EndstoneOptimizer] [HOOKS-001] Experimental native hooks disabled
-[EndstoneOptimizer] [CAPABILITY-001] Host binary fingerprint: pinned_match (b291c6ad67f8...)
+[EndstoneOptimizer] [CAPABILITY-001] Host binary fingerprint scheduled asynchronously
+[EndstoneOptimizer] [CAPABILITY-001] Host binary fingerprint: pinned_match (b291c6ad67f8...) runtime=endstone_runtime.dll (9ee294d6a703...)
+
+# Opt-in mode (EO_EXPERIMENTAL_EXTENSION=1):
+[EndstoneOptimizer] [EXTENSION-001] Registered opt-in native boundary observer (eo_native_boundary_observer)
 ```
+
+### Startup Fingerprinting Overhead Audit & Async Fix (`onEnable()`)
+
+Running the pure C++20 SHA-256 over the 244 MiB `bedrock_server.exe` synchronously inside `onEnable()` dominated plugin enable time (`runs/engine-research/fingerprint-bench/baseline-sync.json` vs. `after-async.json`, 3 runs each on BDS `1.26.71.1` / Endstone `0.11.18`):
+
+| Mode | `plugin_enable_end` median | Range | Background fingerprint median |
+| --- | ---: | --- | ---: |
+| Baseline sync (`cbc70da`) | **`2,464,600 µs` (`2.46 s`)** | `2.29–7.66 s` | — (blocked main thread) |
+| Async fix (`/O2` Release) | **`596 µs` (`0.596 ms`)** | `476–813 µs` | `2,498,735 µs` (`2.50 s`, off main thread) |
+
+Moving fingerprinting to `std::async` cut main-thread `onEnable()` blocking by **99.98% (`4,135×`)** while additionally hashing the loaded `endstone_runtime` module (`runtime_module_sha256`, optional `required_runtime_sha256` check yielding `runtime_module_mismatch` if wrong or missing). `ExtensionRegistry` protects all state transitions and `status()` reads with `std::mutex`, invoking `ext->shutdown()` outside the lock for deadlock-free teardown. `onDisable()` joins `pending_fingerprint_` before calling `extensions_.shutdown_all()`.
 
 `ExtensionRegistry::try_register()` rejects an extension before invoking `init()` if **any** check fails:
 - `null_descriptor`: missing metadata or lifecycle function pointers.
@@ -25,6 +41,7 @@ Live verified on Windows BDS `1.26.71.1` build `54583804` / Endstone `0.11.18`:
 - `unverified_host_binary`: host executable SHA-256 could not be read or does not match a pinned verified BDS build (`0.11.18 / 1.26.71.1` Win64 `b291c6ad...` / Linux `e8acca93...`, `0.11.17 / 1.26.70.3` Win64 `d3a63550...` / Linux `99974bcda...`).
 - `endstone_version_mismatch`: running Endstone version differs from `required_endstone`.
 - `bds_digest_mismatch`: host SHA-256 differs from `required_bds_sha256`.
+- `runtime_module_mismatch`: when `required_runtime_sha256` is specified, the loaded `endstone_runtime` module digest is missing or differs.
 - `already_registered`: prevents conflicting native extensions from claiming the same host simultaneously.
 - `init_failed`: safe refusal if adapter initialization returns `false`.
 
@@ -70,5 +87,14 @@ See [chunk-api-proposal.md](chunk-api-proposal.md) for the full contract.
 
 ## 6. FastBoot & Non-Ticking RAM Retention Feasibility
 
-- **FastBoot**: Generic executable prewarming was rejected after an independent runner reversed direction (`1.947 → 2.083 s` stock, `2.251 → 2.313 s` 50 packs). Deeper startup optimization requires source-level subspan timing inside BDS's pack-stack-to-ready interval (`1.3–2.1 s` Windows) separating registry building, world DB open, scripting init, and spawn chunk work.
+- **FastBoot**: Generic executable prewarming was rejected after an independent runner reversed direction (`1.947 → 2.083 s` stock, `2.251 → 2.313 s` 50 packs). A dedicated 10-run subspan benchmark (`idle-fresh` and `packs25-fresh`, `n=5` each) separating plugin startup from BDS startup measured:
+  - Plugin `onLoad`: `5.02 ms` median (idle) / `2.05 ms` (25 packs)
+  - Plugin `onEnable`: **`1.28 ms` median (idle) / `0.46 ms` (25 packs)** (Optimizer's own async fix — **not** BDS FastBoot)
+  - BDS `launch → version`: `5,696 ms` (idle) / `2,589 ms` (25 packs)
+  - BDS `version → pack_load`: `6,702 ms` (idle) / `4,791 ms` (25 packs)
+  - BDS `network_ready → Server started.`: `7,496 ms` (idle) / `8,112 ms` (25 packs)
+  - BDS `launch → Server started.`: `18,629 ms` (idle) / `18,132 ms` (25 packs)
+  - No safely removable BDS startup cost was identified inside the public runtime surface.
 - **RAM Retention**: Blocked on pinned `0.11.18`. Permanent `tickingarea` zones tick entities/redstone and cannot substitute for a non-ticking read-only cache lease.
+
+See [upstream-chunk-api-draft.md](upstream-chunk-api-draft.md) for the unsubmitted upstream Endstone API draft addressing Gate B.

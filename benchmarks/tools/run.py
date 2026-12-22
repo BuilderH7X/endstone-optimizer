@@ -29,6 +29,7 @@ SCENARIOS.update(json.loads((ROOT / "scenarios/phase4.json").read_text()))
 SCENARIOS.update(json.loads((ROOT / "scenarios/phase5.json").read_text()))
 SCENARIOS.update(json.loads((ROOT / "scenarios/phase9.json").read_text()))
 SCENARIOS.update(json.loads((ROOT / "scenarios/phase10_realistic.json").read_text()))
+SCENARIOS.update(json.loads((ROOT / "scenarios/phase11_isolated_ops.json").read_text()))
 OPTIMIZER = ("C", "D", "E", "F", "G")
 OPTIMIZER_FILENAME = "endstone_optimizer.dll" if os.name == "nt" else "endstone_optimizer.so"
 BDS_VERSION = "1.26.70.3"

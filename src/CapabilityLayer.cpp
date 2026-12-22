@@ -17,6 +17,7 @@
 #include <windows.h>
 #else
 #include <limits.h>
+#include <link.h>
 #include <unistd.h>
 #endif
 
@@ -157,6 +158,34 @@ std::optional<std::filesystem::path> current_executable_path() {
 #endif
 }
 
+std::optional<std::filesystem::path> loaded_endstone_runtime_path() {
+#ifdef _WIN32
+    HMODULE mod = GetModuleHandleW(L"endstone_runtime.dll");
+    if (!mod) return std::nullopt;
+    std::wstring buf(32768, L'\0');
+    const DWORD n = GetModuleFileNameW(mod, buf.data(), static_cast<DWORD>(buf.size()));
+    if (n == 0 || n >= buf.size()) return std::nullopt;
+    buf.resize(n);
+    return std::filesystem::path(buf);
+#elif defined(__linux__)
+    std::optional<std::filesystem::path> found;
+    auto cb = [](struct dl_phdr_info *info, size_t, void *data) -> int {
+        if (!info || !info->dlpi_name || info->dlpi_name[0] == '\0') return 0;
+        std::string_view name(info->dlpi_name);
+        if (name.find("endstone_runtime") != std::string_view::npos ||
+            name.find("libendstone") != std::string_view::npos) {
+            *static_cast<std::optional<std::filesystem::path> *>(data) = std::filesystem::path(info->dlpi_name);
+            return 1;
+        }
+        return 0;
+    };
+    dl_iterate_phdr(cb, &found);
+    return found;
+#else
+    return std::nullopt;
+#endif
+}
+
 } // namespace
 
 std::string_view name(CapabilityState state) {
@@ -177,6 +206,7 @@ std::string_view name(ExtensionRejectReason reason) {
         case ExtensionRejectReason::UnverifiedHostBinary: return "unverified_host_binary";
         case ExtensionRejectReason::EndstoneVersionMismatch: return "endstone_version_mismatch";
         case ExtensionRejectReason::BdsDigestMismatch: return "bds_digest_mismatch";
+        case ExtensionRejectReason::RuntimeModuleMismatch: return "runtime_module_mismatch";
         case ExtensionRejectReason::AlreadyRegistered: return "already_registered";
         case ExtensionRejectReason::InitFailed: return "init_failed";
     }
@@ -221,6 +251,10 @@ RuntimeFingerprint host_executable_fingerprint() {
 #else
             fp.executable_sha256 = sha256_file_hex(*path);
 #endif
+        }
+        if (const auto rt_path = loaded_endstone_runtime_path()) {
+            fp.runtime_module_basename = rt_path->filename().string();
+            fp.runtime_module_sha256 = sha256_file_hex(*rt_path, 128ULL * 1024ULL * 1024ULL);
         }
 #endif
         return fp;
@@ -328,6 +362,8 @@ nlohmann::json capability_layer_json(const RuntimeFingerprint &fp,
         {"extension_abi_version", kExtensionAbiVersion},
         {"executable_basename", fp.executable_basename},
         {"executable_sha256", fp.executable_sha256 ? nlohmann::json(*fp.executable_sha256) : nlohmann::json(nullptr)},
+        {"runtime_module_basename", fp.runtime_module_basename.empty() ? nlohmann::json(nullptr) : nlohmann::json(fp.runtime_module_basename)},
+        {"runtime_module_sha256", fp.runtime_module_sha256 ? nlohmann::json(*fp.runtime_module_sha256) : nlohmann::json(nullptr)},
         {"pinned_match", fp.pinned_match},
         {"matched_profile", fp.matched_profile.empty() ? nlohmann::json(nullptr) : nlohmann::json(fp.matched_profile)},
         {"verification_note", fp.verification_note},
@@ -343,6 +379,7 @@ ExtensionRegistry::~ExtensionRegistry() {
 ExtensionRejectReason ExtensionRegistry::try_register(const EngineExtensionInterface *ext,
                                                       const RuntimeFingerprint &host,
                                                       bool explicit_opt_in) {
+    std::lock_guard lock(mutex_);
     auto reject = [&](ExtensionRejectReason reason) {
         last_reject_ = reason;
         return reason;
@@ -361,6 +398,12 @@ ExtensionRejectReason ExtensionRegistry::try_register(const EngineExtensionInter
     if (!equals_ignore_case(*host.executable_sha256, ext->required_bds_sha256)) {
         return reject(ExtensionRejectReason::BdsDigestMismatch);
     }
+    if (ext->required_runtime_sha256 != nullptr) {
+        if (!host.runtime_module_sha256 ||
+            !equals_ignore_case(*host.runtime_module_sha256, ext->required_runtime_sha256)) {
+            return reject(ExtensionRejectReason::RuntimeModuleMismatch);
+        }
+    }
     if (!ext->init(host)) return reject(ExtensionRejectReason::InitFailed);
     active_ = ext;
     initialized_ = true;
@@ -369,23 +412,37 @@ ExtensionRejectReason ExtensionRegistry::try_register(const EngineExtensionInter
 }
 
 void ExtensionRegistry::shutdown_all() {
-    if (active_ && initialized_ && active_->shutdown) {
-        active_->shutdown();
+    const EngineExtensionInterface *to_shutdown = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        if (active_ && initialized_) {
+            to_shutdown = active_;
+        }
+        active_ = nullptr;
+        initialized_ = false;
     }
-    active_ = nullptr;
-    initialized_ = false;
+    if (to_shutdown && to_shutdown->shutdown) {
+        to_shutdown->shutdown();
+    }
+}
+
+bool ExtensionRegistry::has_active() const {
+    std::lock_guard lock(mutex_);
+    return active_ != nullptr && initialized_;
 }
 
 std::uint64_t ExtensionRegistry::active_capabilities() const {
+    std::lock_guard lock(mutex_);
     return (active_ && initialized_) ? active_->capabilities_mask : 0ULL;
 }
 
 nlohmann::json ExtensionRegistry::status() const {
+    std::lock_guard lock(mutex_);
     nlohmann::json out = {
         {"abi_version", kExtensionAbiVersion},
         {"active", active_ != nullptr && initialized_},
         {"last_reject_reason", name(last_reject_)},
-        {"capabilities_mask", active_capabilities()},
+        {"capabilities_mask", (active_ && initialized_) ? active_->capabilities_mask : 0ULL},
     };
     if (active_ && initialized_) {
         out["extension_id"] = active_->id;
@@ -395,6 +452,34 @@ nlohmann::json ExtensionRegistry::status() const {
         }
     }
     return out;
+}
+
+std::optional<std::filesystem::path> loaded_endstone_runtime_path() {
+#ifdef _WIN32
+    HMODULE mod = GetModuleHandleW(L"endstone_runtime.dll");
+    if (!mod) return std::nullopt;
+    std::wstring buf(32768, L'\0');
+    const DWORD n = GetModuleFileNameW(mod, buf.data(), static_cast<DWORD>(buf.size()));
+    if (n == 0 || n >= buf.size()) return std::nullopt;
+    buf.resize(n);
+    return std::filesystem::path(buf);
+#elif defined(__linux__)
+    std::optional<std::filesystem::path> found;
+    auto cb = [](struct dl_phdr_info *info, size_t, void *data) -> int {
+        if (!info || !info->dlpi_name || info->dlpi_name[0] == '\0') return 0;
+        std::string_view name(info->dlpi_name);
+        if (name.find("endstone_runtime") != std::string_view::npos ||
+            name.find("libendstone") != std::string_view::npos) {
+            *static_cast<std::optional<std::filesystem::path> *>(data) = std::filesystem::path(info->dlpi_name);
+            return 1;
+        }
+        return 0;
+    };
+    dl_iterate_phdr(cb, &found);
+    return found;
+#else
+    return std::nullopt;
+#endif
 }
 
 } // namespace eo

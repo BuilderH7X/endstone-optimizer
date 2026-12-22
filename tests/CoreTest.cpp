@@ -1,17 +1,21 @@
 #include "optimizer/Analysis.hpp"
 #include "optimizer/Advisor.hpp"
 #include "optimizer/CapabilityLayer.hpp"
+#include "optimizer/NativeObserverExtension.hpp"
 #include "optimizer/EntityAnalysis.hpp"
 #include "optimizer/Topology.hpp"
 
+#include <atomic>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <iterator>
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <thread>
 
 void check(bool ok, const char *message) {
     if (!ok) throw std::runtime_error(message);
@@ -317,6 +321,80 @@ int main() try {
         reg.shutdown_all();
         reg.shutdown_all();
         check(shutdown_calls == 1 && !reg.has_active(), "Idempotent shutdown");
+
+        // Runtime module digest verification tests
+        RuntimeFingerprint rt_host = verified;
+        rt_host.runtime_module_basename = "endstone_runtime.dll";
+        rt_host.runtime_module_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        ext.required_runtime_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        check(reg.try_register(&ext, verified, true) == ExtensionRejectReason::RuntimeModuleMismatch,
+              "Reject missing runtime module digest when required");
+        check(reg.try_register(&ext, rt_host, true) == ExtensionRejectReason::RuntimeModuleMismatch,
+              "Reject mismatched runtime module digest");
+        ext.required_runtime_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        check(reg.try_register(&ext, rt_host, true) == ExtensionRejectReason::None && reg.has_active(),
+              "Accept matching host and runtime module digest");
+        reg.shutdown_all();
+
+        // Init failure rollback test
+        EngineExtensionInterface failing = ext;
+        failing.init = [](const RuntimeFingerprint &) { return false; };
+        check(reg.try_register(&failing, rt_host, true) == ExtensionRejectReason::InitFailed && !reg.has_active(),
+              "Init failure leaves registry inactive");
+        check(reg.status()["last_reject_reason"] == "init_failed", "Last reject reason records init_failed");
+
+        // Thread-safe concurrent status reads during register/shutdown
+        {
+            std::atomic<bool> stop{false};
+            std::vector<std::thread> readers;
+            for (int i = 0; i < 4; ++i) {
+                readers.emplace_back([&] {
+                    while (!stop.load(std::memory_order_relaxed)) {
+                        const auto st = reg.status();
+                        (void)st["active"];
+                        (void)reg.active_capabilities();
+                    }
+                });
+            }
+            for (int iter = 0; iter < 50; ++iter) {
+                (void)reg.try_register(&ext, rt_host, true);
+                reg.shutdown_all();
+            }
+            stop.store(true, std::memory_order_relaxed);
+            for (auto &t : readers) t.join();
+            check(!reg.has_active(), "Concurrent register/shutdown/status leaves registry clean");
+        }
+
+        // First functional opt-in native boundary observer extension lifecycle test
+        {
+            native_observer_mark_enable();
+            const auto *obs = native_observer_extension_descriptor(rt_host);
+            check(obs != nullptr && obs->capabilities_mask == static_cast<std::uint64_t>(ExtensionCapabilityBit::StartupInstrumentation),
+                  "Observer sets ONLY StartupInstrumentation (never EngineAcceleration)");
+            check(reg.try_register(obs, rt_host, false) == ExtensionRejectReason::OptInRequired,
+                  "Observer requires explicit opt-in");
+            check(reg.try_register(obs, rt_host, true) == ExtensionRejectReason::None,
+                  "Observer registers on verified pinned runtime");
+            native_observer_record_sample({{"overworld", 49, 25}});
+            native_observer_record_sample({{"overworld", 52, 26}});
+            const auto st = native_observer_status_json();
+            check(st["active"] == true && st["tick_observations"] == 2 && st["engine_acceleration"] == false &&
+                  st["dimensions"].size() == 1 && st["dimensions"][0]["loaded_chunks"] == 52,
+                  "Observer records live boundary observations and never claims acceleration");
+            check(current_thread_cpu_counter() > 0, "Native thread CPU counter returns non-zero");
+            reg.shutdown_all();
+            check(native_observer_status_json()["active"] == false, "Observer shuts down cleanly");
+        }
+
+        // Async fingerprint caching returns identical values
+        {
+            auto f1 = std::async(std::launch::async, [] { return host_executable_fingerprint(); });
+            auto f2 = std::async(std::launch::async, [] { return host_executable_fingerprint(); });
+            const auto r1 = f1.get();
+            const auto r2 = f2.get();
+            check(r1.executable_sha256 == r2.executable_sha256 && r1.executable_sha256.has_value(),
+                  "Cached async host executable fingerprint matches across threads");
+        }
     }
     return 0;
 } catch (const std::exception &error) {

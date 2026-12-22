@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -41,6 +42,7 @@ enum class ExtensionRejectReason : std::uint8_t {
     UnverifiedHostBinary,
     EndstoneVersionMismatch,
     BdsDigestMismatch,
+    RuntimeModuleMismatch,
     AlreadyRegistered,
     InitFailed,
 };
@@ -49,6 +51,8 @@ std::string_view name(ExtensionRejectReason reason);
 struct RuntimeFingerprint {
     std::string executable_basename;
     std::optional<std::string> executable_sha256;
+    std::string runtime_module_basename;
+    std::optional<std::string> runtime_module_sha256;
     std::string endstone_version;
     std::string bedrock_version;
     std::string api_version;
@@ -91,6 +95,7 @@ struct EngineExtensionInterface {
     const char *version = nullptr;
     const char *required_endstone = nullptr;
     const char *required_bds_sha256 = nullptr;
+    const char *required_runtime_sha256 = nullptr; // Optional; when non-null, host runtime module SHA-256 must match.
     std::uint64_t capabilities_mask = 0;
     bool (*init)(const RuntimeFingerprint &host) = nullptr;
     void (*shutdown)() = nullptr;
@@ -110,11 +115,12 @@ public:
                                        const RuntimeFingerprint &host,
                                        bool explicit_opt_in);
     void shutdown_all();
-    bool has_active() const { return active_ != nullptr; }
+    bool has_active() const;
     std::uint64_t active_capabilities() const;
     nlohmann::json status() const;
 
 private:
+    mutable std::mutex mutex_;
     const EngineExtensionInterface *active_ = nullptr;
     bool initialized_ = false;
     ExtensionRejectReason last_reject_ = ExtensionRejectReason::None;

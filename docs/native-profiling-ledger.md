@@ -100,3 +100,28 @@ We upgraded [`benchmarks/tools/oncpu_sampler.cpp`](../benchmarks/tools/oncpu_sam
 - **Sampling bias validated honestly**: Even with hardware TSC `QueryThreadCycleTime` gating, **`63.58%`** of `mixed25` samples (`323 / 508`) and **`54.45%`** of `realistic25` samples (`324 / 595`) were captured after the thread entered wait (`185` and `271` confirmed non-wait, respectively). Cycle-gated samples must never be treated as pure on-CPU without separating `captured_in_wait_samples`.
 - **Overhead target met**: `100 Hz` deferred-symbol sampling cut median MSPT overhead from `+23.2%` (500 Hz live-sym) to **under `5%`** (`−1.7%` / `−0.3%`, within run-to-run noise) and cut profiler self-CPU nearly 3× (`3,000 → 1,141 ms`).
 - **Realistic vs. synthetic comparison**: Eliminating `eobench_missing` exception throws still produced **`10.675 ms`** median MSPT (higher than `7.940 ms` synthetic `mixed25`) due to frequent `getEntities` (`133,400` calls), `getPlayers` (`133,400`), `getTopmostBlock` (`133,400`), `getBlock` (`133,400`), and `getComponent` (`133,400`). The same repeating `bedrock_server.exe` RVAs (`unknown+0x7ffeb7e7c055`, `bedrock_server.exe+0x68d3204`, `bedrock_server.exe+0x36c36d5`) dominate `MC_SERVER` non-wait leaves. Note also that BDS's `.cpuprofile` counts `533,601` `World::getDimension` calls (`42.59%`) even with valid dimension names only, so `.cpuprofile` exclusive percentages must be interpreted alongside exact call counts rather than treated as standalone proof of a single native bottleneck.
+
+## Targeted isolated-operation instrumentation (Phase 11, exception-free)
+
+To evaluate each Script API and world operation independently without deliberate missing-dimension throws, we added [`benchmarks/pack/isolated_ops.js`](../benchmarks/pack/isolated_ops.js) and [`benchmarks/scenarios/phase11_isolated_ops.json`](../benchmarks/scenarios/phase11_isolated_ops.json) and executed `n=3` independent repetitions (`30` samples each, `21/21` runs, `0` script failures, `20.0 TPS`) on stock Endstone `0.11.18` / BDS `1.26.71.1` build `54583804`.
+
+| Isolated Operation | Calls / Tick | Median MSPT | P95 / P99 MSPT | CPU (1 core) | Median RSS | Est. ms / 1,000 calls |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `idle` | `0` | `1.515` | `7.59 / 11.76` | `3.07%` | `377.8 MiB` | — |
+| `op-dimension-valid` | `1,200` | `5.590` | `17.60 / 21.21` | `8.41%` | `532.0 MiB` | `3.396` |
+| `op-component-query` | `480` | `9.835` | `27.47 / 43.32` | `17.56%` | `538.8 MiB` | `17.333` |
+| `op-block-query` | `240` | `6.120` | `24.52 / 44.22` | `11.25%` | `532.6 MiB` | `19.188` |
+| `op-redstone` | `64` | `3.290` | `12.35 / 18.23` | `5.31%` | `480.8 MiB` | `27.734` |
+| `op-player-query` | `800` | `26.350` | `108.64 / 130.76` | `16.07%` | `532.3 MiB` | `31.044` |
+| `op-entity-query` | `240` | `29.460` | `72.34 / 86.95` | `32.32%` | `527.5 MiB` | `116.438` |
+
+### `100 Hz` deferred-symbol server-thread leaf attribution (top 4 isolated ops)
+
+| Operation | Confirmed non-wait | Wait-capture bias | `bedrock_server.exe` leaves | `endstone_runtime.dll` leaves | Top active proprietary leaf |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `op-entity-query` | `11` | `0.00%` | `9` (`81.8%`) | `0` (`0.0%`) | all distinct stripped RVAs |
+| `op-block-query` | `86` | `82.23%` | `76` (`88.4%`) | `1` (`1.2%`) | `bedrock_server.exe+0x36c36d5` (`8`) |
+| `op-component-query` | `131` | `76.40%` | `105` (`80.2%`) | `0` (`0.0%`) | `bedrock_server.exe+0x36c36d5` (`8`), `+0x5db76bf` (`4`) |
+| `op-redstone` | `48` | `91.44%` | `38` (`79.2%`) | `0` (`0.0%`) | `bedrock_server.exe+0x36c36d5` (`2`) |
+
+**Stopping-rule verdict (Gate A)**: Across **276 confirmed non-wait server-thread samples** spanning four isolated workloads, **79%–88%** execute inside stripped proprietary `bedrock_server.exe` RVAs (`+0x36c36d5` recurs in every workload), while `endstone_runtime.dll` accounts for only **1 sample (`0.36%`)**. Because Endstone `0.11.18` already ships the six `#blameMojang` hooks and no accessible bound Endstone boundary shows >5% removable redundant work, **no speculative binary hook is shipped and Gate A remains OPEN.**

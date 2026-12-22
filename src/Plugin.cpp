@@ -1,6 +1,7 @@
 #include "optimizer/Analysis.hpp"
 #include "optimizer/Advisor.hpp"
 #include "optimizer/CapabilityLayer.hpp"
+#include "optimizer/NativeObserverExtension.hpp"
 #include "optimizer/Pregeneration.hpp"
 #include "optimizer/EntityAnalysis.hpp"
 #include "optimizer/Topology.hpp"
@@ -43,13 +44,33 @@ double elapsed_us(Clock::time_point start) {
     return std::chrono::duration<double, std::micro>(Clock::now() - start).count();
 }
 
+bool env_flag_enabled(const char *name) {
+#ifdef _WIN32
+    char *value = nullptr;
+    std::size_t len = 0;
+    const bool ok = _dupenv_s(&value, &len, name) == 0 && value != nullptr;
+    const bool enabled = ok && std::string_view(value) == "1";
+    std::free(value);
+    return enabled;
+#else
+    const char *value = std::getenv(name);
+    return value != nullptr && std::string_view(value) == "1";
+#endif
+}
+
+struct FingerprintResult {
+    RuntimeFingerprint fingerprint;
+    double elapsed_us = 0.0;
+    bool ok = false;
+};
+
 std::string display(Number n) { return n ? std::format("{:.3f}", *n) : "unavailable"; }
 
 class Optimizer : public endstone::Plugin {
 public:
     void onLoad() override {
-        const auto *profile = std::getenv("EO_STARTUP_TRACE");
-        startup_trace_ = profile != nullptr && std::string_view(profile) == "1";
+        startup_trace_ = env_flag_enabled("EO_STARTUP_TRACE");
+        experimental_ext_opt_in_ = env_flag_enabled("EO_EXPERIMENTAL_EXTENSION");
         const auto start = startup_trace_ ? Clock::now() : Clock::time_point{};
         if (startup_trace_) getLogger().info("EO_STARTUP v1 plugin_load_begin");
         load_config();
@@ -59,6 +80,7 @@ public:
     void onEnable() override {
         const auto start = startup_trace_ ? Clock::now() : Clock::time_point{};
         if (startup_trace_) getLogger().info("EO_STARTUP v1 plugin_enable_begin");
+        native_observer_mark_enable();
         auto &server = getServer();
         endstone_ = server.getVersion();
         bedrock_ = server.getMinecraftVersion();
@@ -69,14 +91,30 @@ public:
             getLogger().warning("[COMPATIBILITY-003] Built for Endstone {}; loaded by {}; startup sampling disabled",
                                 OPTIMIZER_ENDSTONE_SDK, endstone_);
         }
+        fingerprint_.endstone_version = endstone_;
+        fingerprint_.bedrock_version = bedrock_;
+        fingerprint_.api_version = api_;
+        fingerprint_.windows_x64 = windows_x64;
+        fingerprint_.verification_note = "Host executable fingerprint pending background verification.";
+        capabilities_ = evaluate_capabilities(fingerprint_, 0);
         try {
-            const auto fingerprint_start = startup_trace_ ? Clock::now() : Clock::time_point{};
-            fingerprint_ = verify_runtime_fingerprint(host_executable_fingerprint(), endstone_, bedrock_, api_, windows_x64);
-            if (startup_trace_) getLogger().info("EO_STARTUP v1 plugin_fingerprint {:.0f}", elapsed_us(fingerprint_start));
-            capabilities_ = evaluate_capabilities(fingerprint_, extensions_.active_capabilities());
+            const auto es = endstone_;
+            const auto br = bedrock_;
+            const auto ap = api_;
+            pending_fingerprint_ = std::async(std::launch::async, [es, br, ap] {
+                FingerprintResult res;
+                const auto fp_start = Clock::now();
+                try {
+                    res.fingerprint = verify_runtime_fingerprint(host_executable_fingerprint(), es, br, ap, windows_x64);
+                    res.ok = true;
+                } catch (const std::exception &) {
+                    res.fingerprint.verification_note = "Host fingerprint check failed; native extensions fail closed.";
+                }
+                res.elapsed_us = elapsed_us(fp_start);
+                return res;
+            });
         } catch (const std::exception &) {
-            fingerprint_.verification_note = "Host fingerprint check failed; native extensions fail closed.";
-            capabilities_ = evaluate_capabilities(fingerprint_, 0);
+            fingerprint_.verification_note = "Could not launch background fingerprint check; native extensions fail closed.";
         }
         try {
             topology_ = cpu_topology();
@@ -91,9 +129,7 @@ public:
         if (support_ != Support::Supported)
             getLogger().warning("[COMPATIBILITY-002] Runtime outside the verified telemetry baseline");
         getLogger().info("[HOOKS-001] Experimental native hooks disabled");
-        getLogger().info("[CAPABILITY-001] Host binary fingerprint: {} ({})",
-                         fingerprint_.pinned_match ? "pinned_match" : "unverified",
-                         fingerprint_.executable_sha256 ? fingerprint_.executable_sha256->substr(0, 12) + "..." : "unavailable");
+        getLogger().info("[CAPABILITY-001] Host binary fingerprint scheduled asynchronously");
         try {
             configure_sampler(config_);
             getLogger().info("[TELEMETRY-001] Sampled telemetry {}", task_ ? "active" : "disabled");
@@ -117,6 +153,7 @@ public:
         if (reload_task_) reload_task_->cancel();
         reload_task_.reset();
         if (pending_config_.valid()) pending_config_.wait();
+        finish_fingerprint(true);
         if (benchmark_.stop()) getLogger().info("[BENCHMARK-004] Active recording canceled during shutdown");
         finish_report(true);
         extensions_.shutdown_all();
@@ -172,11 +209,16 @@ public:
             else if (plan.at("recommendations").empty()) send("No supported configuration proposal for the current profile and settings.");
             else for (const auto &change : plan.at("recommendations")) send(change.dump());
         } else if (action == "compatibility") {
+            finish_fingerprint(false);
             send(compatibility());
             send(std::format("Host fingerprint: {} | {}",
-                             fingerprint_.pinned_match ? "pinned_match" : "unverified",
+                             fingerprint_.pinned_match ? "pinned_match" :
+                             (pending_fingerprint_.valid() ? "pending" : "unverified"),
                              fingerprint_.verification_note));
-            send("Native hook extensions remain disabled (fail-closed) until verified ABI and gain.");
+            send(std::format("Extension registry: active={} | {}",
+                             extensions_.has_active() ? "true" : "false",
+                             extensions_.status().dump()));
+            send("Native hook acceleration remains disabled (fail-closed) until verified ABI and gain.");
         } else if (action == "version") {
             send("Endstone Optimizer v" OPTIMIZER_VERSION);
             send(compatibility());
@@ -245,6 +287,7 @@ public:
                 send(std::format("{} | {} | {}", prefix, field, line.substr(0, 360)));
             }
         } else if (action == "optimize") {
+            finish_fingerprint(false);
             const auto state = optimization_report();
             if (args[1] == "modules") {
                 for (const auto &module : state["modules"])
@@ -263,7 +306,9 @@ public:
             } else if (args[1] == "validation" || args[1] == "conflicts") {
                 send(state.at(args[1] == "validation" ? "validation" : "native_hook_conflicts").dump());
             } else {
-                send("Active engine modules 0. Use /eo optimize modules or /eo report optimization for the capability record.");
+                send(std::format("Active engine modules 0 | extensions_active={} | {}",
+                                 extensions_.has_active() ? "true" : "false",
+                                 extensions_.status().dump()));
             }
         } else if (action == "ai" || action == "collision" || action == "pathfinding" || action == "cache") {
             send("Verified engine counters unavailable from this SDK. Consult scoped research and local profiles.");
@@ -574,9 +619,50 @@ private:
             getLogger().warning("[{}] {} ({} similar messages suppressed)", code, message, *suppressed);
     }
 
+    void finish_fingerprint(bool wait) {
+        if (!pending_fingerprint_.valid()) return;
+        if (!wait && pending_fingerprint_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        try {
+            auto res = pending_fingerprint_.get();
+            fingerprint_ = std::move(res.fingerprint);
+            if (startup_trace_) {
+                getLogger().info("EO_STARTUP v1 plugin_fingerprint_async {:.0f}", res.elapsed_us);
+            }
+            getLogger().info("[CAPABILITY-001] Host binary fingerprint: {} ({}) runtime={} ({})",
+                             fingerprint_.pinned_match ? "pinned_match" : "unverified",
+                             fingerprint_.executable_sha256 ? fingerprint_.executable_sha256->substr(0, 12) + "..." : "unavailable",
+                             fingerprint_.runtime_module_basename.empty() ? "none" : fingerprint_.runtime_module_basename,
+                             fingerprint_.runtime_module_sha256 ? fingerprint_.runtime_module_sha256->substr(0, 12) + "..." : "unavailable");
+            if (!wait && experimental_ext_opt_in_ && fingerprint_.pinned_match && !extensions_.has_active()) {
+                const auto *desc = native_observer_extension_descriptor(fingerprint_);
+                const auto reason = extensions_.try_register(desc, fingerprint_, true);
+                if (reason == ExtensionRejectReason::None) {
+                    getLogger().info("[EXTENSION-001] Registered opt-in native boundary observer ({})", desc->id);
+                } else {
+                    getLogger().warning("[EXTENSION-002] Opt-in native observer rejected: {}", name(reason));
+                }
+            }
+            capabilities_ = evaluate_capabilities(fingerprint_, extensions_.active_capabilities());
+        } catch (const std::exception &) {
+            fingerprint_.verification_note = "Host fingerprint future failed; native extensions fail closed.";
+            capabilities_ = evaluate_capabilities(fingerprint_, 0);
+        }
+    }
+
     void sample() {
         const auto begin = Clock::now();
+        finish_fingerprint(false);
         auto &server = getServer();
+        if ((extensions_.active_capabilities() & static_cast<std::uint64_t>(ExtensionCapabilityBit::StartupInstrumentation)) != 0) {
+            std::vector<DimensionSnapshot> dims;
+            if (auto *level = server.getLevel()) {
+                for (auto *dim : level->getDimensions()) {
+                    if (!dim) continue;
+                    dims.push_back({dim->getName(), dim->getLoadedChunks().size(), dim->getActors().size()});
+                }
+            }
+            native_observer_record_sample(dims);
+        }
         Sample s;
         s.uptime_s = std::chrono::duration<double>(begin - started_).count();
         s.timestamp_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -644,6 +730,7 @@ private:
     std::string queue_report(const History &history, const char *kind, bool html = false) {
         if (worker_.busy()) return "Report worker busy. Retry after export finishes.";
         if (!history.size()) return "No samples to report.";
+        finish_fingerprint(false);
         const auto id = std::format("{}-{}-{}", kind, stamp_, ++reports_);
         try {
             const auto prepare_started = Clock::now();
@@ -687,6 +774,8 @@ private:
     ExtensionRegistry extensions_;
     Support support_ = Support::Unknown;
     bool startup_trace_ = false;
+    bool experimental_ext_opt_in_ = false;
+    std::future<FingerprintResult> pending_fingerprint_;
     std::string endstone_, bedrock_, api_;
     Clock::time_point started_{};
     std::int64_t stamp_{};

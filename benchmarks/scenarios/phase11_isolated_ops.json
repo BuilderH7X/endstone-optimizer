@@ -1,0 +1,34 @@
+{
+  "op-dimension-valid": {
+    "mode": "op-dimension-valid",
+    "weight": 120,
+    "ticking_area": true
+  },
+  "op-entity-query": {
+    "mode": "op-entity-query",
+    "weight": 24,
+    "ticking_area": true,
+    "entities": 25
+  },
+  "op-player-query": {
+    "mode": "op-player-query",
+    "weight": 80,
+    "ticking_area": true
+  },
+  "op-block-query": {
+    "mode": "op-block-query",
+    "weight": 24,
+    "ticking_area": true
+  },
+  "op-component-query": {
+    "mode": "op-component-query",
+    "weight": 48,
+    "ticking_area": true,
+    "entities": 25
+  },
+  "op-redstone": {
+    "mode": "op-redstone",
+    "weight": 16,
+    "ticking_area": true
+  }
+}

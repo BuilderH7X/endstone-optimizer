@@ -51,7 +51,7 @@ MARKERS = {
     "network_listener_reported": re.compile(r"IPv[46] supported, port:|Accepting clients on"),
     "server_ready_reported": re.compile(r"Server started\."),
 }
-PLUGIN_MARKER = re.compile(r"EO_STARTUP v1 (plugin_(?:(?:load|enable)_(?:begin|end)|fingerprint))(?: (\d+))?$")
+PLUGIN_MARKER = re.compile(r"EO_STARTUP v1 (plugin_(?:(?:load|enable)_(?:begin|end)|fingerprint(?:_async)?))(?: (\d+))?$")
 BUILD = re.compile(r"Build ID: (\d+)")
 CHUNK_COUNT = r'- Dimension "Overworld": (\d+) loaded chunks'
 

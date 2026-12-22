@@ -13,7 +13,11 @@ MODES = ("entity-query", "script-computation", "custom-entity-ai",
          "entity-lifecycle", "json-repeated", "json-reused")
 SCRIPT_MODES = ("script-dimension", "script-entity", "script-block", "script-properties",
                 "script-items", "script-callback", "script-mixed")
-MODES += SCRIPT_MODES + ("chunk-persistence", "realistic-gameplay")
+MODES += SCRIPT_MODES + ("chunk-persistence", "realistic-gameplay",
+                        "op-dimension-valid", "op-entity-query", "op-player-query",
+                        "op-block-query", "op-component-query", "op-redstone")
+ISOLATED_OP_MODES = ("op-dimension-valid", "op-entity-query", "op-player-query",
+                     "op-block-query", "op-component-query", "op-redstone")
 NAMESPACE = uuid.UUID("182825c6-6ab1-499a-8e2d-84cf9d787370")
 SCRIPT_API = "2.11.0"
 MAX_PACKS = 200
@@ -42,6 +46,8 @@ def generate(mode, index, destination, *, tick_limit=76000, with_script=True):
         entry = "script_api.js"
     if mode == "realistic-gameplay":
         entry = "realistic_gameplay.js"
+    if mode in ISOLATED_OP_MODES:
+        entry = "isolated_ops.js"
     if mode in ("json-repeated", "json-reused"):
         entry = "value_serialization.js"
     if mode == "chunk-persistence":
