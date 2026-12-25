@@ -1,3 +1,4 @@
+#include "optimizer/AddonEngine.hpp"
 #include "optimizer/Analysis.hpp"
 #include "optimizer/Advisor.hpp"
 #include "optimizer/CapabilityLayer.hpp"
@@ -5,6 +6,8 @@
 #include "optimizer/EntityAnalysis.hpp"
 #include "optimizer/Topology.hpp"
 
+#include <endstone/event/server/plugin_disable_event.h>
+#include <endstone/event/server/plugin_enable_event.h>
 #include <endstone/level/dimension.h>
 #include <endstone/plugin/plugin.h>
 #include <endstone/plugin/plugin_manager.h>
@@ -73,6 +76,14 @@ public:
             getLogger().warning("[RUNTIME-003] Asynchronous host fingerprint check unavailable");
         }
         try {
+            registerEvent(&Optimizer::on_plugin_enable, *this);
+            registerEvent(&Optimizer::on_plugin_disable, *this);
+        } catch (const std::exception &) {
+            getLogger().warning("[ADDON-001] Plugin lifecycle event hooks unavailable; cache uses generation fallback");
+        }
+        apply_addon_engine_config(config_);
+        capture_plugin_snapshots();
+        try {
             configure_sampler(config_);
             getLogger().info("[TELEMETRY-001] Sampled telemetry {}", task_ ? "active" : "disabled");
         } catch (const std::exception &) {
@@ -95,6 +106,8 @@ public:
         reload_task_.reset();
         if (pending_config_.valid()) pending_config_.wait();
         poll_fingerprint(true);
+        addon_engine_.profiler().commit_history(elapsed_uptime_s());
+        addon_engine_.clear_caches();
         if (benchmark_.stop()) getLogger().info("[BENCHMARK-004] Active recording canceled during shutdown");
         finish_report(true);
         getLogger().info("[CORE-002] Endstone Optimizer stopped");
@@ -211,8 +224,10 @@ public:
             send(spark && spark->isEnabled() ? "Spark enabled. Use a local-only Spark capture or the benchmark harness."
                                              : "Spark unavailable. Ordinary telemetry remains available.");
             send("The official script profiler and offline analyzer are documented in docs/profiling.md.");
-        } else if (action == "hotspots" || action == "addons") {
+        } else if (action == "hotspots") {
             send("Import local profiles and inventory with benchmarks/tools/analyze.py. See docs/profiling.md.");
+        } else if (action == "addons") {
+            handle_addons_command(sender, args);
         } else if (action == "entities") {
             if (args[1] == "hotspots" || args[1] == "queries") {
                 send("Use the isolated benchmark runner for query counters and the offline profile analyzer for hotspots.");
@@ -556,6 +571,202 @@ private:
         budget_ = {};
         skipped_scans_ = 0;
         incidents_ = IncidentDetector(config.spike_mspt, config.slow_mspt, config.consecutive_slow, config.incident_cooldown);
+        apply_addon_engine_config(config);
+        next_addon_sample_ = 0;
+    }
+
+    double elapsed_uptime_s() const {
+        return std::chrono::duration<double>(Clock::now() - started_).count();
+    }
+
+    void on_plugin_enable(endstone::PluginEnableEvent &) {
+        addon_engine_.on_plugin_lifecycle_change();
+        capture_plugin_snapshots();
+    }
+
+    void on_plugin_disable(endstone::PluginDisableEvent &) {
+        addon_engine_.on_plugin_lifecycle_change();
+        capture_plugin_snapshots();
+    }
+
+    void apply_addon_engine_config(const Config &config) {
+        AddonEngineConfig ae;
+        ae.enabled = config.enabled && config.addon_engine.enabled;
+        ae.profiling_mode = parse_profiling_mode(config.addon_engine.profiling_mode).value_or(ProfilingMode::Basic);
+        ae.metadata_cache = config.addon_engine.metadata_cache;
+        ae.dependency_cache = config.addon_engine.dependency_cache;
+        ae.adaptive_backoff = config.addon_engine.adaptive_backoff;
+        ae.sample_interval_ticks = config.addon_engine.sample_interval_ticks;
+        ae.max_history_snapshots = static_cast<std::size_t>(std::max(4, config.addon_engine.max_history_snapshots));
+        ae.overhead_budget_us = config.addon_engine.overhead_budget_us;
+        for (const auto &[k, v] : config.addon_engine.overrides) {
+            AddonOverride ov;
+            ov.profile_enabled = v.profile_enabled;
+            ov.exclude_from_profiling = v.exclude_from_profiling;
+            if (v.policy_mode) ov.policy_mode = parse_policy_mode(*v.policy_mode);
+            ae.overrides.emplace(k, std::move(ov));
+        }
+        addon_engine_.apply_config(ae);
+    }
+
+    void capture_plugin_snapshots() {
+        try {
+            auto &server = getServer();
+            if (!server.isPrimaryThread()) return;
+            std::vector<PluginSnapshot> snaps;
+            const auto plugins = server.getPluginManager().getPlugins();
+            snaps.reserve(plugins.size());
+            for (const auto *p : plugins) {
+                if (!p) continue;
+                const auto &d = p->getDescription();
+                PluginSnapshot s;
+                s.name = d.getName();
+                s.version = d.getVersion();
+                s.api_version = d.getAPIVersion();
+                s.description = d.getDescription();
+                s.authors = d.getAuthors();
+                s.website = d.getWebsite();
+                s.data_folder = p->getDataFolder().string();
+                s.enabled = p->isEnabled();
+                s.loaded = true;
+                s.depend = d.getDepend();
+                s.soft_depend = d.getSoftDepend();
+                s.provides = d.getProvides();
+                s.load_before = d.getLoadBefore();
+                s.command_count = d.getCommands().size();
+                s.permission_count = d.getPermissions().size();
+                snaps.push_back(std::move(s));
+            }
+            addon_engine_.update_plugins(std::move(snaps));
+        } catch (const std::exception &) {
+            getLogger().warning("[ADDON-002] Could not snapshot loaded plugins");
+        }
+    }
+
+    void observe_addon_pressure(const Sample &s) {
+        if (!config_.addon_engine.enabled || addon_engine_.profiler().mode() == ProfilingMode::Off) return;
+        if (s.uptime_s < next_addon_sample_) return;
+        const auto start = Clock::now();
+        next_addon_sample_ = s.uptime_s + std::max(1.0, config_.addon_engine.sample_interval_ticks / 20.0);
+        try {
+            auto &server = getServer();
+            if (!server.isPrimaryThread()) return;
+            std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> counts;
+            for (const auto *task : server.getScheduler().getPendingTasks()) {
+                if (!task) continue;
+                const auto *owner = task->getOwner();
+                const std::string owner_name = owner ? owner->getName() : std::string("unknown");
+                if (task->isSync()) ++counts[owner_name].first;
+                else ++counts[owner_name].second;
+            }
+            std::vector<SchedulerPressureEntry> entries;
+            entries.reserve(counts.size());
+            for (const auto &[id, pair] : counts)
+                entries.push_back({id, pair.first, pair.second});
+            addon_engine_.profiler().record_scheduler_pressure(entries);
+        } catch (const std::exception &) {
+            // Leave scheduler pressure empty if unavailable on this runtime.
+        }
+        const double self_us = elapsed_us(start);
+        addon_engine_.profiler().record("EndstoneOptimizer", "addon_pressure_poll", self_us, true, false);
+        addon_engine_.profiler().observe_pressure(s.mspt.value_or(0.0), config_.slow_mspt, self_us);
+        addon_engine_.record_correlation_point({s.uptime_s, self_us, s.mspt, s.tps,
+                                                static_cast<double>(s.players),
+                                                s.cpu_pct_one_core, s.resident_bytes});
+    }
+
+    void handle_addons_command(endstone::CommandSender &sender, const std::vector<std::string> &args) {
+        auto send = [&sender](std::string_view message) { sender.sendMessage("{}", message); };
+        const double uptime = elapsed_uptime_s();
+        if (args.size() == 1 || args[1] == "list") {
+            capture_plugin_snapshots();
+            const auto audit = addon_engine_.audit_current(api_, std::filesystem::current_path());
+            send(std::format("Add-ons: {} plugins, {} packs | assessment: {}",
+                             audit["plugins"].size(), audit["packs"].size(),
+                             audit["compatibility_assessment"].get<std::string>()));
+            for (const auto &p : audit["plugins"]) {
+                send(std::format("  [plugin] {} v{} ({}, api {})",
+                                 p["name"].get<std::string>(), p["version"].get<std::string>(),
+                                 p["status"].get<std::string>(), p["api_version"].get<std::string>()));
+            }
+            send("Use /eo addons audit | hotspots | policies | history | profile status | export");
+            return;
+        }
+        if (args[1] == "audit") {
+            const auto t0 = Clock::now();
+            capture_plugin_snapshots();
+            const auto audit = addon_engine_.audit_current(api_, std::filesystem::current_path());
+            addon_engine_.profiler().record("EndstoneOptimizer", "addon_audit", elapsed_us(t0), true, false);
+            send(std::format("Audit: {} | findings: {}",
+                             audit["compatibility_assessment"].get<std::string>(), audit["findings"].size()));
+            for (const auto &f : audit["findings"]) {
+                send(std::format("  [{}] {} | {} | {}",
+                                 f["severity"].get<std::string>(), f["category"].get<std::string>(),
+                                 f["subject"].get<std::string>(), f["issue"].get<std::string>()));
+            }
+            return;
+        }
+        if (args[1] == "hotspots") {
+            const auto snap = addon_engine_.profiler().snapshot(uptime);
+            const auto hs = detect_hotspots(snap);
+            if (hs.empty()) {
+                send("No confirmed multi-sample hotspots in the current profiling session.");
+                return;
+            }
+            for (const auto &h : hs) {
+                send(std::format("[{}] {} / {} | {} | scope: {}",
+                                 name(h.severity), h.addon_id, h.category,
+                                 h.confidence, name(h.attribution_scope)));
+            }
+            return;
+        }
+        if (args[1] == "policies") {
+            const auto st = addon_engine_.policies().status_json();
+            for (const auto &p : st["policies"]) {
+                send(std::format("{} | cfg={} | runtime={} | active={}",
+                                 p["id"].get<std::string>(), p["configured_mode"].get<std::string>(),
+                                 p["runtime_state"].get<std::string>(), p["active"].get<bool>() ? "yes" : "no"));
+            }
+            return;
+        }
+        if (args[1] == "history") {
+            send(std::format("Committed profiling snapshots: {} | current session #{} ({} mode)",
+                             addon_engine_.profiler().history().size(),
+                             addon_engine_.profiler().snapshot(uptime).session_id,
+                             name(addon_engine_.profiler().mode())));
+            return;
+        }
+        if (args[1] == "export") {
+            send(queue_report(history_, "addons", false));
+            return;
+        }
+        if (args[1] == "profile" && args.size() == 3) {
+            if (args[2] == "status") {
+                const auto snap = addon_engine_.profiler().snapshot(uptime);
+                send(std::format("Profiler mode={} | stride={}x | skipped={} | self={:.1f} us | summaries={}",
+                                 name(snap.mode), snap.sampling_stride, snap.skipped_by_stride,
+                                 snap.profiler_self_us, snap.summaries.size()));
+            } else if (const auto parsed = parse_profiling_mode(args[2])) {
+                addon_engine_.profiler().commit_history(uptime);
+                addon_engine_.profiler().set_mode(*parsed);
+                addon_engine_.profiler().reset_session(uptime);
+                config_.addon_engine.profiling_mode = args[2];
+                apply_addon_engine_config(config_);
+                send(std::format("Add-on profiling mode set to {} (session reset; previous snapshot saved).", args[2]));
+            }
+            return;
+        }
+        if (args[1] == "policy" && args.size() == 3) {
+            for (const auto &p : addon_engine_.policies().entries()) {
+                if (p.id == args[2]) {
+                    send(std::format("{} | {} | safety={} | runtime={} | rollback: {}",
+                                     p.id, p.description, p.safety_level,
+                                     p.runtime_state, p.rollback_instructions));
+                    return;
+                }
+            }
+            send("Unknown policy id. Run /eo addons policies.");
+        }
     }
 
     std::string compatibility() const {
@@ -625,6 +836,8 @@ private:
         poll_fingerprint(false);
         saved.diagnostics_us = elapsed_us(diagnostics);
         saved.callback_us = elapsed_us(begin);
+        addon_engine_.profiler().record("EndstoneOptimizer", "telemetry_sample", saved.callback_us, true, false);
+        observe_addon_pressure(s);
         benchmark_.append(saved);
     }
 
@@ -651,7 +864,8 @@ private:
                  {"bedrock", bedrock_}, {"api", api_}, {"os", os_name}, {"architecture", architecture},
                  {"interval_ticks", config_.interval}, {"profile", config_.profile}, {"native_hooks", false},
                  {"analysis_schema_version", 2}, {"incidents", incidents_.records()},
-                 {"optimization", optimization_report()}, {"entity_observations", entity_history_}};
+                 {"optimization", optimization_report()}, {"entity_observations", entity_history_},
+                 {"addon_intelligence", addon_engine_.summary_json(elapsed_uptime_s(), api_)}};
             if (std::string_view(kind) == "advisor") {
                 metadata["advisor"] = advice(samples);
                 metadata["tuning"] = make_tuning_plan();
@@ -713,6 +927,8 @@ private:
     std::future<Config> pending_config_;
     std::future<RuntimeFingerprint> pending_fingerprint_;
     std::optional<RuntimeFingerprint> host_fingerprint_;
+    AddonEngine addon_engine_;
+    double next_addon_sample_{};
 };
 } // namespace
 

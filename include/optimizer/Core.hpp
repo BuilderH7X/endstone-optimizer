@@ -41,6 +41,24 @@ struct Config {
     int entity_interval_seconds = 30;
     int entity_limit = 2048;
 
+    // Optional Stage 2 add-on performance engine configuration (schema v3 additive).
+    struct AddonOverrideConfig {
+        bool profile_enabled = true;
+        bool exclude_from_profiling = false;
+        std::optional<std::string> policy_mode;
+    };
+    struct AddonConfig {
+        bool enabled = true;
+        std::string profiling_mode = "basic";
+        bool metadata_cache = true;
+        bool dependency_cache = true;
+        bool adaptive_backoff = false;
+        int sample_interval_ticks = 40;
+        int max_history_snapshots = 32;
+        double overhead_budget_us = 500.0;
+        std::map<std::string, AddonOverrideConfig, std::less<>> overrides;
+    } addon_engine;
+
     static Config parse(const nlohmann::json &document);
     static Config load(const std::filesystem::path &file);
     static nlohmann::json defaults();

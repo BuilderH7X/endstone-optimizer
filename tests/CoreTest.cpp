@@ -1,3 +1,4 @@
+#include "optimizer/AddonEngine.hpp"
 #include "optimizer/Analysis.hpp"
 #include "optimizer/Advisor.hpp"
 #include "optimizer/CapabilityLayer.hpp"
@@ -438,6 +439,193 @@ int main() try {
         rejects([&] { (void)chunk_plan(0, 0, "invalid", 1, "circle"); });
         rejects([&] { (void)chunk_plan(0, 0, "exact", 1, "triangle"); });
         rejects([&] { (void)chunk_plan(16000000, 0, "radius", 1, "square"); });
+    }
+
+    // Stage 2: Add-on engine config & command validation
+    {
+        auto ae_doc = Config::defaults();
+        ae_doc["addon_engine"]["profiling_mode"] = "adaptive";
+        ae_doc["addon_engine"]["adaptive_backoff"] = true;
+        ae_doc["addon_engine"]["overrides"]["noisy-pack"] = {{"exclude_from_profiling", true}, {"policy_mode", "monitoring_only"}};
+        const auto parsed_ae = Config::parse(ae_doc);
+        check(parsed_ae.addon_engine.profiling_mode == "adaptive" && parsed_ae.addon_engine.adaptive_backoff &&
+              parsed_ae.addon_engine.overrides.contains("noisy-pack"), "Stage 2 addon_engine config parsing");
+
+        auto bad_mode = ae_doc;
+        bad_mode["addon_engine"]["profiling_mode"] = "turbo";
+        rejects([&] { (void)Config::parse(bad_mode); });
+
+        auto bad_interval = ae_doc;
+        bad_interval["addon_engine"]["sample_interval_ticks"] = 5;
+        rejects([&] { (void)Config::parse(bad_interval); });
+
+        check(valid_command({"addons", "list"}) && valid_command({"addons", "audit"}) &&
+              valid_command({"addons", "hotspots"}) && valid_command({"addons", "policies"}) &&
+              valid_command({"addons", "history"}) && valid_command({"addons", "export"}) &&
+              valid_command({"addons", "profile", "detailed"}) && valid_command({"addons", "profile", "status"}) &&
+              valid_command({"addons", "policy", "addon-metadata-cache"}) &&
+              !valid_command({"addons", "profile", "invalid"}) && !valid_command({"addons", "bogus"}),
+              "Stage 2 /eo addons command validation");
+    }
+
+    // Stage 2: MetadataCache hits, mtime invalidation, lifecycle invalidation, bounded eviction & rollback
+    {
+        const auto srv = temp / "addon-srv";
+        const auto bp = srv / "behavior_packs";
+        const auto world = srv / "worlds" / "testworld";
+        std::filesystem::create_directories(bp / "pack_a");
+        std::filesystem::create_directories(bp / "pack_b");
+        std::filesystem::create_directories(bp / "pack_bad");
+        std::filesystem::create_directories(world);
+        std::ofstream(bp / "pack_a" / "manifest.json") << nlohmann::json{
+            {"format_version", 2},
+            {"header", {{"name", "Pack A"}, {"uuid", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}, {"version", {1, 0, 0}}}},
+            {"modules", {{{"type", "script"}, {"entry", "scripts/main.js"}}}},
+            {"dependencies", {{{"module_name", "@minecraft/server"}, {"version", "2.10.0"}}}},
+        }.dump();
+        std::ofstream(bp / "pack_b" / "manifest.json") << nlohmann::json{
+            {"format_version", 2},
+            {"header", {{"name", "Pack B"}, {"uuid", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"}, {"version", {1, 0, 0}}}},
+            {"dependencies", {{{"uuid", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}, {"version", {1, 0, 0}}}}},
+        }.dump();
+        std::ofstream(bp / "pack_bad" / "manifest.json") << "{broken json";
+        std::ofstream(world / "world_behavior_packs.json") << nlohmann::json::array({
+            {{"pack_id", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}, {"version", {1, 0, 0}}},
+        }).dump();
+
+        MetadataCache tiny_cache(2); // bounded cap forces eviction on 3rd distinct manifest
+        const auto evict_scan = tiny_cache.scan_packs(srv, world);
+        check(evict_scan.size() == 3, "MetadataCache scans 3 pack manifests");
+        check(tiny_cache.metadata_stats().misses == 3 && tiny_cache.metadata_stats().evictions == 1 &&
+              tiny_cache.metadata_stats().entry_count == 2,
+              "MetadataCache enforces bounded capacity eviction");
+
+        MetadataCache cache(8);
+        const auto first_scan = cache.scan_packs(srv, world);
+        check(first_scan.size() == 3 && cache.metadata_stats().misses == 3,
+              "MetadataCache populates working set");
+
+        const auto second_scan = cache.scan_packs(srv, world);
+        check(cache.metadata_stats().hits == 3, "MetadataCache serves repeated scans from cache");
+
+        // Modify manifest size/mtime and verify automatic invalidation
+        const auto old_time = std::filesystem::last_write_time(bp / "pack_a" / "manifest.json");
+        std::ofstream(bp / "pack_a" / "manifest.json") << nlohmann::json{
+            {"format_version", 2},
+            {"header", {{"name", "Pack A Renamed"}, {"uuid", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}, {"version", {1, 0, 0}}}},
+            {"modules", {{{"type", "script"}, {"entry", "scripts/main.js"}}}},
+            {"dependencies", {{{"module_name", "@minecraft/server"}, {"version", "2.11.0"}}}},
+        }.dump();
+        std::filesystem::last_write_time(bp / "pack_a" / "manifest.json", old_time + std::chrono::seconds(5));
+        const auto third_scan = cache.scan_packs(srv, world);
+        bool saw_renamed = false;
+        bool saw_active_a = false;
+        for (const auto &pr : third_scan) {
+            if (pr.folder == "pack_a") {
+                saw_renamed = (pr.name == "Pack A Renamed");
+                saw_active_a = pr.active.value_or(false);
+            }
+        }
+        check(saw_renamed && saw_active_a, "MetadataCache auto-invalidates on manifest edit and preserves active flag");
+
+        // Plugin + pack dependency audit & cached parity
+        PluginSnapshot p1;
+        p1.name = "Alpha"; p1.version = "1.0.0"; p1.api_version = "0.11"; p1.enabled = true;
+        p1.depend = {"Beta"};
+        PluginSnapshot p2;
+        p2.name = "Beta"; p2.version = "1.0.0"; p2.api_version = "0.10"; p2.enabled = false; p2.loaded = true;
+        p2.depend = {"Alpha"};
+        const auto uncached_audit = audit_addon_inventory({p1, p2}, third_scan, "0.11", "2.11.0");
+        const auto cached_audit_1 = cache.audit_cached({p1, p2}, third_scan, "0.11", "2.11.0");
+        const auto cached_audit_2 = cache.audit_cached({p1, p2}, third_scan, "0.11", "2.11.0");
+        check(uncached_audit == cached_audit_1 && cached_audit_1 == cached_audit_2,
+              "Cached dependency audit matches uncached audit verbatim");
+        check(cache.dependency_stats().hits == 1, "Dependency cache hit recorded");
+        check(uncached_audit["compatibility_assessment"] == "inconclusive",
+              "Invalid manifest marks overall compatibility assessment inconclusive");
+        cache.bump_generation();
+        check(cache.dependency_stats().entry_count == 0, "Lifecycle bump invalidates dependency cache");
+
+        // Rollback via disabling cache
+        cache.set_enabled(false, false);
+        check(cache.metadata_stats().entry_count == 0 && cache.dependency_stats().entry_count == 0,
+              "Disabling caches clears stored entries immediately");
+    }
+
+    // Stage 2: AddonProfiler, HotspotDetector, WorkloadCorrelator, OptimizationPolicyEngine
+    {
+        AddonProfiler profiler(ProfilingMode::Detailed, 4, 100.0);
+        AddonOverride ex;
+        ex.exclude_from_profiling = true;
+        profiler.set_exclusions({{"excluded-addon", ex}});
+        check(!profiler.record("excluded-addon", "tick", 500.0), "Excluded add-on is skipped");
+
+        for (int i = 1; i <= 10; ++i) {
+            check(profiler.record("slow-addon", "event_boundary", static_cast<double>(i * 1000), true, i <= 3),
+                  "Detailed mode records samples");
+        }
+        profiler.record("single-sample", "one_off", 50000.0, true, false);
+        profiler.record_scheduler_pressure({{"task-heavy", 30, 25}});
+
+        const auto snap = profiler.snapshot(10.0);
+        check(snap.summaries.size() == 2, "Profiler tracked 2 non-excluded add-ons");
+        const auto hs = detect_hotspots(snap, 5);
+        bool saw_single = false, saw_slow_latency = false, saw_slow_err = false, saw_sched = false;
+        for (const auto &h : hs) {
+            if (h.addon_id == "single-sample") saw_single = true;
+            if (h.finding_id == "latency:slow-addon:event_boundary") saw_slow_latency = true;
+            if (h.finding_id == "errors:slow-addon:event_boundary") saw_slow_err = true;
+            if (h.finding_id == "scheduler-pressure:task-heavy")
+                saw_sched = (h.attribution_scope == AttributionScope::ObservedSchedulerPressure);
+        }
+        check(!saw_single && saw_slow_latency && saw_slow_err && saw_sched,
+              "HotspotDetector ignores isolated sample and flags multi-sample latency, errors, and scheduler pressure");
+
+        // Verify Off mode skips cleanly
+        profiler.set_mode(ProfilingMode::Off);
+        check(!profiler.record("off-addon", "tick", 100.0), "Off mode records nothing");
+
+        // Verify adaptive backoff increases stride under pressure and recovers
+        profiler.set_mode(ProfilingMode::Adaptive);
+        profiler.set_adaptive_backoff(true);
+        for (int i = 0; i < 3; ++i) profiler.observe_pressure(60.0, 50.0, 50.0);
+        check(profiler.sampling_stride() == 2, "Adaptive profiler doubles stride under sustained pressure");
+        for (int i = 0; i < 5; ++i) profiler.observe_pressure(10.0, 50.0, 10.0);
+        check(profiler.sampling_stride() == 1, "Adaptive profiler restores stride after sustained headroom");
+
+        // Session comparison regression detection
+        ProfilerSnapshot before, after;
+        before.session_id = 1; after.session_id = 2;
+        before.summaries.push_back({"a", "cat", AttributionScope::DirectMeasured, 10, 10, 0, 1000, 100, 100, 120, 120, 120, 1000, 0, 1, true});
+        after.summaries.push_back({"a", "cat", AttributionScope::DirectMeasured, 10, 10, 0, 2000, 200, 200, 240, 240, 240, 2000, 0, 1, true});
+        const auto cmp = compare_profile_sessions(before, after);
+        check(cmp["comparisons"][0]["regression"] == true, "Session comparison detects >=20% and >=50us regression");
+
+        // Workload correlation (Pearson r, never proves causation)
+        std::vector<CorrelationPoint> pts;
+        for (int i = 1; i <= 6; ++i) {
+            pts.push_back({static_cast<double>(i), static_cast<double>(i * 100),
+                           static_cast<double>(i * 10), 20.0, static_cast<double>(i), std::nullopt, std::nullopt});
+        }
+        const auto corr = correlate_workloads(pts);
+        check(corr["proves_causation"] == false &&
+              std::abs(corr["pearson_r"]["mspt"].get<double>() - 1.0) < 1e-6 &&
+              corr["pearson_r"]["tps"].is_null(),
+              "WorkloadCorrelator computes Pearson r and returns null for zero-variance TPS");
+
+        // OptimizationPolicyEngine defaults, rollback & inactive override reporting
+        OptimizationPolicyEngine pol;
+        AddonEngineConfig aec;
+        aec.metadata_cache = false;
+        aec.overrides["unloaded-plugin"] = {false, true, PolicyMode::MonitoringOnly};
+        pol.apply_config(aec);
+        const auto pol_json = pol.status_json({});
+        bool rolled_back = false;
+        for (const auto &p : pol_json["policies"]) {
+            if (p["id"] == "addon-metadata-cache") rolled_back = (p["runtime_state"] == "disabled_rolled_back" && p["active"] == false);
+        }
+        check(rolled_back && pol_json["overrides"][0]["state"] == "inactive_override",
+              "Policy engine confirms rollback state and tags unloaded overrides inactive");
     }
 
     return 0;

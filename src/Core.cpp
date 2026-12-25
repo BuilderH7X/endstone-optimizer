@@ -65,7 +65,11 @@ json Config::defaults() {
         {"analysis", {{"extended_resources", false}, {"incidents", false}, {"spike_mspt", 100.0},
                       {"consecutive_slow", 3}, {"incident_cooldown_seconds", 30}}},
         {"entity_analysis", {{"enabled", false}, {"shadow_validation", false}, {"interval_seconds", 30},
-                             {"max_entities", 2048}}}};
+                             {"max_entities", 2048}}},
+        {"addon_engine", {{"enabled", true}, {"profiling_mode", "basic"}, {"metadata_cache", true},
+                          {"dependency_cache", true}, {"adaptive_backoff", false},
+                          {"sample_interval_ticks", 40}, {"max_history_snapshots", 32},
+                          {"overhead_budget_us", 500.0}, {"overrides", json::object()}}}};
 }
 
 Config Config::parse(const json &root) {
@@ -112,6 +116,43 @@ Config Config::parse(const json &root) {
         c.entity_limit = value(entity, "max_entities", c.entity_limit);
         range(c.entity_interval_seconds, 5, 3600, "entity interval_seconds");
         range(c.entity_limit, 1, 8192, "entity max_entities");
+        if (root.contains("addon_engine")) {
+            const auto &ae = section(root, "addon_engine");
+            c.addon_engine.enabled = value(ae, "enabled", c.addon_engine.enabled);
+            c.addon_engine.profiling_mode = value(ae, "profiling_mode", c.addon_engine.profiling_mode);
+            if (c.addon_engine.profiling_mode != "off" && c.addon_engine.profiling_mode != "basic" &&
+                c.addon_engine.profiling_mode != "detailed" && c.addon_engine.profiling_mode != "adaptive")
+                throw std::runtime_error("addon_engine.profiling_mode must be off, basic, detailed or adaptive");
+            c.addon_engine.metadata_cache = value(ae, "metadata_cache", c.addon_engine.metadata_cache);
+            c.addon_engine.dependency_cache = value(ae, "dependency_cache", c.addon_engine.dependency_cache);
+            c.addon_engine.adaptive_backoff = value(ae, "adaptive_backoff", c.addon_engine.adaptive_backoff);
+            c.addon_engine.sample_interval_ticks = value(ae, "sample_interval_ticks", c.addon_engine.sample_interval_ticks);
+            c.addon_engine.max_history_snapshots = value(ae, "max_history_snapshots", c.addon_engine.max_history_snapshots);
+            c.addon_engine.overhead_budget_us = value(ae, "overhead_budget_us", c.addon_engine.overhead_budget_us);
+            range(c.addon_engine.sample_interval_ticks, 20, 1200, "addon_engine.sample_interval_ticks");
+            range(c.addon_engine.max_history_snapshots, 4, 64, "addon_engine.max_history_snapshots");
+            range(c.addon_engine.overhead_budget_us, 50, 5000, "addon_engine.overhead_budget_us");
+            if (ae.contains("overrides")) {
+                const auto &ov_obj = ae.at("overrides");
+                if (!ov_obj.is_object() || ov_obj.size() > 128)
+                    throw std::runtime_error("addon_engine.overrides must be an object with at most 128 entries");
+                for (const auto &[k, v] : ov_obj.items()) {
+                    if (k.empty() || k.size() > 128 || !v.is_object())
+                        throw std::runtime_error("Invalid addon_engine override entry");
+                    Config::AddonOverrideConfig ov;
+                    ov.profile_enabled = value(v, "profile_enabled", true);
+                    ov.exclude_from_profiling = value(v, "exclude_from_profiling", false);
+                    if (v.contains("policy_mode") && !v.at("policy_mode").is_null()) {
+                        const auto pm = value(v, "policy_mode", std::string{});
+                        if (pm != "disabled" && pm != "monitoring_only" && pm != "recommendations_only" &&
+                            pm != "opt_in" && pm != "enabled")
+                            throw std::runtime_error("Invalid addon_engine override policy_mode");
+                        ov.policy_mode = pm;
+                    }
+                    c.addon_engine.overrides.emplace(k, std::move(ov));
+                }
+            }
+        }
     }
     range(c.interval, 1, 1200, "sample_interval_ticks");
     range(c.capacity, 16, 36000, "history_capacity");
@@ -196,8 +237,15 @@ bool valid_command(const std::vector<std::string> &args) {
     if (args.empty()) return true;
     if (args.size() == 3)
         return (args[0] == "optimize" && (args[1] == "info" || args[1] == "enable" || args[1] == "disable")) ||
-               (args[0] == "pregenerate" && args[1] == "start" && args[2] == "confirm");
+               (args[0] == "pregenerate" && args[1] == "start" && args[2] == "confirm") ||
+               (args[0] == "addons" && args[1] == "profile" &&
+                (args[2] == "basic" || args[2] == "detailed" || args[2] == "adaptive" ||
+                 args[2] == "off" || args[2] == "status")) ||
+               (args[0] == "addons" && args[1] == "policy" && !args[2].empty() && args[2].size() <= 64);
     if (args.size() == 2) {
+        if (args[0] == "addons")
+            return args[1] == "list" || args[1] == "audit" || args[1] == "hotspots" ||
+                   args[1] == "policies" || args[1] == "history" || args[1] == "export";
         if (args[0] == "advisor") return args[1] == "analyze" || args[1] == "export" || args[1] == "status";
         if (args[0] == "pregenerate") return args[1] == "status" || args[1] == "pause" ||
                                                args[1] == "resume" || args[1] == "cancel";

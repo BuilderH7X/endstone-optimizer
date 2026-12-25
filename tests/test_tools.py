@@ -122,3 +122,30 @@ serverWorld.getDimension("overworld");
     cycle_report = json.loads(subprocess.check_output([exe, "inspect-dependencies", p_a, p_b]))
     cycle_issues = {item["issue"] for item in cycle_report["findings"]}
     assert "cycle_or_depends_on_cycle" in cycle_issues, cycle_report
+
+    # Stage 2: audit-addons CLI check (valid pack, active world pack, missing dep, invalid manifest)
+    srv = root / "audit-srv"
+    bp = srv / "behavior_packs"
+    world = srv / "worlds" / "w1"
+    (bp / "ok").mkdir(parents=True)
+    (bp / "missing_dep").mkdir(parents=True)
+    (bp / "bad").mkdir(parents=True)
+    world.mkdir(parents=True)
+    (bp / "ok" / "manifest.json").write_text(json.dumps({
+        "format_version": 2,
+        "header": {"name": "OK Pack", "uuid": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "version": [1, 0, 0]},
+    }))
+    (bp / "missing_dep" / "manifest.json").write_text(json.dumps({
+        "format_version": 2,
+        "header": {"name": "Missing Dep", "uuid": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "version": [1, 0, 0]},
+        "dependencies": [{"uuid": "cccccccc-cccc-cccc-cccc-cccccccccccc", "version": [1, 0, 0]}],
+    }))
+    (bp / "bad" / "manifest.json").write_text("{invalid")
+    (world / "world_behavior_packs.json").write_text(json.dumps([
+        {"pack_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "version": [1, 0, 0]},
+    ]))
+    audit = json.loads(subprocess.check_output([exe, "audit-addons", srv, world]))
+    assert audit["compatibility_assessment"] == "inconclusive", audit
+    assert len(audit["packs"]) == 3, audit
+    audit_issues = {f["issue"] for f in audit["findings"]}
+    assert "invalid_manifest" in audit_issues and "missing_dependency" in audit_issues, audit

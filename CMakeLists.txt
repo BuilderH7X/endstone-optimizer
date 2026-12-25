@@ -31,7 +31,7 @@ set(JSON_BuildTests OFF CACHE INTERNAL "")
 FetchContent_MakeAvailable(endstone json)
 find_package(Threads REQUIRED)
 
-add_library(optimizer_core OBJECT src/Core.cpp src/Analysis.cpp src/EntityAnalysis.cpp src/Topology.cpp src/Advisor.cpp src/CapabilityLayer.cpp src/ChunkPlan.cpp)
+add_library(optimizer_core OBJECT src/Core.cpp src/Analysis.cpp src/EntityAnalysis.cpp src/Topology.cpp src/Advisor.cpp src/CapabilityLayer.cpp src/ChunkPlan.cpp src/AddonEngine.cpp)
 target_include_directories(optimizer_core PUBLIC include)
 target_link_libraries(optimizer_core PUBLIC nlohmann_json::nlohmann_json Threads::Threads)
 set_target_properties(optimizer_core PROPERTIES POSITION_INDEPENDENT_CODE ON
@@ -61,6 +61,8 @@ if(BUILD_TESTING)
     add_executable(optimizer_tests tests/CoreTest.cpp)
     target_link_libraries(optimizer_tests PRIVATE optimizer_core)
     add_test(NAME optimizer-core COMMAND optimizer_tests)
+    add_executable(optimizer-addon-bench tests/AddonBench.cpp)
+    target_link_libraries(optimizer-addon-bench PRIVATE optimizer_core)
     find_package(Python3 3.11 QUIET COMPONENTS Interpreter)
     if(Python3_FOUND)
         add_test(NAME optimizer-benchmark-tools COMMAND "${Python3_EXECUTABLE}"

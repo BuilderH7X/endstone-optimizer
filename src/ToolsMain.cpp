@@ -1,3 +1,4 @@
+#include "optimizer/AddonEngine.hpp"
 #include "optimizer/ChunkPlan.hpp"
 #include "optimizer/PackTools.hpp"
 #include "optimizer/Topology.hpp"
@@ -103,6 +104,13 @@ int run(const std::vector<fs::path> &args) {
         std::cout << eo::inspect_pack_dependencies(selected).dump(2) << '\n';
         return 0;
     }
+    if ((args.size() == 3 || args.size() == 4) && args[1] == "audit-addons") {
+        eo::MetadataCache cache;
+        const fs::path world_dir = args.size() == 4 ? args[3] : fs::path{};
+        const auto packs = cache.scan_packs(args[2], world_dir);
+        std::cout << cache.audit_cached({}, packs, "0.11", "2.11.0").dump(2) << '\n';
+        return 0;
+    }
     if (args.size() == 7 && args[1] == "plan-chunks") {
         std::cout << eo::chunk_plan(parse_integer_arg<std::int64_t>(args[2]), parse_integer_arg<std::int64_t>(args[3]),
                                      args[4].string(), parse_integer_arg<int>(args[5]), args[6].string()).dump(2) << '\n';
@@ -121,6 +129,7 @@ int run(const std::vector<fs::path> &args) {
 #endif
     std::cerr << "Usage: optimizer-tools inspect PACK_DIR [PROFILE_REPORT] | tune safe|balanced|extreme SERVER_PROPERTIES\n"
                  "       optimizer-tools inspect-dependencies PACK_DIR [PACK_DIR ...]\n"
+                 "       optimizer-tools audit-addons SERVER_ROOT [WORLD_DIR]\n"
                  "       optimizer-tools plan-chunks BLOCK_X BLOCK_Z exact|radius COUNT|RADIUS circle|square\n"
                  "       optimizer-tools review SERVER_PROPERTIES PLAN_JSON NEW_OUTPUT_DIR\n"
                  "       optimizer-tools compare BASELINE_REPORT CURRENT_REPORT\n";
