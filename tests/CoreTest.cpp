@@ -203,6 +203,7 @@ int main() try {
     History history(2);
     Sample sample;
     sample.mspt = 1;
+    sample.private_bytes = 512000000.0;
     history.push(sample);
     sample.mspt = 2;
     history.push(sample);
@@ -216,7 +217,7 @@ int main() try {
     check(bench.append(sample) && bench.stop()->size() == 1 && !bench.active(), "Session stop");
     ReportWorker worker;
     check(worker.submit({temp / "sample", {{"schema_version", 1}}, history.copy(), history.dropped(),
-                         history.storage_bytes()}), "Queue report");
+                         history.storage_bytes(), true}), "Queue report");
     check(!worker.submit({}) && worker.drain() == "sample" && !worker.busy(), "Drain report worker");
     std::ifstream exported(temp / "sample/report.json", std::ios::binary);
     const std::string bytes(std::istreambuf_iterator<char>{exported}, {});
@@ -228,7 +229,61 @@ int main() try {
     check(result["samples"].size() == 2 && result["samples"][0]["tps"].is_null() &&
           result["individual_ticks"].is_null() && result["dropped_samples"] == 1, "Report schema");
     check(std::filesystem::exists(temp / "sample/samples.csv") &&
-          std::filesystem::exists(temp / "sample/summary.md"), "Report formats");
+          std::filesystem::exists(temp / "sample/summary.md") &&
+          std::filesystem::exists(temp / "sample/index.html"), "Report formats");
+
+    // Verify empty-sample and nested-metadata streamed JSON encoding parity + non-monotonic windows
+    {
+        write_report({temp / "empty", {{"schema_version", 1}, {"nested", {{"a", 1}, {"b", {2, 3}}}}}, {}, 0, 0, true});
+        std::ifstream ef(temp / "empty/report.json", std::ios::binary);
+        const std::string ebytes(std::istreambuf_iterator<char>{ef}, {});
+        const auto eres = nlohmann::json::parse(ebytes);
+        check(ebytes == eres.dump(2) + "\n", "Empty report keeps exact JSON encoding");
+        check(eres["samples"].is_array() && eres["samples"].empty(), "Empty report samples array");
+        const std::string html_from_json = telemetry_html(eres);
+        const std::string html_direct = telemetry_html(eres, {});
+        check(html_from_json == html_direct, "Direct HTML overload matches JSON HTML overload");
+    }
+    {
+        Sample s1, s2;
+        s1.uptime_s = 10; s1.mspt = 12.5; s1.tps = 20.0;
+        s2.uptime_s = 5;  s2.mspt = 25.0; s2.tps = 19.5;
+        const auto nm = sampled_windows({s1, s2})[0];
+        check(nm["count"] == 2 && nm["mean"] == 18.75, "Non-monotonic sampled window fallback");
+    }
+
+    // Verify RateLimit bounded entry cap prevents unbounded memory growth
+    {
+        RateLimit bounded;
+        Clock::time_point t0;
+        for (int i = 0; i < 128; ++i)
+            check(bounded.allow("code-" + std::to_string(i), t0) == 0, "RateLimit accepts up to cap");
+        check(!bounded.allow("overflow-code", t0), "RateLimit rejects above active cap");
+        check(bounded.allow("overflow-code", t0 + std::chrono::seconds(31)) == 0,
+              "RateLimit evicts expired entries");
+    }
+
+    // Verify Config::load works with a relative filename (empty parent_path)
+    {
+        const auto old_cwd = std::filesystem::current_path();
+        std::filesystem::current_path(temp);
+        struct RestoreCwd {
+            std::filesystem::path p;
+            ~RestoreCwd() { std::error_code ec; std::filesystem::current_path(p, ec); }
+        } restore{old_cwd};
+        const auto rel_cfg = Config::load("relative-config.json");
+        check(rel_cfg.interval == 20, "Relative Config::load creates default file cleanly");
+    }
+
+    // Verify symlink rejection in read_bounded (best-effort if platform permits symlinks)
+    {
+        std::error_code ec;
+        const auto target = temp / "sym-target.json";
+        const auto link = temp / "sym-link.json";
+        std::ofstream(target) << Config::defaults().dump(2);
+        std::filesystem::create_symlink(target, link, ec);
+        if (!ec) rejects([&] { (void)read_bounded(link, 1024 * 1024); });
+    }
 
     RateLimit limiter;
     Clock::time_point now;

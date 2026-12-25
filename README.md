@@ -37,9 +37,10 @@ Try `eo hardware`, `eo advisor analyze`, `eo tune recommend` and `eo report html
 
 | Scope | Result in the tested fixture |
 | --- | --- |
+| v1.1.0 streamed report export | On 36,000-row Windows `ReportExport` (5 trials): median wall time dropped **813.24 ms → 36.40 ms** (**22.3× faster**), heap allocations dropped **4,068,865 → 876** (**99.98% fewer**), and peak RSS dropped **100.18 MiB → 15.41 MiB**. [v1.1.0 release report](docs/releases/v1.1.0-report.md) |
 | Stock BDS worker settings | Automatic reached 1,400 loaded chunks in 4.05 s versus 17.03 s with one worker. [Phase 9 core scaling](docs/benchmarks/phase9-core-scaling.md) |
 | Modified add-on source | Dimension reference and immutable JSON reuse reduced sampled MSPT by about 11.5% and 19.6%, respectively, in separate equal-work fixtures. [Phase 9 paired comparisons](docs/benchmarks/phase9-runtime-migration.md) |
-| Optimizer export | The Phase 7 exporter reduced standalone 36,000-row peak RSS by 22.9%. Phase 10 measured further reductions with equivalent report output. [Phase 7](docs/benchmarks/phase7-memory.md) · [Phase 10](docs/phase10.md) |
+| Optimizer export (historical) | The Phase 7 exporter reduced standalone 36,000-row peak RSS by 22.9%. Phase 10 measured further reductions with equivalent report output. [Phase 7](docs/benchmarks/phase7-memory.md) · [Phase 10](docs/phase10.md) |
 | Headless stability | Phase 9 two- and four-hour Ubuntu runs maintained a minimum sampled 20 TPS and reopened their saved worlds. [Endurance](docs/benchmarks/phase9-stability.md) |
 
 Active engine modules and Optimizer engine workers are both **zero**. Individual tick distributions and unsupported engine counters remain unavailable. [Known limits and experimental features](docs/optimization-modules.md)

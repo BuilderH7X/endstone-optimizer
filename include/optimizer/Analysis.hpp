@@ -29,5 +29,6 @@ private:
 
 nlohmann::json sampled_windows(const std::vector<Sample> &samples);
 std::string telemetry_html(const nlohmann::json &report);
+std::string telemetry_html(const nlohmann::json &summary, const std::vector<Sample> &samples);
 
 } // namespace eo

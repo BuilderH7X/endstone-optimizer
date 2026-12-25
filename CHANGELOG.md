@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.1.0 — More Optimization And Fixes!
+
+- **Streamed Report Exporter:** Replaced per-row `nlohmann::json` DOM materialization with a zero-allocation buffered JSON & CSV streaming writer using `std::to_chars` while keeping exact byte-for-byte `dump(2)` output parity. On the 36,000-row Windows `ReportExport` benchmark (5 trials), median wall time dropped from **813.24 ms** to **36.40 ms** (**22.3× faster**), `operator new` calls dropped from **4,068,865** to **876** (**99.98% fewer**), heap requested bytes dropped from **159.03 MiB** to **2.20 MiB**, and peak RSS dropped from **100.18 MiB** to **15.41 MiB**.
+- **Direct Telemetry HTML Export:** Added a `telemetry_html(summary, samples)` overload that renders offline HTML charts directly from `Sample` structs without materializing a JSON array of all samples.
+- **Faster Rolling Windows:** `sampled_windows()` now takes an O(log N) binary-search fast path on monotonically ordered histories and reuses a single scratch vector across all five windows (10/30/60/300/900 s).
+- **Entity Analysis & Observation Efficiency:** Switched `research_radius_query()` and `observe_entities()` cell maps to packed `std::unordered_map` keys (eliminating repeated `std::string` dimension-name copies in cell keys), replaced `std::multiset` diffing in `EntityValidation::compare()` with sorted vectors, and moved `dimensions`/`types` maps into JSON records.
+- **Security & Reliability Fixes:**
+  - Rejected symlinks/reparse points explicitly in `BoundedFile.hpp` and `PackTools.cpp`.
+  - Fixed `Config::load()` crashing on relative filenames with an empty parent path.
+  - Added bounded active-entry eviction (cap: 128) in `RateLimit::allow()` to prevent unbounded memory growth under arbitrary diagnostic codes.
+  - Added null-guard for `pregeneration_task_` during tick cleanup in `Plugin.cpp`.
+  - Hardened `Pregeneration::finish()` cleanup to use non-throwing `std::error_code` marker removal and reset cached state cleanly.
+  - Added pre-reservation in `PackTools.cpp` tokenizer and file discovery.
+- **Endstone 0.11.18 Candidate Support:** Added opt-in `-DENDSTONE_RUNTIME_SDK=0.11.18` (commit `d90d27a2add4991c5fd24c6440bf80f3bedc92e5`, Bedrock `1.26.71.1`) while preserving the verified `0.11.17` / `BDS 1.26.70.3` baseline as the default.
+- **API Dependency Roadmap:** Added comprehensive 10-point specifications for all 8 API-blocked engine optimization modules (`entity-query`, `chunk-work`, `chunk-publishing`, `script-dimension`, `script-result-conversion`, `collision`, `ai`, `pathfinding`) in `docs/api-dependency-roadmap.md`.
+- **Honest Status:** Production `active_engine_modules` and `optimizer_workers` remain **0**, and `engine_worker_budget` remains **`null`**.
+
 ## 1.0.0
 
 - Ships a native monitoring and diagnostics toolkit for the pinned Windows and Linux runtimes, with reviewed tuning and optional add-on analysis.

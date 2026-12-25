@@ -91,10 +91,15 @@ void Pregeneration::clear_area(endstone::Server &server) {
 void Pregeneration::finish(endstone::Server &server, std::string_view state) {
     if (!running_) return;
     running_ = false;
+    paused_ = false;
     state_ = "cleanup_required";
     clear_area(server);
-    fs::remove(marker_ / "operation.json");
-    fs::remove(marker_);
+    std::error_code ec;
+    fs::remove(marker_ / "operation.json", ec);
+    fs::remove(marker_, ec);
+    last_cpu_.reset();
+    cpu_.reset();
+    last_sample_ = {};
     state_ = state;
 }
 

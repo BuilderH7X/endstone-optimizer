@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.29)
-project(EndstoneOptimizer VERSION 1.0.0 LANGUAGES CXX)
+project(EndstoneOptimizer VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,13 +7,22 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_LINKER_TYPE LLD)
 
+set(ENDSTONE_RUNTIME_SDK "0.11.17" CACHE STRING "Endstone SDK version (0.11.17 verified baseline, 0.11.18 compatibility candidate)")
+if(ENDSTONE_RUNTIME_SDK STREQUAL "0.11.17")
+    set(ENDSTONE_SDK_REV 8504e04d2660d616a33fbe0730419e357f27d840)
+elseif(ENDSTONE_RUNTIME_SDK STREQUAL "0.11.18")
+    set(ENDSTONE_SDK_REV d90d27a2add4991c5fd24c6440bf80f3bedc92e5)
+else()
+    message(FATAL_ERROR "Unsupported ENDSTONE_RUNTIME_SDK: ${ENDSTONE_RUNTIME_SDK}")
+endif()
+
 include(FetchContent)
 FetchContent_Declare(expected-lite
     GIT_REPOSITORY https://github.com/martinmoene/expected-lite.git
     GIT_TAG 182165b584dad130afaf4bcd25b8629799baea38)
 FetchContent_Declare(endstone
     GIT_REPOSITORY https://github.com/EndstoneMC/endstone.git
-    GIT_TAG 8504e04d2660d616a33fbe0730419e357f27d840
+    GIT_TAG ${ENDSTONE_SDK_REV}
     GIT_SUBMODULES "")
 FetchContent_Declare(json
     GIT_REPOSITORY https://github.com/nlohmann/json.git

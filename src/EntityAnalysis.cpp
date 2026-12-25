@@ -2,8 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <map>
-#include <set>
+#include <unordered_map>
 #include <tuple>
 
 #include <nlohmann/json.hpp>
@@ -35,14 +34,19 @@ QueryResult research_radius_query(std::span<const EntityPoint> points, EntityPoi
         for (std::size_t i = 0; i < points.size(); ++i) include(i);
         return result;
     }
-    std::map<std::pair<int, int>, std::vector<std::size_t>> cells;
+    std::unordered_map<std::uint64_t, std::vector<std::size_t>> cells;
+    cells.reserve(points.size() / 4 + 1);
+    const auto pack_cell = [](int cx, int cz) noexcept {
+        return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(cx)) << 32) |
+               static_cast<std::uint32_t>(cz);
+    };
     for (std::size_t i = 0; i < points.size(); ++i) {
         const auto &p = points[i];
-        if (p.dimension == centre.dimension && valid(p)) cells[{cell(p.x), cell(p.z)}].push_back(i);
+        if (p.dimension == centre.dimension && valid(p)) cells[pack_cell(cell(p.x), cell(p.z))].push_back(i);
     }
     for (int x = cell(centre.x - radius); x <= cell(centre.x + radius); ++x) {
         for (int z = cell(centre.z - radius); z <= cell(centre.z + radius); ++z) {
-            if (const auto found = cells.find({x, z}); found != cells.end())
+            if (const auto found = cells.find(pack_cell(x, z)); found != cells.end())
                 for (auto i : found->second) include(i);
         }
     }
@@ -57,9 +61,12 @@ bool EntityValidation::compare(std::span<const std::size_t> expected, std::span<
         return true;
     }
     faulted = true;
-    const std::multiset<std::size_t> a(expected.begin(), expected.end());
-    const std::multiset<std::size_t> b(actual.begin(), actual.end());
+    std::vector<std::size_t> a(expected.begin(), expected.end());
+    std::vector<std::size_t> b(actual.begin(), actual.end());
+    std::ranges::sort(a);
+    std::ranges::sort(b);
     std::vector<std::size_t> difference;
+    difference.reserve(std::max(a.size(), b.size()));
     std::ranges::set_difference(a, b, std::back_inserter(difference));
     const auto lost = difference.size();
     difference.clear();

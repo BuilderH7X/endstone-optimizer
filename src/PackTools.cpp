@@ -39,13 +39,16 @@ std::vector<fs::path> pack_files(const fs::path &root) {
     if (linked(root) || !fs::is_directory(root))
         throw std::runtime_error("Expected an ordinary pack directory");
     std::vector<fs::path> files;
+    files.reserve(64);
     std::uintmax_t total = 0;
     std::size_t entries = 0;
     for (const auto &entry : fs::recursive_directory_iterator(root)) {
         if (++entries > max_files || linked(entry.path()))
             throw std::runtime_error("Pack contains links or exceeds the entry limit");
-        if (entry.is_directory()) continue;
-        if (!entry.is_regular_file()) throw std::runtime_error("Pack contains a nonregular file");
+        const auto status = entry.symlink_status();
+        if (fs::is_symlink(status)) throw std::runtime_error("Pack contains links or exceeds the entry limit");
+        if (fs::is_directory(status)) continue;
+        if (!fs::is_regular_file(status)) throw std::runtime_error("Pack contains a nonregular file");
         const auto size = entry.file_size();
         if (size > max_file_size || (total += size) > max_total_size)
             throw std::runtime_error("Pack exceeds the size limit");
@@ -63,6 +66,7 @@ struct Token {
 
 std::vector<Token> tokens(std::string_view source) {
     std::vector<Token> result;
+    result.reserve(std::min<std::size_t>(source.size() / 6 + 8, 100000));
     std::size_t line = 1;
     const auto word = [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '$'; };
     for (std::size_t i = 0; i < source.size();) {

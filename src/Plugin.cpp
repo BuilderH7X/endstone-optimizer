@@ -268,8 +268,10 @@ private:
             }
         }
         if (!pregeneration_.active()) {
-            pregeneration_task_->cancel();
-            pregeneration_task_.reset();
+            if (pregeneration_task_) {
+                pregeneration_task_->cancel();
+                pregeneration_task_.reset();
+            }
             getLogger().info("[PREGEN-003] {}", pregeneration_.status().dump());
         }
     }
@@ -371,7 +373,23 @@ private:
             const auto actor_limit = std::min(actors.size(), static_cast<std::size_t>(config_.entity_limit));
             using Counts = std::map<std::string, std::size_t>;
             Counts dimensions, types;
-            std::map<std::tuple<std::string, int, int>, std::size_t> cells;
+            struct CellKey {
+                const endstone::Dimension *dim;
+                int x;
+                int z;
+                bool operator==(const CellKey &) const = default;
+            };
+            struct CellHash {
+                std::size_t operator()(const CellKey &k) const noexcept {
+                    std::size_t h = std::hash<const void *>{}(k.dim);
+                    const std::uint64_t xz = (static_cast<std::uint64_t>(static_cast<std::uint32_t>(k.x)) << 32) |
+                                             static_cast<std::uint32_t>(k.z);
+                    h ^= std::hash<std::uint64_t>{}(xz) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+                    return h;
+                }
+            };
+            std::unordered_map<CellKey, std::size_t, CellHash> cells;
+            cells.reserve(actor_limit / 4 + 1);
             std::unordered_map<const endstone::Dimension *, std::string> dimension_names;
             std::size_t custom = 0, vanilla = 0, omitted = 0, peak_cell = 0;
             for (std::size_t i = 0; i < actor_limit; ++i) {
@@ -389,8 +407,8 @@ private:
                 const auto position = actor->getLocation();
                 const double x = position.getX(), z = position.getZ();
                 if (std::abs(x) <= 32'000'000 && std::abs(z) <= 32'000'000) {
-                    const auto bucket = std::tuple(it->second, static_cast<int>(std::floor(x / 16)),
-                                                    static_cast<int>(std::floor(z / 16)));
+                    const CellKey bucket{dimension, static_cast<int>(std::floor(x / 16)),
+                                         static_cast<int>(std::floor(z / 16))};
                     peak_cell = std::max(peak_cell, ++cells[bucket]);
                 }
             }
@@ -429,7 +447,7 @@ private:
             }
             nlohmann::json entry = {{"timestamp_ms", sample.timestamp_ms}, {"uptime_s", sample.uptime_s},
                 {"loaded_entities", actors.size()}, {"processed", actor_limit}, {"complete", actor_limit == actors.size()},
-                {"dimensions", dimensions}, {"types", types}, {"omitted_type_observations", omitted},
+                {"dimensions", std::move(dimensions)}, {"types", std::move(types)}, {"omitted_type_observations", omitted},
                 {"minecraft_namespace", vanilla}, {"other_namespace", custom},
                 {"density", {{"cell_width_blocks", 16}, {"occupied_cells", cells.size()}, {"highest_count", peak_cell}}},
                 {"observation_us", grouped_us}, {"repeated_scan_us", reference_us ? nlohmann::json(*reference_us) : nullptr},

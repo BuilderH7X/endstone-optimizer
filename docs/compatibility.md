@@ -4,7 +4,19 @@
 | --- | --- |
 | Windows x64, Endstone 0.11.17, Bedrock 26.70 | Build 53798458. Native plugin, pack conversion, stable Script API and profiling exercised. |
 | Linux x86-64, Endstone 0.11.17, Bedrock 26.70 | Build 53798479 on hosted Ubuntu 24.04. Scope covers isolated native plugin and headless runtime fixtures. |
+| Endstone 0.11.18, Bedrock 1.26.71.1 (26.71) | Separate compatibility candidate (opt-in via `-DENDSTONE_RUNTIME_SDK=0.11.18`). Outside the pinned v1.0.0/v1.1.0 runtime verification baseline until full BDS runtime smoke is completed. |
 | Other reported versions | Outside the validated scope. Public telemetry may remain available if the SDK loader accepts the plugin. |
+
+## Compatibility candidate: Endstone 0.11.18 / Bedrock 1.26.71.1
+
+Endstone tag `v0.11.18` (published `2026-12-16`) resolves to commit `d90d27a2add4991c5fd24c6440bf80f3bedc92e5`. Builds can optionally target this SDK via `-DENDSTONE_RUNTIME_SDK=0.11.18` while preserving `0.11.17` as the default verified production baseline. Official upstream archive metadata from `EndstoneMC/bedrock-server-data` (`v2/release/1.26.71/metadata.json`):
+
+| Bedrock 1.26.71.1 | Official archive SHA-256 |
+| --- | --- |
+| Windows x64 | `eb4e3845b3d4bb31b4bbb520fa0c102e4106e2f94df3dd9b17dc57273d2d29ed` |
+| Linux x86-64 | `dfc2a3ff333d486442b774afac16ea1ef45bdb6f52bdd894add89573fbba2bb6` |
+
+`runtime_support()` continues to report `Support::Supported` / `Support::Partial` exclusively for the verified `0.11.17` / `26.70` baseline until `1.26.71.1` completes isolated runtime validation.
 
 ## Runtime pins introduced in Phase 9
 

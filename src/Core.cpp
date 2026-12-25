@@ -2,10 +2,10 @@
 #include "optimizer/BoundedFile.hpp"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <fstream>
-#include <iomanip>
-#include <sstream>
 #include <stdexcept>
 #include <utility>
 #ifdef _WIN32
@@ -122,7 +122,8 @@ Config Config::parse(const json &root) {
 
 Config Config::load(const std::filesystem::path &file) {
     if (std::filesystem::symlink_status(file).type() == std::filesystem::file_type::not_found) {
-        std::filesystem::create_directories(file.parent_path());
+        if (const auto parent = file.parent_path(); !parent.empty())
+            std::filesystem::create_directories(parent);
         std::ofstream out(file);
         out.exceptions(std::ios::failbit | std::ios::badbit);
         out << defaults().dump(2) << '\n';
@@ -274,6 +275,13 @@ Stats summarize(std::vector<Number> values) {
 std::optional<std::uint64_t> RateLimit::allow(std::string_view code, Clock::time_point now) {
     auto it = entries_.find(code);
     if (it == entries_.end()) {
+        if (entries_.size() >= 128) {
+            for (auto iter = entries_.begin(); iter != entries_.end();) {
+                if (now >= iter->second.next) iter = entries_.erase(iter);
+                else ++iter;
+            }
+            if (entries_.size() >= 128) return std::nullopt;
+        }
         entries_.emplace(code, Entry{now + std::chrono::seconds(30)});
         return 0;
     }
@@ -286,25 +294,183 @@ std::optional<std::uint64_t> RateLimit::allow(std::string_view code, Clock::time
     return std::exchange(entry.suppressed, 0);
 }
 
+namespace {
+constexpr std::size_t kStreamFlushBytes = 64 * 1024;
+
+inline void flush_if_needed(std::ofstream &out, std::string &buf, bool force = false) {
+    if (buf.empty()) return;
+    if (force || buf.size() >= kStreamFlushBytes) {
+        out.write(buf.data(), static_cast<std::streamsize>(buf.size()));
+        buf.clear();
+    }
+}
+
+template<typename Int>
+inline void append_int(std::string &buf, Int v) {
+    char tmp[32];
+    const auto [ptr, ec] = std::to_chars(tmp, tmp + sizeof(tmp), v);
+    if (ec == std::errc{}) buf.append(tmp, static_cast<std::size_t>(ptr - tmp));
+}
+
+// Matches nlohmann::json's exact floating-point dump format (shortest round-trip, fixed form
+// for exact large integers like 512000000.0, "null" for non-finite values) with zero allocations.
+inline void append_json_double(std::string &buf, double v) {
+    if (!std::isfinite(v)) {
+        buf.append("null");
+        return;
+    }
+    char tmp[64];
+    const bool exact_fixed_int = std::trunc(v) == v && std::abs(v) < 1e15;
+    const auto [ptr, ec] = exact_fixed_int
+        ? std::to_chars(tmp, tmp + sizeof(tmp), v, std::chars_format::fixed, 1)
+        : std::to_chars(tmp, tmp + sizeof(tmp), v);
+    if (ec != std::errc{}) {
+        buf.append("null");
+        return;
+    }
+    const std::string_view sv(tmp, static_cast<std::size_t>(ptr - tmp));
+    buf.append(sv);
+    if (!exact_fixed_int && sv.find_first_of(".eE") == std::string_view::npos) buf.append(".0");
+}
+
+inline void append_json_number(std::string &buf, Number n) {
+    if (n) append_json_double(buf, *n);
+    else buf.append("null");
+}
+
+inline void append_csv_double(std::string &buf, double v) {
+    if (!std::isfinite(v)) return;
+    char tmp[64];
+    const auto [ptr, ec] = std::to_chars(tmp, tmp + sizeof(tmp), v, std::chars_format::general, 12);
+    if (ec == std::errc{}) buf.append(tmp, static_cast<std::size_t>(ptr - tmp));
+}
+
+inline void append_csv_number(std::string &buf, Number n) {
+    if (n) append_csv_double(buf, *n);
+}
+
+// Appends a sample row formatted identically to nlohmann::json::dump(2) inside a top-level
+// "samples": [ ... ] array (keys strictly sorted lexicographically, 2-space indentation).
+inline void append_sample_json(std::string &buf, const Sample &s, bool trailing_comma) {
+    buf.append("    {\n      \"average_mspt\": ");
+    append_json_number(buf, s.average_mspt);
+    buf.append(",\n      \"average_tick_usage\": ");
+    append_json_number(buf, s.average_tick_usage);
+    buf.append(",\n      \"average_tps\": ");
+    append_json_number(buf, s.average_tps);
+    buf.append(",\n      \"callback_us\": ");
+    append_json_double(buf, s.callback_us);
+    buf.append(",\n      \"cpu_pct_host\": ");
+    append_json_number(buf, s.cpu_pct_host);
+    buf.append(",\n      \"cpu_pct_one_core\": ");
+    append_json_number(buf, s.cpu_pct_one_core);
+    buf.append(",\n      \"cpu_time_s\": ");
+    append_json_number(buf, s.cpu_time_s);
+    buf.append(",\n      \"diagnostics_us\": ");
+    append_json_double(buf, s.diagnostics_us);
+    buf.append(",\n      \"mspt\": ");
+    append_json_number(buf, s.mspt);
+    buf.append(",\n      \"optimizer_uptime_s\": ");
+    append_json_double(buf, s.uptime_s);
+    buf.append(",\n      \"peak_resident_bytes\": ");
+    append_json_number(buf, s.peak_resident_bytes);
+    buf.append(",\n      \"players\": ");
+    append_int(buf, s.players);
+    buf.append(",\n      \"private_bytes\": ");
+    append_json_number(buf, s.private_bytes);
+    buf.append(",\n      \"read_transfer_bytes\": ");
+    append_json_number(buf, s.read_bytes);
+    buf.append(",\n      \"resident_bytes\": ");
+    append_json_number(buf, s.resident_bytes);
+    buf.append(",\n      \"sample_us\": ");
+    append_json_double(buf, s.sample_us);
+    buf.append(",\n      \"statistics_us\": ");
+    append_json_double(buf, s.statistics_us);
+    buf.append(",\n      \"tick_usage\": ");
+    append_json_number(buf, s.tick_usage);
+    buf.append(",\n      \"timestamp_ms\": ");
+    append_int(buf, s.timestamp_ms);
+    buf.append(",\n      \"tps\": ");
+    append_json_number(buf, s.tps);
+    buf.append(",\n      \"write_transfer_bytes\": ");
+    append_json_number(buf, s.write_bytes);
+    buf.append(trailing_comma ? "\n    },\n" : "\n    }\n");
+}
+
+// Writes the top-level JSON document with 2-space indentation and sorted keys, streaming
+// "samples" directly without materializing a json::object DOM for each row.
+void write_report_json_streamed(const std::filesystem::path &target,
+                                const json &document,
+                                const std::vector<Sample> &samples) {
+    // Validate and serialize every non-sample field before creating the temp file so
+    // invalid UTF-8 or metadata errors fail cleanly without leaving partial artifacts.
+    const auto &obj = document.get_ref<const json::object_t &>();
+    std::vector<std::pair<std::string_view, std::string>> serialized_fields;
+    serialized_fields.reserve(obj.size() + 1);
+    for (const auto &[k, v] : obj) {
+        if (k == "samples") continue;
+        serialized_fields.emplace_back(k, v.dump(2));
+    }
+    const auto samples_it = std::lower_bound(
+        serialized_fields.begin(), serialized_fields.end(), std::string_view("samples"),
+        [](const auto &pair, std::string_view key) { return pair.first < key; });
+    serialized_fields.emplace(samples_it, std::string_view("samples"), std::string{});
+
+    const auto pending = target.parent_path() / (target.filename().string() + ".tmp");
+    try {
+        std::ofstream out(pending, std::ios::binary);
+        out.exceptions(std::ios::failbit | std::ios::badbit);
+        std::string buf;
+        buf.reserve(kStreamFlushBytes + 4096);
+        buf.append("{\n");
+        for (std::size_t idx = 0; idx < serialized_fields.size(); ++idx) {
+            const auto &[key, dumped] = serialized_fields[idx];
+            const bool has_next = (idx + 1) < serialized_fields.size();
+            buf.append("  ");
+            buf.append(json(key).dump());
+            buf.append(": ");
+            if (key == "samples") {
+                if (samples.empty()) {
+                    buf.append("[]");
+                } else {
+                    buf.append("[\n");
+                    flush_if_needed(out, buf);
+                    for (std::size_t i = 0; i < samples.size(); ++i) {
+                        append_sample_json(buf, samples[i], (i + 1) < samples.size());
+                        flush_if_needed(out, buf);
+                    }
+                    buf.append("  ]");
+                }
+            } else {
+                // Re-indent nested newlines by 2 spaces to match nlohmann::json::dump(2).
+                for (char ch : dumped) {
+                    buf.push_back(ch);
+                    if (ch == '\n') buf.append("  ");
+                }
+            }
+            buf.append(has_next ? ",\n" : "\n");
+            flush_if_needed(out, buf);
+        }
+        buf.append("}\n");
+        flush_if_needed(out, buf, true);
+        out.close();
+        std::filesystem::rename(pending, target);
+    } catch (...) {
+        std::error_code ignored;
+        std::filesystem::remove(pending, ignored);
+        throw;
+    }
+}
+} // namespace
+
 std::string write_report(Report report) {
     const auto start = Clock::now();
     auto document = std::move(report.metadata);
-    auto rows = json::array();
-    rows.get_ref<json::array_t &>().reserve(report.samples.size());
     std::vector<Number> mspt, tps, overhead;
     mspt.reserve(report.samples.size());
     tps.reserve(report.samples.size());
     overhead.reserve(report.samples.size());
     for (const auto &s : report.samples) {
-        rows.push_back({{"timestamp_ms", s.timestamp_ms}, {"optimizer_uptime_s", s.uptime_s}, {"tps", scalar(s.tps)},
-            {"average_tps", scalar(s.average_tps)}, {"mspt", scalar(s.mspt)}, {"average_mspt", scalar(s.average_mspt)},
-            {"tick_usage", scalar(s.tick_usage)}, {"average_tick_usage", scalar(s.average_tick_usage)},
-            {"players", s.players}, {"cpu_time_s", scalar(s.cpu_time_s)}, {"resident_bytes", scalar(s.resident_bytes)},
-            {"cpu_pct_one_core", scalar(s.cpu_pct_one_core)}, {"cpu_pct_host", scalar(s.cpu_pct_host)},
-            {"private_bytes", scalar(s.private_bytes)}, {"peak_resident_bytes", scalar(s.peak_resident_bytes)},
-            {"read_transfer_bytes", scalar(s.read_bytes)}, {"write_transfer_bytes", scalar(s.write_bytes)},
-            {"sample_us", s.sample_us}, {"statistics_us", s.statistics_us}, {"diagnostics_us", s.diagnostics_us},
-            {"callback_us", s.callback_us}});
         mspt.push_back(s.mspt);
         tps.push_back(s.tps);
         overhead.push_back(s.callback_us);
@@ -318,60 +484,80 @@ std::string write_report(Report report) {
     document["dropped_samples"] = report.dropped;
     document["history_storage_bytes"] = report.history_bytes;
     document["report_queue_depth"] = 1;
-    document["samples"] = std::move(rows);
     document["report_prepare_ms"] = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 
-    const auto write = [&report](const char *filename, const std::string &contents) {
+    // Fail fast on invalid metadata before creating the output directory.
+    (void)document.dump();
+
+    const auto write_text = [&report](const char *filename, const std::string &contents) {
         std::ofstream out(report.directory / filename, std::ios::binary);
         out.exceptions(std::ios::failbit | std::ios::badbit);
-        out << contents;
+        out.write(contents.data(), static_cast<std::streamsize>(contents.size()));
         out.close();
     };
-    std::filesystem::create_directories(report.directory.parent_path());
+    if (const auto parent = report.directory.parent_path(); !parent.empty())
+        std::filesystem::create_directories(parent);
     if (!std::filesystem::create_directory(report.directory))
         throw std::runtime_error("Report directory already exists");
-    std::ofstream csv(report.directory / "samples.csv", std::ios::binary);
-    csv.exceptions(std::ios::failbit | std::ios::badbit);
-    csv << "timestamp_ms,optimizer_uptime_s,tps,average_tps,mspt,average_mspt,tick_usage,average_tick_usage,players,"
-           "cpu_time_s,resident_bytes,sample_us,statistics_us,diagnostics_us,callback_us\n";
-    csv << std::setprecision(12);
-    for (const auto &s : report.samples) {
-        csv << s.timestamp_ms << ',' << s.uptime_s;
-        for (auto item : {s.tps, s.average_tps, s.mspt, s.average_mspt, s.tick_usage, s.average_tick_usage}) {
-            csv << ',';
-            if (item) csv << *item;
+
+    // Buffered streaming CSV writer using std::to_chars (zero locale or per-field iostream overhead).
+    {
+        std::ofstream csv(report.directory / "samples.csv", std::ios::binary);
+        csv.exceptions(std::ios::failbit | std::ios::badbit);
+        std::string buf;
+        buf.reserve(kStreamFlushBytes + 1024);
+        buf.append("timestamp_ms,optimizer_uptime_s,tps,average_tps,mspt,average_mspt,tick_usage,average_tick_usage,players,"
+                   "cpu_time_s,resident_bytes,sample_us,statistics_us,diagnostics_us,callback_us\n");
+        for (const auto &s : report.samples) {
+            append_int(buf, s.timestamp_ms);
+            buf.push_back(',');
+            append_csv_double(buf, s.uptime_s);
+            for (auto item : {s.tps, s.average_tps, s.mspt, s.average_mspt, s.tick_usage, s.average_tick_usage}) {
+                buf.push_back(',');
+                append_csv_number(buf, item);
+            }
+            buf.push_back(',');
+            append_int(buf, s.players);
+            for (auto item : {s.cpu_time_s, s.resident_bytes}) {
+                buf.push_back(',');
+                append_csv_number(buf, item);
+            }
+            buf.push_back(',');
+            append_csv_double(buf, s.sample_us);
+            buf.push_back(',');
+            append_csv_double(buf, s.statistics_us);
+            buf.push_back(',');
+            append_csv_double(buf, s.diagnostics_us);
+            buf.push_back(',');
+            append_csv_double(buf, s.callback_us);
+            buf.push_back('\n');
+            flush_if_needed(csv, buf);
         }
-        csv << ',' << s.players;
-        for (auto item : {s.cpu_time_s, s.resident_bytes}) {
-            csv << ',';
-            if (item) csv << *item;
-        }
-        csv << ',' << s.sample_us << ',' << s.statistics_us << ',' << s.diagnostics_us << ',' << s.callback_us << '\n';
+        flush_if_needed(csv, buf, true);
+        csv.close();
     }
-    csv.close();
-    std::ostringstream markdown;
-    markdown << "# Endstone Optimizer report\n\nSampled server telemetry. Individual tick metrics are unavailable.\n\n"
-             << "- Samples: " << report.samples.size() << "\n- Dropped samples: " << report.dropped
-             << "\n- Sampled MSPT mean: " << document["sampled_mspt"]["mean"]
-             << "\n- Sampled TPS minimum: " << document["sampled_tps"]["min"]
-             << "\n- Callback mean in microseconds: " << document["callback_us"]["mean"] << '\n';
-    write("summary.md", markdown.str());
-    if (report.html) write("index.html", telemetry_html(document));
+
+    std::string markdown;
+    markdown.reserve(384);
+    markdown.append("# Endstone Optimizer report\n\nSampled server telemetry. Individual tick metrics are unavailable.\n\n- Samples: ");
+    append_int(markdown, report.samples.size());
+    markdown.append("\n- Dropped samples: ");
+    append_int(markdown, report.dropped);
+    markdown.append("\n- Sampled MSPT mean: ");
+    markdown.append(document["sampled_mspt"]["mean"].dump());
+    markdown.append("\n- Sampled TPS minimum: ");
+    markdown.append(document["sampled_tps"]["min"].dump());
+    markdown.append("\n- Callback mean in microseconds: ");
+    markdown.append(document["callback_us"]["mean"].dump());
+    markdown.push_back('\n');
+    write_text("summary.md", markdown);
+
+    if (report.html) write_text("index.html", telemetry_html(document, report.samples));
     document["report_prepare_and_first_writes_ms"] =
         std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-    // Publish the completed JSON only after serialization and the file close succeed.
-    const auto pending = report.directory / "report.json.tmp";
-    try {
-        std::ofstream out(pending, std::ios::binary);
-        out.exceptions(std::ios::failbit | std::ios::badbit);
-        out << std::setw(2) << document << '\n';
-        out.close();
-        std::filesystem::rename(pending, report.directory / "report.json");
-    } catch (...) {
-        std::error_code ignored;
-        std::filesystem::remove(pending, ignored);
-        throw;
-    }
+
+    // Publish the completed JSON only after streamed serialization and close succeed.
+    write_report_json_streamed(report.directory / "report.json", document, report.samples);
     return report.directory.filename().string();
 }
 

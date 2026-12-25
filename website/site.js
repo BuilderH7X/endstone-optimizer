@@ -90,21 +90,21 @@ async function showStableDownloads() {
     const response = await fetch("https://api.github.com/repos/BuilderH7X/endstone-optimizer/releases/latest");
     if (!response.ok) return;
     const latest = await response.json();
-    if (latest.draft || latest.prerelease || latest.tag_name !== "v1.0.0" || !Array.isArray(latest.assets)) return;
+    if (latest.draft || latest.prerelease || latest.tag_name !== "v1.1.0" || !Array.isArray(latest.assets)) return;
     const names = {
-      "#windows-download": "endstone-optimizer-v1.0.0-windows-x64.zip",
-      "#linux-download": "endstone-optimizer-v1.0.0-linux-x86-64.zip",
+      "#windows-download": "endstone-optimizer-v1.1.0-windows-x64.zip",
+      "#linux-download": "endstone-optimizer-v1.1.0-linux-x86-64.zip",
       "#checksums": "SHA256SUMS"
     };
     const links = Object.entries(names).map(([selector, name]) => {
-      const url = repo + "/releases/download/v1.0.0/" + name;
+      const url = repo + "/releases/download/v1.1.0/" + name;
       const published = latest.assets.some((asset) => asset.name === name && asset.browser_download_url === url);
       return { selector, url, published };
     });
     if (links.some((link) => !link.published)) return;
     for (const link of links) document.querySelector(link.selector).href = link.url;
-    document.querySelector("#release-notes").href = repo + "/releases/tag/v1.0.0";
-    document.querySelector("#release-status").textContent = "Available package · v1.0.0 stable";
+    document.querySelector("#release-notes").href = repo + "/releases/tag/v1.1.0";
+    document.querySelector("#release-status").textContent = "Available package · v1.1.0 stable";
   } catch {
     // Keep the published prerelease links on environments that block the GitHub API.
   }
