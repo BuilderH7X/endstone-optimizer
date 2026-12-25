@@ -169,6 +169,7 @@ nlohmann::json cpu_topology() {
 }
 nlohmann::json system_memory() {
     nlohmann::json available = nullptr, total = nullptr;
+    nlohmann::json swap_total = nullptr, swap_free = nullptr, cgroup_limit = nullptr;
 #ifdef _WIN32
     MEMORYSTATUSEX status{};
     status.dwLength = sizeof(status);
@@ -182,10 +183,87 @@ nlohmann::json system_memory() {
     std::uint64_t kb{};
     while (meminfo >> key >> kb && std::getline(meminfo, line)) {
         if (key == "MemAvailable:") available = kb * 1024;
-        if (key == "MemTotal:") total = kb * 1024;
-        if (!available.is_null() && !total.is_null()) break;
+        else if (key == "MemTotal:") total = kb * 1024;
+        else if (key == "SwapTotal:") swap_total = kb * 1024;
+        else if (key == "SwapFree:") swap_free = kb * 1024;
+    }
+    std::ifstream cg("/sys/fs/cgroup/memory.max");
+    std::string raw_limit;
+    if (cg >> raw_limit && raw_limit != "max") {
+        try {
+            cgroup_limit = std::stoull(raw_limit);
+        } catch (const std::exception &) {
+            cgroup_limit = nullptr;
+        }
     }
 #endif
-    return {{"available_bytes", available}, {"physical_bytes", total}, {"source", "operating_system"}};
+    return {{"available_bytes", available}, {"physical_bytes", total},
+            {"swap_total_bytes", swap_total}, {"swap_free_bytes", swap_free},
+            {"cgroup_memory_limit_bytes", cgroup_limit}, {"source", "operating_system"}};
+}
+
+nlohmann::json storage_info(const std::filesystem::path &path) {
+    constexpr std::uint64_t kLowSpaceBytes = 1024ULL * 1024ULL * 1024ULL; // 1 GiB
+    std::error_code ec;
+    const auto target = path.empty() ? std::filesystem::current_path(ec) : path;
+    if (ec) {
+        return {{"available", false}, {"capacity_bytes", nullptr}, {"free_bytes", nullptr},
+                {"available_bytes", nullptr}, {"low_space_warning", false},
+                {"disk_benchmark_performed", false}};
+    }
+    const auto sp = std::filesystem::space(target, ec);
+    if (ec || sp.capacity == static_cast<std::uintmax_t>(-1)) {
+        return {{"available", false}, {"capacity_bytes", nullptr}, {"free_bytes", nullptr},
+                {"available_bytes", nullptr}, {"low_space_warning", false},
+                {"disk_benchmark_performed", false}};
+    }
+    return {
+        {"available", true},
+        {"capacity_bytes", static_cast<std::uint64_t>(sp.capacity)},
+        {"free_bytes", static_cast<std::uint64_t>(sp.free)},
+        {"available_bytes", static_cast<std::uint64_t>(sp.available)},
+        {"low_space_warning", static_cast<std::uint64_t>(sp.available) < kLowSpaceBytes},
+        {"disk_benchmark_performed", false},
+    };
+}
+
+nlohmann::json hardware_profile(const std::filesystem::path &storage_path) {
+    const auto cpu = cpu_topology();
+    const auto mem = system_memory();
+    const auto store = storage_info(storage_path);
+#if defined(_WIN32)
+    constexpr const char *os_name = "Windows";
+#else
+    constexpr const char *os_name = "Linux";
+#endif
+#if defined(_M_X64) || defined(__x86_64__)
+    constexpr const char *arch = "x86-64";
+#else
+    constexpr const char *arch = "unknown";
+#endif
+    const unsigned logical = cpu["startup_affinity_logical"].is_number_unsigned()
+        ? cpu["startup_affinity_logical"].get<unsigned>()
+        : (cpu["os_online_logical"].is_number_unsigned() ? cpu["os_online_logical"].get<unsigned>() : 0U);
+    const std::uint64_t mem_bytes = mem["cgroup_memory_limit_bytes"].is_number_unsigned()
+        ? mem["cgroup_memory_limit_bytes"].get<std::uint64_t>()
+        : (mem["physical_bytes"].is_number_unsigned() ? mem["physical_bytes"].get<std::uint64_t>() : 0ULL);
+    constexpr std::uint64_t gib = 1024ULL * 1024ULL * 1024ULL;
+    const char *tier = "unknown";
+    if (logical > 0 && mem_bytes > 0) {
+        if (logical <= 2 || mem_bytes < 4ULL * gib) tier = "constrained_vm";
+        else if (logical <= 4 || mem_bytes < 8ULL * gib) tier = "small_host";
+        else if (logical <= 12 && mem_bytes < 32ULL * gib) tier = "standard_host";
+        else tier = "high_capacity_host";
+    }
+    return {
+        {"schema_version", 1},
+        {"os", os_name},
+        {"architecture", arch},
+        {"capacity_tier", tier},
+        {"cpu", cpu},
+        {"memory", mem},
+        {"storage", store},
+        {"privacy_note", "No machine serial numbers or unique host identifiers collected."},
+    };
 }
 } // namespace eo

@@ -1,6 +1,7 @@
 #include "optimizer/AddonEngine.hpp"
 #include "optimizer/Analysis.hpp"
 #include "optimizer/Advisor.hpp"
+#include "optimizer/AutotuningEngine.hpp"
 #include "optimizer/CapabilityLayer.hpp"
 #include "optimizer/Pregeneration.hpp"
 #include "optimizer/EntityAnalysis.hpp"
@@ -85,6 +86,13 @@ public:
         apply_addon_engine_config(config_);
         entity_governor_.register_policies(addon_engine_.policies());
         apply_governor_config(config_);
+        autotuning_.register_policies(addon_engine_.policies());
+        apply_autotuning_config(config_);
+        try {
+            if (std::filesystem::is_regular_file("server.properties")) {
+                (void)autotuning_.verify_pending_after_restart(read_bounded("server.properties", 1024 * 1024));
+            }
+        } catch (const std::exception &) {}
         capture_plugin_snapshots();
         try {
             configure_sampler(config_);
@@ -161,10 +169,7 @@ public:
                                                 finding.at("recommendation").get<std::string>()));
             }
         } else if (action == "tune") {
-            const auto plan = make_tuning_plan();
-            if (plan.contains("error")) send(plan.at("error").get<std::string>());
-            else if (plan.at("recommendations").empty()) send("No supported configuration proposal for the current profile and settings.");
-            else for (const auto &change : plan.at("recommendations")) send(change.dump());
+            handle_tune_command(sender, args);
         } else if (action == "compatibility") {
             send(compatibility());
             if (host_fingerprint_) {
@@ -618,7 +623,154 @@ private:
         incidents_ = IncidentDetector(config.spike_mspt, config.slow_mspt, config.consecutive_slow, config.incident_cooldown);
         apply_addon_engine_config(config);
         apply_governor_config(config);
+        apply_autotuning_config(config);
         next_addon_sample_ = 0;
+    }
+
+    void apply_autotuning_config(const Config &config) {
+        AutotuningConfig ac;
+        ac.mode = parse_autotuning_mode(config.autotuning.mode).value_or(AutotuningMode::Advisory);
+        ac.profile = parse_tuning_profile(config.autotuning.profile).value_or(TuningProfile::Conservative);
+        ac.allow_gameplay_changes = config.autotuning.allow_gameplay_changes;
+        ac.max_history = static_cast<std::size_t>(std::clamp(config.autotuning.max_history, 4, 64));
+        autotuning_.apply_config(ac, &addon_engine_.policies());
+    }
+
+    WorkloadContext current_workload_context() const {
+        WorkloadContext wc;
+        const auto samples = history_.copy();
+        wc.sample_count = samples.size();
+        if (!samples.empty()) {
+            wc.sample_period_s = std::max(0.0, samples.back().uptime_s - samples.front().uptime_s);
+            double sum_mspt = 0.0, sum_tps = 0.0;
+            std::size_t nm = 0, nt = 0;
+            for (const auto &s : samples) {
+                if (s.mspt) { sum_mspt += *s.mspt; ++nm; }
+                if (s.tps) { sum_tps += *s.tps; ++nt; }
+            }
+            if (nm) wc.mean_mspt = sum_mspt / static_cast<double>(nm);
+            if (nt) wc.mean_tps = sum_tps / static_cast<double>(nt);
+            wc.players = static_cast<double>(samples.back().players);
+        }
+        const auto gstat = entity_governor_.status_json();
+        wc.observed_entities = gstat.value("observed_entities", std::size_t{0});
+        const auto gassess = entity_governor_.assess_workload();
+        wc.entity_assessment = gassess.value("classification", std::string("insufficient_evidence"));
+        const auto asnap = addon_engine_.profiler().snapshot(elapsed_uptime_s());
+        for (const auto &sp : asnap.scheduler_pressure) wc.addon_pending_tasks += sp.sync_pending + sp.async_pending;
+        wc.addon_pressure_detected = wc.addon_pending_tasks >= 10 || !detect_hotspots(asnap).empty();
+        const auto mem = system_memory();
+        if (mem["available_bytes"].is_number_unsigned() && mem["physical_bytes"].is_number_unsigned() &&
+            mem["physical_bytes"].get<std::uint64_t>() > 0) {
+            wc.low_memory_headroom = mem["available_bytes"].get<std::uint64_t>() * 10ULL <=
+                                     mem["physical_bytes"].get<std::uint64_t>();
+        }
+        const auto st = storage_info();
+        wc.low_storage_space = st.value("low_space_warning", false);
+        return wc;
+    }
+
+    void handle_tune_command(endstone::CommandSender &sender, const std::vector<std::string> &args) {
+        auto send = [&sender](std::string_view message) { sender.sendMessage("{}", message); };
+        if (args.size() == 2 && args[1] == "recommend") {
+            const auto plan = make_tuning_plan();
+            if (plan.contains("error")) send(plan.at("error").get<std::string>());
+            else if (plan.at("recommendations").empty()) send("No supported configuration proposal for the current profile and settings.");
+            else for (const auto &change : plan.at("recommendations")) send(change.dump());
+            return;
+        }
+        if (args.size() == 1 || args[1] == "status") {
+            const auto st = autotuning_.status_json();
+            send(std::format("Autotuning mode={} | profile={} | automatic={} | pending_restart={} | rollback={}",
+                             st["mode"].get<std::string>(), st["profile"].get<std::string>(),
+                             st["automatic_mode_available"].get<bool>() ? "yes" : "unavailable",
+                             st["has_pending_restart"].get<bool>() ? "yes" : "no",
+                             st["rollback_available"].get<bool>() ? "yes" : "no"));
+            return;
+        }
+        if (args[1] == "hardware") {
+            send(hardware_profile().dump());
+            return;
+        }
+        if (args[1] == "properties") {
+            Properties cur;
+            try { cur = performance_properties(read_bounded("server.properties", 1024 * 1024)); } catch (const std::exception &) {}
+            for (const auto &p : property_registry_json(cur)) {
+                send(std::format("{} | {} | restart={} | gameplay={}",
+                                 p["id"].get<std::string>(), p["category"].get<std::string>(),
+                                 p["restart_required"].get<bool>() ? "yes" : "no",
+                                 p["gameplay_impact"].get<bool>() ? "yes" : "no"));
+            }
+            return;
+        }
+        if (args[1] == "profiles") {
+            send("Profiles: conservative (default), balanced, performance (gameplay tradeoffs), custom (validated overrides).");
+            return;
+        }
+        if (args[1] == "profile" && args.size() == 3) {
+            if (const auto prof = parse_tuning_profile(args[2])) {
+                autotuning_.set_profile(*prof, &addon_engine_.policies());
+                config_.autotuning.profile = std::string(name(*prof));
+                send(std::format("Selected profile {} (NOT applied; run /eo tune plan and /eo tune preview).", name(*prof)));
+            }
+            return;
+        }
+        if (args[1] == "mode" && args.size() == 3) {
+            if (const auto m = parse_autotuning_mode(args[2])) {
+                std::string msg;
+                const bool ok = autotuning_.set_mode(*m, msg, &addon_engine_.policies());
+                if (ok) config_.autotuning.mode = std::string(name(*m));
+                send(msg);
+            }
+            return;
+        }
+        if (args[1] == "plan") {
+            try {
+                const auto text = read_bounded("server.properties", 1024 * 1024);
+                const auto fp = host_fingerprint_.value_or(RuntimeFingerprint{"", std::nullopt, "", std::nullopt,
+                                                                              endstone_, bedrock_, api_, windows_x64, false, "", ""});
+                const auto plan = autotuning_.generate_plan(text, hardware_profile(), fp, current_workload_context());
+                send(std::format("Plan #{} [{}] workload={} | changes={} | gameplay={} | restart={}",
+                                 plan.plan_id, name(plan.profile), plan.workload_class,
+                                 plan.changes.size(), plan.has_gameplay_changes ? "yes" : "no",
+                                 plan.requires_restart ? "yes" : "no"));
+                send(plan.summary);
+                for (const auto &w : plan.warnings) send("Warning: " + w);
+            } catch (const std::exception &ex) {
+                send(std::format("Plan generation failed: {}", ex.what()));
+            }
+            return;
+        }
+        if (args[1] == "preview") {
+            if (!autotuning_.last_plan()) {
+                send("No plan generated yet. Run /eo tune plan first.");
+                return;
+            }
+            send(autotuning_.preview_plan(*autotuning_.last_plan()).dump());
+            return;
+        }
+        if (args[1] == "apply") {
+            if (!autotuning_.last_plan()) {
+                send("No plan generated yet. Run /eo tune plan first.");
+                return;
+            }
+            const bool approved = (autotuning_.mode() == AutotuningMode::Assisted);
+            const auto res = autotuning_.apply_plan(*autotuning_.last_plan(), "server.properties",
+                                                    getDataFolder() / "tuning-backups",
+                                                    approved, config_.autotuning.allow_gameplay_changes);
+            send(std::format("[{}] {}", name(res.status), res.message));
+            return;
+        }
+        if (args[1] == "rollback") {
+            const auto res = autotuning_.rollback_last("server.properties");
+            send(std::format("[{}] {}", name(res.status), res.message));
+            return;
+        }
+        if (args[1] == "history") {
+            const auto h = autotuning_.history_json();
+            send(std::format("Tuning history entries: {} | rollback available: {}",
+                             h.size(), autotuning_.status_json()["rollback_available"].get<bool>() ? "yes" : "no"));
+        }
     }
 
     void apply_governor_config(const Config &config) {
@@ -975,7 +1127,8 @@ private:
                  {"analysis_schema_version", 2}, {"incidents", incidents_.records()},
                  {"optimization", optimization_report()}, {"entity_observations", entity_history_},
                  {"addon_intelligence", addon_engine_.summary_json(elapsed_uptime_s(), api_)},
-                 {"workload_intelligence", entity_governor_.export_json()}};
+                 {"workload_intelligence", entity_governor_.export_json()},
+                 {"autotuning", autotuning_.export_json()}};
             if (std::string_view(kind) == "advisor") {
                 metadata["advisor"] = advice(samples);
                 metadata["tuning"] = make_tuning_plan();
@@ -1039,6 +1192,7 @@ private:
     std::optional<RuntimeFingerprint> host_fingerprint_;
     AddonEngine addon_engine_;
     EntityGovernor entity_governor_;
+    AutotuningEngine autotuning_;
     double next_addon_sample_{};
 };
 } // namespace

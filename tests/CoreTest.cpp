@@ -1,6 +1,7 @@
 #include "optimizer/AddonEngine.hpp"
 #include "optimizer/Analysis.hpp"
 #include "optimizer/Advisor.hpp"
+#include "optimizer/AutotuningEngine.hpp"
 #include "optimizer/WorkloadGovernor.hpp"
 #include "optimizer/CapabilityLayer.hpp"
 #include "optimizer/ChunkPlan.hpp"
@@ -743,6 +744,97 @@ int main() try {
         (void)gov.observe(calm, calm.size(), s, 0, 10.0, &shared_pol);
         check(gov.status_json()["dropped_observations"].get<std::uint64_t>() == 1,
               "Disabled governor skips ingestion and counts dropped observation");
+    }
+
+    // Stage 4: Hardware profile, property registry, autotuning profiles, atomic apply, race check & rollback
+    {
+        const auto hw = hardware_profile(temp);
+        check(hw["schema_version"] == 1 && hw["storage"]["disk_benchmark_performed"] == false &&
+              hw["storage"]["available"] == true && hw.contains("capacity_tier"),
+              "Hardware profile includes read-only storage and privacy-safe capacity tier");
+
+        const auto reg = tuning_property_registry();
+        check(reg.size() >= 7 &&
+              find_tuning_property("max-threads")->category == PropertyCategory::RestartRequired &&
+              find_tuning_property("tick-distance")->gameplay_impact &&
+              find_tuning_property("engine-internal-tick-threads")->category == PropertyCategory::Unsupported,
+              "Tuning property registry classifies supported, gameplay-impacting, and unsupported settings");
+
+        auto at_doc = Config::defaults();
+        at_doc["autotuning"]["mode"] = "assisted";
+        at_doc["autotuning"]["profile"] = "balanced";
+        const auto at_cfg = Config::parse(at_doc);
+        check(at_cfg.autotuning.mode == "assisted" && at_cfg.autotuning.profile == "balanced" &&
+              !at_cfg.autotuning.allow_gameplay_changes, "Stage 4 autotuning config parsing");
+        at_doc["autotuning"]["mode"] = "automatic";
+        rejects([&] { (void)Config::parse(at_doc); });
+        check(valid_command({"tune"}) && valid_command({"tune", "hardware"}) &&
+              valid_command({"tune", "properties"}) && valid_command({"tune", "plan"}) &&
+              valid_command({"tune", "preview"}) && valid_command({"tune", "apply"}) &&
+              valid_command({"tune", "rollback"}) && valid_command({"tune", "history"}) &&
+              valid_command({"tune", "profile", "balanced"}) && valid_command({"tune", "mode", "assisted"}) &&
+              valid_command({"tune", "recommend"}),
+              "Stage 4 /eo tune command validation");
+
+        OptimizationPolicyEngine shared_pol;
+        AutotuningEngine tuner;
+        tuner.register_policies(shared_pol);
+        std::string mode_msg;
+        check(!tuner.set_mode(AutotuningMode::Automatic, mode_msg, &shared_pol),
+              "Automatic mode honestly fails closed when no live-apply knobs exist");
+
+        const auto props_file = temp / "server.properties";
+        const auto backup_dir = temp / "tuning-backups";
+        const std::string original = "# header comment\r\nmax-threads=2\r\ntick-distance=8\r\nview-distance=20\r\ncustom-key=keep-me\n";
+        std::ofstream(props_file, std::ios::binary) << original;
+
+        RuntimeFingerprint fp;
+        fp.endstone_version = "0.11.17"; fp.bedrock_version = "1.26.70.3"; fp.api_version = "0.11";
+        WorkloadContext wc;
+        wc.sample_count = 10; wc.mean_mspt = 30.0; wc.mean_tps = 20.0; wc.addon_pressure_detected = true;
+
+        // Balanced profile proposes max-threads=0 (no gameplay impact) and warns about add-on pressure
+        tuner.set_profile(TuningProfile::Balanced, &shared_pol);
+        const auto balanced_plan = tuner.generate_plan(original, hw, fp, wc);
+        check(!balanced_plan.has_gameplay_changes && !balanced_plan.warnings.empty(),
+              "Balanced plan avoids gameplay changes and surfaces add-on warning");
+
+        // Performance profile includes gameplay-affecting changes -> blocked without allow_gameplay_changes
+        tuner.set_profile(TuningProfile::PerformanceOriented, &shared_pol);
+        const auto perf_plan = tuner.generate_plan(original, hw, fp, wc);
+        check(perf_plan.has_gameplay_changes && perf_plan.requires_restart,
+              "Performance profile flags gameplay impact and restart requirement");
+        check(tuner.apply_plan(perf_plan, props_file, backup_dir, false, true).status == ApplyStatus::RejectedNotApproved,
+              "Apply rejects unapproved plan");
+        check(tuner.apply_plan(perf_plan, props_file, backup_dir, true, false).status == ApplyStatus::RejectedGameplayGate,
+              "Apply blocks gameplay-affecting plan without explicit gameplay opt-in");
+
+        // Apply approved balanced plan atomically with backup & verify comment/unknown-key preservation
+        const auto apply_res = tuner.apply_plan(balanced_plan, props_file, backup_dir, true, false);
+        check(apply_res.status == ApplyStatus::AppliedPendingRestart &&
+              std::filesystem::exists(apply_res.backup_path),
+              "Approved balanced plan applies atomically with backup and marks pending_restart");
+        const auto after_text = read_bounded(props_file, 1024 * 1024);
+        check(after_text.find("# header comment") != std::string::npos &&
+              after_text.find("custom-key=keep-me") != std::string::npos &&
+              after_text.find("max-threads=0") != std::string::npos,
+              "Atomic apply preserves comments and unknown keys");
+
+        // Verify pending restart detection
+        const auto verified = tuner.verify_pending_after_restart(after_text);
+        check(verified.size() == 1 && verified[0]["state"] == "verified_active",
+              "Restart verifier transitions pending change to verified_active");
+
+        // Rollback succeeds when unmodified, refuses to overwrite external edits
+        const auto rb_res = tuner.rollback_last(props_file);
+        check(rb_res.status == ApplyStatus::Reverted && read_bounded(props_file, 1024 * 1024) == original,
+              "Rollback restores exact original server.properties bytes");
+
+        // Concurrent modification detection before apply
+        const auto stale_plan = tuner.generate_plan(original, hw, fp, wc);
+        std::ofstream(props_file, std::ios::binary) << (original + "extra=1\n");
+        check(tuner.apply_plan(stale_plan, props_file, backup_dir, true, true).status == ApplyStatus::RejectedConcurrentModification,
+              "Apply rejects stale plan when file changed externally");
     }
 
     return 0;

@@ -74,7 +74,9 @@ json Config::defaults() {
                              {"region_density_threshold", 64}, {"region_size_chunks", 4},
                              {"max_tracked_regions", 256}, {"max_history", 60},
                              {"spatial_interval_seconds", 30}, {"collection_budget_us", 2500.0},
-                             {"recovery_seconds", 30}}}};
+                             {"recovery_seconds", 30}}},
+        {"autotuning", {{"mode", "advisory"}, {"profile", "conservative"},
+                        {"allow_gameplay_changes", false}, {"max_history", 32}}}};
 }
 
 Config Config::parse(const json &root) {
@@ -181,6 +183,20 @@ Config Config::parse(const json &root) {
             range(c.entity_governor.collection_budget_us, 100, 20000, "entity_governor.collection_budget_us");
             range(c.entity_governor.recovery_seconds, 5, 600, "entity_governor.recovery_seconds");
         }
+        if (root.contains("autotuning")) {
+            const auto &at = section(root, "autotuning");
+            c.autotuning.mode = value(at, "mode", c.autotuning.mode);
+            if (c.autotuning.mode != "disabled" && c.autotuning.mode != "monitoring" &&
+                c.autotuning.mode != "advisory" && c.autotuning.mode != "assisted")
+                throw std::runtime_error("autotuning.mode must be disabled, monitoring, advisory or assisted");
+            c.autotuning.profile = value(at, "profile", c.autotuning.profile);
+            if (c.autotuning.profile != "conservative" && c.autotuning.profile != "balanced" &&
+                c.autotuning.profile != "performance" && c.autotuning.profile != "custom")
+                throw std::runtime_error("autotuning.profile must be conservative, balanced, performance or custom");
+            c.autotuning.allow_gameplay_changes = value(at, "allow_gameplay_changes", c.autotuning.allow_gameplay_changes);
+            c.autotuning.max_history = value(at, "max_history", c.autotuning.max_history);
+            range(c.autotuning.max_history, 4, 64, "autotuning.max_history");
+        }
     }
     range(c.interval, 1, 1200, "sample_interval_ticks");
     range(c.capacity, 16, 36000, "history_capacity");
@@ -271,7 +287,12 @@ bool valid_command(const std::vector<std::string> &args) {
                  args[2] == "off" || args[2] == "status")) ||
                (args[0] == "addons" && args[1] == "policy" && !args[2].empty() && args[2].size() <= 64) ||
                (args[0] == "governor" && args[1] == "mode" &&
-                (args[2] == "disabled" || args[2] == "monitoring" || args[2] == "advisory" || args[2] == "adaptive"));
+                (args[2] == "disabled" || args[2] == "monitoring" || args[2] == "advisory" || args[2] == "adaptive")) ||
+               (args[0] == "tune" && args[1] == "profile" &&
+                (args[2] == "conservative" || args[2] == "balanced" || args[2] == "performance" || args[2] == "custom")) ||
+               (args[0] == "tune" && args[1] == "mode" &&
+                (args[2] == "disabled" || args[2] == "monitoring" || args[2] == "advisory" ||
+                 args[2] == "assisted" || args[2] == "automatic"));
     if (args.size() == 2) {
         if (args[0] == "governor")
             return args[1] == "status" || args[1] == "policies" || args[1] == "incidents" || args[1] == "assess";
@@ -281,7 +302,11 @@ bool valid_command(const std::vector<std::string> &args) {
         if (args[0] == "advisor") return args[1] == "analyze" || args[1] == "export" || args[1] == "status";
         if (args[0] == "pregenerate") return args[1] == "status" || args[1] == "pause" ||
                                                args[1] == "resume" || args[1] == "cancel";
-        if (args[0] == "tune") return args[1] == "recommend";
+        if (args[0] == "tune")
+            return args[1] == "recommend" || args[1] == "status" || args[1] == "hardware" ||
+                   args[1] == "properties" || args[1] == "profiles" || args[1] == "plan" ||
+                   args[1] == "preview" || args[1] == "apply" || args[1] == "rollback" ||
+                   args[1] == "history";
         if (args[0] == "benchmark") return args[1] == "start" || args[1] == "stop" || args[1] == "status";
         if (args[0] == "debug") return args[1] == "on" || args[1] == "off";
         if (args[0] == "ticks") return args[1] == "histogram";
@@ -300,7 +325,7 @@ bool valid_command(const std::vector<std::string> &args) {
         return false;
     }
     if (args.size() != 1) return false;
-    for (const auto action : {"help", "status", "version", "tps", "stats", "modules", "compatibility", "report", "reload", "ticks", "spikes", "memory", "addons", "threads", "hotspots", "hardware", "governor"})
+    for (const auto action : {"help", "status", "version", "tps", "stats", "modules", "compatibility", "report", "reload", "ticks", "spikes", "memory", "addons", "threads", "hotspots", "hardware", "governor", "tune"})
         if (args[0] == action) return true;
     return false;
 }

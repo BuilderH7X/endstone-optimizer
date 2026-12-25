@@ -72,6 +72,14 @@ struct Config {
         int recovery_seconds = 30;
     } entity_governor;
 
+    // Optional Stage 4 BDS performance autotuning configuration (schema v3 additive).
+    struct AutotuneConfig {
+        std::string mode = "advisory";
+        std::string profile = "conservative";
+        bool allow_gameplay_changes = false;
+        int max_history = 32;
+    } autotuning;
+
     static Config parse(const nlohmann::json &document);
     static Config load(const std::filesystem::path &file);
     static nlohmann::json defaults();
