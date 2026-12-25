@@ -953,19 +953,23 @@ int main() try {
 
         // Repeated init/shutdown race sanity + multi-producer concurrency
         for (int round = 0; round < 3; ++round) {
-            pool.start(2, 64, true);
+            pool.start(2, 128, true);
             std::atomic<int> prod_sum{0};
+            std::atomic<int> queued{0};
             std::vector<std::thread> producers;
             for (int t = 0; t < 4; ++t) {
                 producers.emplace_back([&] {
                     for (int k = 0; k < 25; ++k) {
-                        (void)pool.submit([&] { prod_sum.fetch_add(1); });
+                        if (pool.submit([&] { prod_sum.fetch_add(1); }) == SubmitStatus::Queued) {
+                            queued.fetch_add(1);
+                        }
                     }
                 });
             }
             for (auto &th : producers) th.join();
             pool.shutdown(false);
-            check(prod_sum.load() == 100, "Multi-producer WorkerPool executes every queued task without races");
+            check(queued.load() == 100 && prod_sum.load() == 100,
+                  "Multi-producer WorkerPool executes every queued task without races");
         }
 
         // Exact sequential-vs-parallel parity: parallel_hash_files
