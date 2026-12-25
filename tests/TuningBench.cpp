@@ -51,7 +51,8 @@ int main() {
 
     eo::AutotuningEngine engine;
     engine.set_profile(eo::TuningProfile::Balanced);
-    const auto cached_hw = eo::hardware_profile(temp);
+    auto cached_hw = eo::hardware_profile(temp);
+    cached_hw["cpu"]["startup_affinity_logical"] = 12;
 
     for (int t = 0; t < kTrials; ++t) {
         const auto t0 = Clock::now();

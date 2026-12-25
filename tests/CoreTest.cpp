@@ -793,15 +793,18 @@ int main() try {
         WorkloadContext wc;
         wc.sample_count = 10; wc.mean_mspt = 30.0; wc.mean_tps = 20.0; wc.addon_pressure_detected = true;
 
-        // Balanced profile proposes max-threads=0 (no gameplay impact) and warns about add-on pressure
+        // Balanced profile proposes max-threads=0 on a 12-logical-CPU host (no gameplay impact) and warns about add-on pressure
+        nlohmann::json bench_hw = hw;
+        bench_hw["cpu"]["startup_affinity_logical"] = 12;
         tuner.set_profile(TuningProfile::Balanced, &shared_pol);
-        const auto balanced_plan = tuner.generate_plan(original, hw, fp, wc);
-        check(!balanced_plan.has_gameplay_changes && !balanced_plan.warnings.empty(),
+        const auto balanced_plan = tuner.generate_plan(original, bench_hw, fp, wc);
+        check(!balanced_plan.has_gameplay_changes && !balanced_plan.warnings.empty() &&
+              balanced_plan.changes.size() == 1,
               "Balanced plan avoids gameplay changes and surfaces add-on warning");
 
         // Performance profile includes gameplay-affecting changes -> blocked without allow_gameplay_changes
         tuner.set_profile(TuningProfile::PerformanceOriented, &shared_pol);
-        const auto perf_plan = tuner.generate_plan(original, hw, fp, wc);
+        const auto perf_plan = tuner.generate_plan(original, bench_hw, fp, wc);
         check(perf_plan.has_gameplay_changes && perf_plan.requires_restart,
               "Performance profile flags gameplay impact and restart requirement");
         check(tuner.apply_plan(perf_plan, props_file, backup_dir, false, true).status == ApplyStatus::RejectedNotApproved,
