@@ -1,5 +1,7 @@
 #include "optimizer/Analysis.hpp"
 #include "optimizer/Advisor.hpp"
+#include "optimizer/CapabilityLayer.hpp"
+#include "optimizer/ChunkPlan.hpp"
 #include "optimizer/EntityAnalysis.hpp"
 #include "optimizer/Topology.hpp"
 
@@ -293,6 +295,151 @@ int main() try {
     check(valid_command({}) && valid_command({"benchmark", "start"}) && !valid_command({"benchmark"}) &&
           !valid_command({"debug", "maybe"}) && !valid_command({"status", "extra"}), "Command arguments");
     check(allowed(false, false) && !allowed(true, false) && allowed(true, true), "Operator permissions");
+
+    // Stage 1: Pure C++20 FIPS 180-4 SHA-256 vectors and file hashing
+    check(sha256_hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "SHA-256 empty string vector");
+    check(sha256_hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+          "SHA-256 abc vector");
+    {
+        const auto digest_file = temp / "sha-sample.bin";
+        std::ofstream(digest_file, std::ios::binary) << "abc";
+        check(sha256_file_hex(digest_file) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+              "SHA-256 file helper matches vector");
+        check(!sha256_file_hex(temp / "does-not-exist.bin"), "SHA-256 missing file returns nullopt");
+    }
+
+    // Stage 1: CapabilityLayer fingerprint verification & honest capability matrix
+    {
+        RuntimeFingerprint raw;
+        raw.executable_basename = "bedrock_server.exe";
+        raw.executable_sha256 = "b291c6ad67f821e3fedef46a0b6f11a18c9168de7b4f321c7db8d69ad3680cd0";
+        raw.runtime_module_basename = "endstone_runtime.dll";
+        raw.runtime_module_sha256 = "1111111111111111111111111111111111111111111111111111111111111111";
+
+        const auto pinned_win18 = verify_runtime_fingerprint(raw, "0.11.18", "1.26.71.1", "0.11", true);
+        check(pinned_win18.pinned_match, "0.11.18 Win64 pinned BDS SHA-256 matches");
+        check(!verify_runtime_fingerprint(raw, "0.11.18", "1.26.71.1", "0.11", false).pinned_match,
+              "Win64 digest rejected on Linux");
+        check(!verify_runtime_fingerprint(raw, "0.11.17", "1.26.70.3", "0.11", true).pinned_match,
+              "0.11.18 digest rejected for 0.11.17");
+
+        RuntimeFingerprint raw17 = raw;
+        raw17.executable_sha256 = "d3a63550e2a8c414941cfed0db71460ecf02b5abb62ce63d65eb9a44b6f684dd";
+        check(verify_runtime_fingerprint(raw17, "0.11.17", "1.26.70.3", "0.11", true).pinned_match,
+              "0.11.17 Win64 pinned BDS SHA-256 matches");
+
+        RuntimeFingerprint raw17_linux = raw;
+        raw17_linux.executable_sha256 = "99974bcda94f033a3b715e159a2b6b55da684a9fbe2eb9dfec1d4506f5ed46d7";
+        check(verify_runtime_fingerprint(raw17_linux, "0.11.17", "1.26.70.3", "0.11", false).pinned_match,
+              "0.11.17 Linux pinned BDS SHA-256 matches");
+
+        RuntimeFingerprint raw18_linux = raw;
+        raw18_linux.executable_sha256 = "e8acca93e468e523677c2958c9c93c1aab8e26e85c38a7cced9aa1c85514c765";
+        check(verify_runtime_fingerprint(raw18_linux, "0.11.18", "1.26.71.1", "0.11", false).pinned_match,
+              "0.11.18 Linux pinned BDS SHA-256 matches");
+
+        const auto unverified = verify_runtime_fingerprint({}, "0.11.18", "1.26.71.1", "0.11", true);
+        check(!unverified.pinned_match, "Empty fingerprint fails closed");
+
+        const auto caps = evaluate_capabilities(pinned_win18, 0);
+        const auto cap_json = capability_layer_json(pinned_win18, caps, 0);
+        check(cap_json["extension_abi_version"] == kExtensionAbiVersion && cap_json["capabilities"].is_array(),
+              "Capability layer JSON schema");
+        bool saw_engine_unavailable = false;
+        bool saw_planner_supported = false;
+        for (const auto &c : caps) {
+            if (c.id == "engine_acceleration_hooks") {
+                saw_engine_unavailable = (c.state == CapabilityState::Unavailable && !c.enabled && !c.supported && !c.tested);
+            }
+            if (c.id == "offline_chunk_planner") {
+                saw_planner_supported = (c.state == CapabilityState::Supported && c.enabled && c.supported && c.tested);
+            }
+        }
+        check(saw_engine_unavailable && saw_planner_supported, "Honest capability matrix states");
+
+        // ExtensionRegistry fail-closed tests
+        static bool init_should_succeed = true;
+        static int init_calls = 0;
+        static int shutdown_calls = 0;
+        init_should_succeed = true;
+        init_calls = 0;
+        shutdown_calls = 0;
+
+        EngineExtensionInterface ext;
+        ext.id = "test-ext";
+        ext.version = "0.0.1";
+        ext.required_endstone = "0.11.18";
+        ext.required_bds_sha256 = "b291c6ad67f821e3fedef46a0b6f11a18c9168de7b4f321c7db8d69ad3680cd0";
+        ext.required_runtime_sha256 = "1111111111111111111111111111111111111111111111111111111111111111";
+        ext.capabilities_mask = static_cast<std::uint64_t>(ExtensionCapabilityBit::StartupInstrumentation);
+        ext.init = [](const RuntimeFingerprint &) { ++init_calls; return init_should_succeed; };
+        ext.shutdown = [] { ++shutdown_calls; };
+        ext.status_json = [] { return std::string("{\"ok\":true}"); };
+
+        ExtensionRegistry registry;
+        check(registry.try_register(nullptr, pinned_win18, true) == ExtensionRejectReason::NullDescriptor,
+              "Reject null extension");
+        EngineExtensionInterface bad_abi = ext;
+        bad_abi.abi_version = kExtensionAbiVersion + 1;
+        check(registry.try_register(&bad_abi, pinned_win18, true) == ExtensionRejectReason::AbiMismatch,
+              "Reject ABI mismatch");
+        check(registry.try_register(&ext, pinned_win18, false) == ExtensionRejectReason::OptInRequired,
+              "Reject missing opt-in");
+        check(registry.try_register(&ext, unverified, true) == ExtensionRejectReason::UnverifiedHostBinary,
+              "Reject unverified host");
+        EngineExtensionInterface bad_endstone = ext;
+        bad_endstone.required_endstone = "0.11.17";
+        check(registry.try_register(&bad_endstone, pinned_win18, true) == ExtensionRejectReason::EndstoneVersionMismatch,
+              "Reject Endstone version mismatch");
+        EngineExtensionInterface bad_digest = ext;
+        bad_digest.required_bds_sha256 = "0000000000000000000000000000000000000000000000000000000000000000";
+        check(registry.try_register(&bad_digest, pinned_win18, true) == ExtensionRejectReason::BdsDigestMismatch,
+              "Reject BDS digest mismatch");
+        EngineExtensionInterface bad_rt = ext;
+        bad_rt.required_runtime_sha256 = "2222222222222222222222222222222222222222222222222222222222222222";
+        check(registry.try_register(&bad_rt, pinned_win18, true) == ExtensionRejectReason::RuntimeModuleMismatch,
+              "Reject runtime module digest mismatch");
+        init_should_succeed = false;
+        check(registry.try_register(&ext, pinned_win18, true) == ExtensionRejectReason::InitFailed,
+              "Reject failed init");
+        check(!registry.has_active() && registry.active_capabilities() == 0, "Failed init stays inactive");
+        init_should_succeed = true;
+        check(registry.try_register(&ext, pinned_win18, true) == ExtensionRejectReason::None,
+              "Accept valid opted-in extension on pinned host");
+        check(registry.has_active() && registry.active_capabilities() == ext.capabilities_mask,
+              "Active extension exposes declared mask");
+        check(registry.try_register(&ext, pinned_win18, true) == ExtensionRejectReason::AlreadyRegistered,
+              "Reject duplicate extension registration");
+        check(registry.status()["active"] == true && registry.status()["extension_id"] == "test-ext",
+              "Extension status JSON reports active extension");
+        registry.shutdown_all();
+        check(!registry.has_active() && shutdown_calls == 1 && init_calls == 2,
+              "Extension shutdown cleans up once");
+    }
+
+    // Stage 1: Deterministic offline ChunkPlan tests
+    {
+        const auto exact_circle = chunk_plan(-1, 0, "exact", 5, "circle");
+        check(exact_circle["center_chunk"][0] == -1 && exact_circle["center_chunk"][1] == 0,
+              "Negative block floor division maps -1 to chunk -1");
+        check(exact_circle["requested_count"] == 5 && exact_circle["coordinates"].size() == 5,
+              "Exact count returns exactly 5 chunks");
+        check(exact_circle["coordinates"][0][0] == -1 && exact_circle["coordinates"][0][1] == 0,
+              "Exact plan begins at center chunk");
+
+        const auto radius_square = chunk_plan(16, 32, "radius", 1, "square");
+        check(radius_square["center_chunk"][0] == 1 && radius_square["center_chunk"][1] == 2,
+              "Positive block divides cleanly");
+        check(radius_square["requested_count"] == 9, "Radius 1 square yields 9 chunks");
+
+        rejects([&] { (void)chunk_plan(0, 0, "exact", 0, "circle"); });
+        rejects([&] { (void)chunk_plan(0, 0, "radius", 65, "square"); });
+        rejects([&] { (void)chunk_plan(0, 0, "invalid", 1, "circle"); });
+        rejects([&] { (void)chunk_plan(0, 0, "exact", 1, "triangle"); });
+        rejects([&] { (void)chunk_plan(16000000, 0, "radius", 1, "square"); });
+    }
+
     return 0;
 } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

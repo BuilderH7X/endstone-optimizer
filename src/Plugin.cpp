@@ -1,5 +1,6 @@
 #include "optimizer/Analysis.hpp"
 #include "optimizer/Advisor.hpp"
+#include "optimizer/CapabilityLayer.hpp"
 #include "optimizer/Pregeneration.hpp"
 #include "optimizer/EntityAnalysis.hpp"
 #include "optimizer/Topology.hpp"
@@ -67,6 +68,11 @@ public:
             getLogger().warning("[COMPATIBILITY-002] Runtime outside the verified telemetry baseline");
         getLogger().info("[HOOKS-001] Experimental native hooks disabled");
         try {
+            pending_fingerprint_ = std::async(std::launch::async, [] { return host_executable_fingerprint(); });
+        } catch (const std::exception &) {
+            getLogger().warning("[RUNTIME-003] Asynchronous host fingerprint check unavailable");
+        }
+        try {
             configure_sampler(config_);
             getLogger().info("[TELEMETRY-001] Sampled telemetry {}", task_ ? "active" : "disabled");
         } catch (const std::exception &) {
@@ -88,6 +94,7 @@ public:
         if (reload_task_) reload_task_->cancel();
         reload_task_.reset();
         if (pending_config_.valid()) pending_config_.wait();
+        poll_fingerprint(true);
         if (benchmark_.stop()) getLogger().info("[BENCHMARK-004] Active recording canceled during shutdown");
         finish_report(true);
         getLogger().info("[CORE-002] Endstone Optimizer stopped");
@@ -110,6 +117,7 @@ public:
             return true;
         }
         finish_report(false);
+        poll_fingerprint(false);
         if (action == "help") {
             send("/eo help | status | version | tps | stats | modules | compatibility | ticks [histogram] | memory");
             if (sender.hasPermission(admin_permission))
@@ -143,7 +151,16 @@ public:
             else for (const auto &change : plan.at("recommendations")) send(change.dump());
         } else if (action == "compatibility") {
             send(compatibility());
-            send("Exact binary identity unavailable through the SDK. Native hook eligibility disabled.");
+            if (host_fingerprint_) {
+                const auto digest = host_fingerprint_->executable_sha256
+                    ? host_fingerprint_->executable_sha256->substr(0, 12) + "..."
+                    : std::string("unavailable");
+                send(std::format("Host fingerprint: {} ({}) | pinned match {} | Native hook eligibility disabled.",
+                                 host_fingerprint_->executable_basename, digest,
+                                 host_fingerprint_->pinned_match ? "yes" : "no"));
+            } else {
+                send("Host binary fingerprint pending (asynchronous startup check). Native hook eligibility disabled.");
+            }
         } else if (action == "version") {
             send("Endstone Optimizer v" OPTIMIZER_VERSION);
             send(compatibility());
@@ -351,6 +368,18 @@ private:
                               {"engine_worker_budget", nullptr}};
         result["evidence"] = {{"schema_version", 1}, {"measurement_category", "sampled_runtime_monitoring"},
                               {"runtime_build_id", nullptr}, {"stock_engine_workers_observed", nullptr}};
+        if (host_fingerprint_) {
+            result["capability_layer"] = capability_layer_json(
+                *host_fingerprint_, evaluate_capabilities(*host_fingerprint_, 0), 0);
+        } else {
+            RuntimeFingerprint pending;
+            pending.endstone_version = endstone_;
+            pending.bedrock_version = bedrock_;
+            pending.api_version = api_;
+            pending.windows_x64 = windows_x64;
+            pending.verification_note = "Asynchronous host fingerprint check pending.";
+            result["capability_layer"] = capability_layer_json(pending, evaluate_capabilities(pending, 0), 0);
+        }
         result["entity_snapshots_overwritten"] = entity_history_dropped_;
         return result;
     }
@@ -593,6 +622,7 @@ private:
                 getLogger().info("[TELEMETRY-009] Collected {} samples ({} messages suppressed)", history_.size(), *suppressed);
         }
         finish_report(false);
+        poll_fingerprint(false);
         saved.diagnostics_us = elapsed_us(diagnostics);
         saved.callback_us = elapsed_us(begin);
         benchmark_.append(saved);
@@ -635,6 +665,21 @@ private:
         return "Report queued: " + id;
     }
 
+    void poll_fingerprint(bool wait) {
+        if (!pending_fingerprint_.valid()) return;
+        if (!wait && pending_fingerprint_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        try {
+            host_fingerprint_ = verify_runtime_fingerprint(
+                pending_fingerprint_.get(), endstone_, bedrock_, api_, windows_x64);
+            if (!wait) {
+                getLogger().info("[RUNTIME-003] Host fingerprint ready (pinned match: {})",
+                                 host_fingerprint_->pinned_match ? "yes" : "no");
+            }
+        } catch (const std::exception &) {
+            getLogger().warning("[RUNTIME-003] Host fingerprint check failed; native extensions remain closed");
+        }
+    }
+
     void finish_report(bool wait) {
         try {
             if (auto id = wait ? worker_.drain() : worker_.poll())
@@ -666,6 +711,8 @@ private:
     ReportWorker worker_;
     std::shared_ptr<endstone::Task> task_, reload_task_;
     std::future<Config> pending_config_;
+    std::future<RuntimeFingerprint> pending_fingerprint_;
+    std::optional<RuntimeFingerprint> host_fingerprint_;
 };
 } // namespace
 

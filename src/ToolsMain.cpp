@@ -1,6 +1,8 @@
+#include "optimizer/ChunkPlan.hpp"
 #include "optimizer/PackTools.hpp"
 #include "optimizer/Topology.hpp"
 
+#include <charconv>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -9,6 +11,16 @@ namespace {
 using nlohmann::json;
 namespace fs = std::filesystem;
 constexpr auto mib = 1024 * 1024;
+
+template <class Number>
+Number parse_integer_arg(const fs::path &argument) {
+    const auto text = argument.string();
+    Number number{};
+    const auto result = std::from_chars(text.data(), text.data() + text.size(), number);
+    if (result.ec != std::errc{} || result.ptr != text.data() + text.size())
+        throw std::runtime_error("Expected a signed decimal integer");
+    return number;
+}
 
 json compare_reports(const fs::path &first, const fs::path &second) {
     const auto before = json::parse(eo::read_bounded(first, 64 * mib));
@@ -86,6 +98,16 @@ int run(const std::vector<fs::path> &args) {
         std::cout << compare_reports(args[2], args[3]).dump(2) << '\n';
         return 0;
     }
+    if (args.size() >= 3 && args[1] == "inspect-dependencies") {
+        const std::vector<fs::path> selected(args.begin() + 2, args.end());
+        std::cout << eo::inspect_pack_dependencies(selected).dump(2) << '\n';
+        return 0;
+    }
+    if (args.size() == 7 && args[1] == "plan-chunks") {
+        std::cout << eo::chunk_plan(parse_integer_arg<std::int64_t>(args[2]), parse_integer_arg<std::int64_t>(args[3]),
+                                     args[4].string(), parse_integer_arg<int>(args[5]), args[6].string()).dump(2) << '\n';
+        return 0;
+    }
 #ifdef _WIN32
     if (args.size() == 5 && args[1] == "optimize-packs") {
         const auto report = eo::optimize_packs(args[2], args[3], args[4]);
@@ -98,6 +120,8 @@ int run(const std::vector<fs::path> &args) {
     }
 #endif
     std::cerr << "Usage: optimizer-tools inspect PACK_DIR [PROFILE_REPORT] | tune safe|balanced|extreme SERVER_PROPERTIES\n"
+                 "       optimizer-tools inspect-dependencies PACK_DIR [PACK_DIR ...]\n"
+                 "       optimizer-tools plan-chunks BLOCK_X BLOCK_Z exact|radius COUNT|RADIUS circle|square\n"
                  "       optimizer-tools review SERVER_PROPERTIES PLAN_JSON NEW_OUTPUT_DIR\n"
                  "       optimizer-tools compare BASELINE_REPORT CURRENT_REPORT\n";
 #ifdef _WIN32
