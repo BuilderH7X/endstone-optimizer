@@ -219,6 +219,15 @@ int main() try {
     check(runtime_support("0.11.17", "1.26.70", "0.11", false) == Support::Partial, "Linux candidate");
     check(runtime_support("0.11.17", "26.700", "0.11", true) == Support::Unsupported, "Exact comparison");
     check(runtime_support("", "26.65", "0.11", true) == Support::Unknown, "Missing version");
+    check(runtime_support("0.11.18", "26.71", "0.11", true) == Support::Supported, "Windows 0.11.18 baseline");
+    check(runtime_support("0.11.18", "1.26.71.1", "0.11", false) == Support::Partial, "Linux 0.11.18 candidate");
+    check(runtime_support("0.11.18", "26.72", "0.11", true) == Support::Unsupported, "Unverified 0.11.18 BDS rejected");
+    {
+        RuntimeFingerprint fp_0118;
+        fp_0118.executable_sha256 = "b291c6ad67f821e3fedef46a0b6f11a18c9168de7b4f321c7db8d69ad3680cd0";
+        const auto verified = verify_runtime_fingerprint(fp_0118, "0.11.18", "26.71", "0.11", true);
+        check(verified.pinned_match, "Pinned Win64 0.11.18 / BDS 26.71 fingerprint matches");
+    }
     check(std::size(modules) == 6, "Module count");
     for (const auto &module : modules)
         check(!module.active && module.support == Support::Unsupported, "Modules must remain unavailable");
