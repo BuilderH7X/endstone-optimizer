@@ -296,7 +296,8 @@ bool ManagerIpcServer::start(Config cfg, const std::function<json()> &ready_payl
         ready_builder_ = ready_payload_builder;
         endpoint_path_ = platform_endpoint_path(cfg_.endpoint);
         pending_requests_.clear();
-        outgoing_frames_.clear();
+        outgoing_responses_.clear();
+        outgoing_events_.clear();
         stats_ = {};
         stats_.configured = true;
         stats_.running = true;
@@ -324,7 +325,8 @@ void ManagerIpcServer::stop() {
         cfg_.secret_hex.clear();
     }
     pending_requests_.clear();
-    outgoing_frames_.clear();
+    outgoing_responses_.clear();
+    outgoing_events_.clear();
 #ifndef _WIN32
     if (!endpoint_path_.empty()) {
         ::unlink(endpoint_path_.c_str());
@@ -337,7 +339,8 @@ void ManagerIpcServer::clear_session_state() {
     std::lock_guard lock(mutex_);
     stats_.client_connected = false;
     pending_requests_.clear();
-    outgoing_frames_.clear();
+    outgoing_responses_.clear();
+    outgoing_events_.clear();
 }
 
 std::size_t ManagerIpcServer::drain_requests(const RequestHandler &handler, std::size_t max_batch) {
@@ -372,11 +375,8 @@ std::size_t ManagerIpcServer::drain_requests(const RequestHandler &handler, std:
         }.dump());
         if (!frame.empty()) {
             std::lock_guard lock(mutex_);
-            if (outgoing_frames_.size() >= kMaxPendingEvents) {
-                outgoing_frames_.pop_front();
-                ++stats_.events_dropped;
-            }
-            outgoing_frames_.push_back(frame);
+            // Control responses are queued separately and never evicted by events.
+            outgoing_responses_.push_back(frame);
         }
     }
     return batch.size();
@@ -392,11 +392,11 @@ void ManagerIpcServer::publish_event(std::string_view topic, json payload) {
     if (frame.empty()) return;
     std::lock_guard lock(mutex_);
     if (!stats_.client_connected) return;
-    if (outgoing_frames_.size() >= kMaxPendingEvents) {
-        outgoing_frames_.pop_front();
+    if (outgoing_events_.size() >= kMaxPendingEvents) {
+        outgoing_events_.pop_front();
         ++stats_.events_dropped;
     }
-    outgoing_frames_.push_back(frame);
+    outgoing_events_.push_back(frame);
     ++stats_.events_sent;
 }
 
@@ -404,11 +404,15 @@ bool ManagerIpcServer::drain_outgoing(const std::function<bool(const void *, std
     std::vector<std::string> frames;
     {
         std::lock_guard lock(mutex_);
-        if (outgoing_frames_.empty()) return true;
-        frames.reserve(outgoing_frames_.size());
-        while (!outgoing_frames_.empty()) {
-            frames.push_back(std::move(outgoing_frames_.front()));
-            outgoing_frames_.pop_front();
+        if (outgoing_responses_.empty() && outgoing_events_.empty()) return true;
+        frames.reserve(outgoing_responses_.size() + outgoing_events_.size());
+        while (!outgoing_responses_.empty()) {
+            frames.push_back(std::move(outgoing_responses_.front()));
+            outgoing_responses_.pop_front();
+        }
+        while (!outgoing_events_.empty()) {
+            frames.push_back(std::move(outgoing_events_.front()));
+            outgoing_events_.pop_front();
         }
     }
     for (const auto &f : frames) {
@@ -682,7 +686,9 @@ void ManagerIpcServer::serve_loop() {
             return sent == len;
         };
         handle_session_byte_io(recv_fn, send_fn, [this] { return stopping_.load(); });
-        FlushFileBuffers(pipe);
+        if (!stopping_.load()) {
+            FlushFileBuffers(pipe);
+        }
         DisconnectNamedPipe(pipe);
     }
 
@@ -722,6 +728,11 @@ void ManagerIpcServer::serve_loop() {
         const int client_fd = ::accept(listen_fd, nullptr, nullptr);
         if (client_fd < 0) continue;
 
+        const int flags = ::fcntl(client_fd, F_GETFL, 0);
+        if (flags >= 0) {
+            (void)::fcntl(client_fd, F_SETFL, flags | O_NONBLOCK);
+        }
+
         auto recv_fn = [client_fd](void *data, std::size_t cap) -> int {
             struct pollfd cpfd{client_fd, POLLIN, 0};
             const int r = ::poll(&cpfd, 1, 15);
@@ -732,18 +743,36 @@ void ManagerIpcServer::serve_loop() {
             if (n < 0) return (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? 0 : -1;
             return static_cast<int>(n);
         };
-        auto send_fn = [client_fd](const void *data, std::size_t len) -> bool {
+        auto send_fn = [client_fd, this](const void *data, std::size_t len) -> bool {
             const auto *p = static_cast<const unsigned char *>(data);
             std::size_t sent = 0;
-            while (sent < len) {
-                const ssize_t n = ::send(client_fd, p + sent, len - sent, MSG_NOSIGNAL);
-                if (n < 0) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (sent < len && !stopping_.load()) {
+                struct pollfd wpfd{client_fd, POLLOUT, 0};
+                const int r = ::poll(&wpfd, 1, 25);
+                if (stopping_.load()) return false;
+                if (r < 0) {
                     if (errno == EINTR) continue;
                     return false;
                 }
+                if (r == 0) {
+                    if (std::chrono::steady_clock::now() >= deadline) return false;
+                    continue;
+                }
+                if ((wpfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) return false;
+                const ssize_t n = ::send(client_fd, p + sent, len - sent, MSG_NOSIGNAL);
+                if (n < 0) {
+                    if (errno == EINTR) continue;
+                    if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                        if (std::chrono::steady_clock::now() >= deadline) return false;
+                        continue;
+                    }
+                    return false;
+                }
+                if (n == 0) return false;
                 sent += static_cast<std::size_t>(n);
             }
-            return true;
+            return sent == len;
         };
         handle_session_byte_io(recv_fn, send_fn, [this] { return stopping_.load(); });
         ::close(client_fd);

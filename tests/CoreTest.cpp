@@ -1716,6 +1716,123 @@ int main() try {
         srv.stop();
         check(!srv.is_running() && srv.stats().auth_failures == 2 && srv.stats().connections == 1,
               "ManagerIpcServer stopped cleanly with accurate security counters");
+
+        // 4. Stalled-client bounded shutdown regression test (prevents blocking stop() on full send buffer).
+        {
+            eo::ipc::Config stall_cfg;
+            stall_cfg.endpoint = "eo_stage8_stall_" + eo::ipc::random_hex_nonce(16).substr(0, 12);
+            stall_cfg.secret_hex = eo::ipc::random_hex_nonce(32);
+            stall_cfg.session_id = eo::ipc::random_hex_nonce(16);
+            stall_cfg.server_id = "cafebabe01020304";
+            stall_cfg.optimizer_version = "1.2.0";
+            eo::ipc::ManagerIpcServer stall_srv;
+            check(stall_srv.start(stall_cfg, [] { return nlohmann::json{{"gate_a", "unsupported"}}; }),
+                  "Stall regression ManagerIpcServer started");
+            const auto stall_ep = eo::ipc::platform_endpoint_path(stall_cfg.endpoint);
+            auto do_handshake = [&](auto send_all, auto recv_frame) {
+                const auto cn = eo::ipc::random_hex_nonce(32);
+                check(send_all(eo::ipc::encode_frame(nlohmann::json{
+                    {"type", "hello"}, {"v", 1}, {"client_nonce", cn}}.dump())), "Stall test hello");
+                const auto ch = recv_frame();
+                const auto sn = ch.at("server_nonce").template get<std::string>();
+                const auto key_raw = eo::ipc::hex_decode(stall_cfg.secret_hex);
+                const auto cli_proof = eo::ipc::hmac_sha256_hex(
+                    key_raw, eo::ipc::auth_transcript("client", stall_cfg.server_id, stall_cfg.session_id, cn, sn));
+                check(send_all(eo::ipc::encode_frame(nlohmann::json{
+                    {"type", "auth"}, {"server", stall_cfg.server_id}, {"session", stall_cfg.session_id},
+                    {"proof", cli_proof}}.dump())), "Stall test auth");
+                const auto ready = recv_frame();
+                check(ready.value("type", "") == "ready", "Stall test ready received");
+            };
+            auto flood_and_stop = [&] {
+                for (int i = 0; i < 64; ++i) {
+                    stall_srv.publish_event("flood", {{"idx", i}, {"blob", std::string(32768, 'z')}});
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                const auto t0 = std::chrono::steady_clock::now();
+                stall_srv.stop();
+                const auto elapsed_ms =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+                check(elapsed_ms < 1500, "Stalled-client stop() completes within bounded 1500ms window");
+                check(!stall_srv.is_running() && !stall_srv.is_client_connected(),
+                      "Stalled-client stop() leaves IPC server stopped and disconnected");
+            };
+#ifdef _WIN32
+            HANDLE h = INVALID_HANDLE_VALUE;
+            for (int i = 0; i < 50 && h == INVALID_HANDLE_VALUE; ++i) {
+                h = CreateFileA(stall_ep.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+                if (h == INVALID_HANDLE_VALUE) std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            }
+            check(h != INVALID_HANDLE_VALUE, "Stall test client connected");
+            auto send_all = [&](const std::string &s) {
+                DWORD written = 0;
+                return WriteFile(h, s.data(), static_cast<DWORD>(s.size()), &written, nullptr) && written == s.size();
+            };
+            auto recv_frame = [&]() -> nlohmann::json {
+                unsigned char hdr[4]{};
+                DWORD got_h = 0, total = 0;
+                while (total < 4) {
+                    if (!ReadFile(h, hdr + total, 4 - total, &got_h, nullptr) || got_h == 0) return {};
+                    total += got_h;
+                }
+                const std::uint32_t len = (hdr[0] << 24) | (hdr[1] << 16) | (hdr[2] << 8) | hdr[3];
+                std::string body(len, '\0');
+                total = 0;
+                while (total < len) {
+                    if (!ReadFile(h, body.data() + total, len - total, &got_h, nullptr) || got_h == 0) return {};
+                    total += got_h;
+                }
+                return nlohmann::json::parse(body);
+            };
+            do_handshake(send_all, recv_frame);
+            flood_and_stop();
+            CloseHandle(h);
+#else
+            int fd = -1;
+            for (int i = 0; i < 50 && fd < 0; ++i) {
+                fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+                struct sockaddr_un addr{};
+                addr.sun_family = AF_UNIX;
+                std::memcpy(addr.sun_path, stall_ep.c_str(), stall_ep.size() + 1);
+                if (::connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != 0) {
+                    ::close(fd);
+                    fd = -1;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+                }
+            }
+            check(fd >= 0, "Stall test client connected");
+            auto send_all = [&](const std::string &s) {
+                std::size_t off = 0;
+                while (off < s.size()) {
+                    const ssize_t n = ::send(fd, s.data() + off, s.size() - off, 0);
+                    if (n <= 0) return false;
+                    off += static_cast<std::size_t>(n);
+                }
+                return true;
+            };
+            auto recv_frame = [&]() -> nlohmann::json {
+                unsigned char hdr[4]{};
+                std::size_t off = 0;
+                while (off < 4) {
+                    const ssize_t n = ::recv(fd, hdr + off, 4 - off, 0);
+                    if (n <= 0) return {};
+                    off += static_cast<std::size_t>(n);
+                }
+                const std::uint32_t len = (hdr[0] << 24) | (hdr[1] << 16) | (hdr[2] << 8) | hdr[3];
+                std::string body(len, '\0');
+                off = 0;
+                while (off < len) {
+                    const ssize_t n = ::recv(fd, body.data() + off, len - off, 0);
+                    if (n <= 0) return {};
+                    off += static_cast<std::size_t>(n);
+                }
+                return nlohmann::json::parse(body);
+            };
+            do_handshake(send_all, recv_frame);
+            flood_and_stop();
+            ::close(fd);
+#endif
+        }
     }
 
     return 0;

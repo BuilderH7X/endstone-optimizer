@@ -142,7 +142,8 @@ private:
 
     mutable std::mutex mutex_;
     std::deque<Request> pending_requests_;
-    std::deque<std::string> outgoing_frames_;
+    std::deque<std::string> outgoing_responses_;
+    std::deque<std::string> outgoing_events_;
     std::string endpoint_path_;
     Stats stats_;
 };
