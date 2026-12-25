@@ -76,7 +76,10 @@ json Config::defaults() {
                              {"spatial_interval_seconds", 30}, {"collection_budget_us", 2500.0},
                              {"recovery_seconds", 30}}},
         {"autotuning", {{"mode", "advisory"}, {"profile", "conservative"},
-                        {"allow_gameplay_changes", false}, {"max_history", 32}}}};
+                        {"allow_gameplay_changes", false}, {"max_history", 32}}},
+        {"native_diagnostics", {{"enabled", true}, {"interval_seconds", 10},
+                                {"experimental_observer", false}, {"max_history", 60}}},
+        {"workers", {{"enabled", true}, {"max_workers", 0}, {"max_queue", 64}}}};
 }
 
 Config Config::parse(const json &root) {
@@ -197,6 +200,23 @@ Config Config::parse(const json &root) {
             c.autotuning.max_history = value(at, "max_history", c.autotuning.max_history);
             range(c.autotuning.max_history, 4, 64, "autotuning.max_history");
         }
+        if (root.contains("native_diagnostics")) {
+            const auto &nd = section(root, "native_diagnostics");
+            c.native_diagnostics.enabled = value(nd, "enabled", c.native_diagnostics.enabled);
+            c.native_diagnostics.interval_seconds = value(nd, "interval_seconds", c.native_diagnostics.interval_seconds);
+            c.native_diagnostics.experimental_observer = value(nd, "experimental_observer", c.native_diagnostics.experimental_observer);
+            c.native_diagnostics.max_history = value(nd, "max_history", c.native_diagnostics.max_history);
+            range(c.native_diagnostics.interval_seconds, 5, 300, "native_diagnostics.interval_seconds");
+            range(c.native_diagnostics.max_history, 8, 240, "native_diagnostics.max_history");
+        }
+        if (root.contains("workers")) {
+            const auto &wk = section(root, "workers");
+            c.workers.enabled = value(wk, "enabled", c.workers.enabled);
+            c.workers.max_workers = value(wk, "max_workers", c.workers.max_workers);
+            c.workers.max_queue = value(wk, "max_queue", c.workers.max_queue);
+            range(c.workers.max_workers, 0, 8, "workers.max_workers");
+            range(c.workers.max_queue, 8, 512, "workers.max_queue");
+        }
     }
     range(c.interval, 1, 1200, "sample_interval_ticks");
     range(c.capacity, 16, 36000, "history_capacity");
@@ -292,8 +312,14 @@ bool valid_command(const std::vector<std::string> &args) {
                 (args[2] == "conservative" || args[2] == "balanced" || args[2] == "performance" || args[2] == "custom")) ||
                (args[0] == "tune" && args[1] == "mode" &&
                 (args[2] == "disabled" || args[2] == "monitoring" || args[2] == "advisory" ||
-                 args[2] == "assisted" || args[2] == "automatic"));
+                 args[2] == "assisted" || args[2] == "automatic")) ||
+               (args[0] == "workers" && args[1] == "mode" && (args[2] == "on" || args[2] == "off"));
     if (args.size() == 2) {
+        if (args[0] == "diagnostics")
+            return args[1] == "hardware" || args[1] == "process" || args[1] == "capabilities" ||
+                   args[1] == "native" || args[1] == "incidents";
+        if (args[0] == "workers")
+            return args[1] == "stats" || args[1] == "budget" || args[1] == "tasks";
         if (args[0] == "governor")
             return args[1] == "status" || args[1] == "policies" || args[1] == "incidents" || args[1] == "assess";
         if (args[0] == "addons")
@@ -325,7 +351,7 @@ bool valid_command(const std::vector<std::string> &args) {
         return false;
     }
     if (args.size() != 1) return false;
-    for (const auto action : {"help", "status", "version", "tps", "stats", "modules", "compatibility", "report", "reload", "ticks", "spikes", "memory", "addons", "threads", "hotspots", "hardware", "governor", "tune"})
+    for (const auto action : {"help", "status", "version", "tps", "stats", "modules", "compatibility", "report", "reload", "ticks", "spikes", "memory", "addons", "threads", "hotspots", "hardware", "governor", "tune", "diagnostics", "workers"})
         if (args[0] == action) return true;
     return false;
 }

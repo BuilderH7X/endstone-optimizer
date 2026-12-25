@@ -2,6 +2,9 @@
 #include "optimizer/Analysis.hpp"
 #include "optimizer/Advisor.hpp"
 #include "optimizer/AutotuningEngine.hpp"
+#include "optimizer/NativeDiagnostics.hpp"
+#include "optimizer/NativeObserverExtension.hpp"
+#include "optimizer/WorkerPool.hpp"
 #include "optimizer/WorkloadGovernor.hpp"
 #include "optimizer/CapabilityLayer.hpp"
 #include "optimizer/ChunkPlan.hpp"
@@ -838,6 +841,146 @@ int main() try {
         std::ofstream(props_file, std::ios::binary) << (original + "extra=1\n");
         check(tuner.apply_plan(stale_plan, props_file, backup_dir, true, true).status == ApplyStatus::RejectedConcurrentModification,
               "Apply rejects stale plan when file changed externally");
+    }
+
+    // Stage 5: Extended capabilities, NativeObserverExtension, NativeDiagnostics, WorkerPool & parallel parity
+    {
+        auto s5_doc = Config::defaults();
+        s5_doc["native_diagnostics"]["enabled"] = true;
+        s5_doc["workers"]["max_workers"] = 2;
+        s5_doc["workers"]["max_queue"] = 32;
+        const auto s5_cfg = Config::parse(s5_doc);
+        check(s5_cfg.native_diagnostics.enabled && s5_cfg.workers.max_workers == 2 && s5_cfg.workers.max_queue == 32,
+              "Stage 5 config parsing");
+        s5_doc["workers"]["max_workers"] = 99;
+        rejects([&] { (void)Config::parse(s5_doc); });
+        check(valid_command({"diagnostics"}) && valid_command({"diagnostics", "capabilities"}) &&
+              valid_command({"diagnostics", "process"}) && valid_command({"diagnostics", "native"}) &&
+              valid_command({"diagnostics", "incidents"}) && valid_command({"workers"}) &&
+              valid_command({"workers", "budget"}) && valid_command({"workers", "mode", "off"}) &&
+              !valid_command({"workers", "mode", "turbo"}),
+              "Stage 5 command validation");
+
+        // Recommended worker count reserves cores for BDS/OS
+        check(recommended_worker_count(nlohmann::json::object({{"startup_affinity_logical", 2}})) == 1 &&
+              recommended_worker_count(nlohmann::json::object({{"startup_affinity_logical", 8}})) == 2 &&
+              recommended_worker_count(nlohmann::json::object({{"startup_affinity_logical", 12}})) == 3 &&
+              recommended_worker_count(nlohmann::json::object({{"startup_affinity_logical", 32}})) == 4,
+              "Conservative hardware-aware worker budgeting");
+
+        // NativeObserverExtension fail-closed & verified opt-in
+        RuntimeFingerprint pinned;
+        pinned.executable_basename = "bedrock_server.exe";
+        pinned.executable_sha256 = "b291c6ad67f821e3fedef46a0b6f11a18c9168de7b4f321c7db8d69ad3680cd0";
+        pinned.endstone_version = "0.11.18";
+        pinned.bedrock_version = "1.26.71.1";
+        pinned.api_version = "0.11";
+        pinned.windows_x64 = true;
+        pinned = verify_runtime_fingerprint(pinned, "0.11.18", "1.26.71.1", "0.11", true);
+        ExtensionRegistry reg;
+        const auto *obs_desc = native_observer_extension_descriptor(pinned);
+        check(reg.try_register(obs_desc, pinned, false) == ExtensionRejectReason::OptInRequired,
+              "NativeObserver requires explicit opt-in");
+        check(reg.try_register(obs_desc, pinned, true) == ExtensionRejectReason::None &&
+              reg.has_active() &&
+              reg.active_capabilities() == static_cast<std::uint64_t>(ExtensionCapabilityBit::StartupInstrumentation),
+              "NativeObserver registers ONLY StartupInstrumentation (never EngineAcceleration)");
+        native_observer_mark_enable();
+        native_observer_record_sample({{"overworld", 10, 5}}, 12.5, true, 1.0);
+        const auto obs_j = native_observer_status_json();
+        check(obs_j["engine_acceleration"] == false && obs_j["tick_observations"] == 1,
+              "NativeObserver records boundary sample honestly");
+        reg.shutdown_all();
+        check(!reg.has_active(), "NativeObserver shuts down cleanly");
+
+        // NativeDiagnostics process collector & incident hysteresis
+        NativeDiagnostics nd;
+        OptimizationPolicyEngine pol;
+        nd.register_policies(pol);
+        NativeDiagnosticsConfig ndc;
+        ndc.interval_seconds = 5;
+        nd.apply_config(ndc, &pol);
+        WorkerPoolStats fake_ws;
+        fake_ws.max_queue_size = 10; fake_ws.queue_depth = 9; fake_ws.failed = 1;
+        const auto p1 = nd.collect(1.0, &fake_ws);
+        check(p1.thread_count.has_value() && p1.thread_source == "os_reported",
+              "NativeDiagnostics collects OS-reported thread count");
+        (void)nd.collect(10.0, &fake_ws);
+        check(!nd.incidents_json().empty(), "Diagnostic incidents activate after sustained trigger");
+
+        // WorkerPool concurrency, priority, cancellation, exception isolation, queue saturation, sync fallback
+        WorkerPool pool;
+        pool.start(0, 8, false); // synchronous fallback
+        int sync_ran = 0;
+        check(pool.submit([&] { ++sync_ran; }) == SubmitStatus::RanSynchronously && sync_ran == 1,
+              "Disabled WorkerPool falls back synchronously");
+
+        pool.start(2, 8, true);
+        std::atomic<int> counter{0};
+        CancelToken tok;
+        tok.cancel();
+        check(pool.submit([&] { counter.fetch_add(1); }, TaskPriority::Normal, tok) == SubmitStatus::Cancelled,
+              "Pre-cancelled task is skipped");
+        check(pool.submit([] { throw std::runtime_error("boom"); }) == SubmitStatus::Queued,
+              "Throwing task is isolated inside worker");
+        for (int i = 0; i < 40; ++i) {
+            (void)pool.submit([&] { counter.fetch_add(1); }, (i % 3 == 0) ? TaskPriority::High : TaskPriority::Low);
+        }
+        pool.shutdown(false);
+        const auto pst = pool.stats();
+        check(pst.failed == 1 && pst.completed == static_cast<std::uint64_t>(counter.load()),
+              "WorkerPool isolates exceptions and drains cleanly");
+
+        // Repeated init/shutdown race sanity + multi-producer concurrency
+        for (int round = 0; round < 3; ++round) {
+            pool.start(2, 64, true);
+            std::atomic<int> prod_sum{0};
+            std::vector<std::thread> producers;
+            for (int t = 0; t < 4; ++t) {
+                producers.emplace_back([&] {
+                    for (int k = 0; k < 25; ++k) {
+                        (void)pool.submit([&] { prod_sum.fetch_add(1); });
+                    }
+                });
+            }
+            for (auto &th : producers) th.join();
+            pool.shutdown(false);
+            check(prod_sum.load() == 100, "Multi-producer WorkerPool executes every queued task without races");
+        }
+
+        // Exact sequential-vs-parallel parity: parallel_hash_files
+        std::vector<std::filesystem::path> files;
+        for (int i = 0; i < 8; ++i) {
+            auto fp_path = temp / ("par_" + std::to_string(i) + ".bin");
+            std::ofstream(fp_path, std::ios::binary) << std::string(4096, static_cast<char>('a' + i));
+            files.push_back(std::move(fp_path));
+        }
+        WorkerPool seq_pool; seq_pool.start(0, 16, false);
+        WorkerPool par_pool; par_pool.start(2, 16, true);
+        const auto h_seq = parallel_hash_files(seq_pool, files);
+        const auto h_par = parallel_hash_files(par_pool, files);
+        check(h_seq == h_par && h_par[0].has_value(), "parallel_hash_files matches sequential SHA-256 verbatim");
+
+        // Exact sequential-vs-parallel parity: parallel_analyze_actor_snapshot
+        std::vector<ActorSample> big_actors;
+        big_actors.reserve(4096);
+        for (int i = 0; i < 4096; ++i) {
+            big_actors.push_back({static_cast<std::uint64_t>(i + 1), (i % 2 == 0) ? "minecraft:cow" : "myaddon:npc",
+                                  (i % 3 == 0) ? "overworld" : "nether",
+                                  static_cast<double>(i % 128 - 64), static_cast<double>(i % 64 - 32),
+                                  (i % 5 == 0) ? 1.0 : 0.0, false, false, true, (i % 100 != 0)});
+        }
+        const auto a_seq = parallel_analyze_actor_snapshot(seq_pool, big_actors, 4);
+        const auto a_par = parallel_analyze_actor_snapshot(par_pool, big_actors, 4);
+        check(!a_seq.used_parallel && a_par.used_parallel &&
+              a_seq.observed_count == a_par.observed_count &&
+              a_seq.invalid_skipped == a_par.invalid_skipped &&
+              a_seq.moving_count == a_par.moving_count &&
+              a_seq.by_category == a_par.by_category &&
+              a_seq.by_dimension == a_par.by_dimension &&
+              a_seq.regions == a_par.regions,
+              "parallel_analyze_actor_snapshot matches sequential aggregation verbatim");
+        par_pool.shutdown(false);
     }
 
     return 0;

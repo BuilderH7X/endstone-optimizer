@@ -31,7 +31,7 @@ set(JSON_BuildTests OFF CACHE INTERNAL "")
 FetchContent_MakeAvailable(endstone json)
 find_package(Threads REQUIRED)
 
-add_library(optimizer_core OBJECT src/Core.cpp src/Analysis.cpp src/EntityAnalysis.cpp src/Topology.cpp src/Advisor.cpp src/CapabilityLayer.cpp src/ChunkPlan.cpp src/AddonEngine.cpp src/WorkloadGovernor.cpp src/AutotuningEngine.cpp)
+add_library(optimizer_core OBJECT src/Core.cpp src/Analysis.cpp src/EntityAnalysis.cpp src/Topology.cpp src/Advisor.cpp src/CapabilityLayer.cpp src/ChunkPlan.cpp src/AddonEngine.cpp src/WorkloadGovernor.cpp src/AutotuningEngine.cpp src/NativeObserverExtension.cpp src/WorkerPool.cpp src/NativeDiagnostics.cpp)
 target_include_directories(optimizer_core PUBLIC include)
 target_link_libraries(optimizer_core PUBLIC nlohmann_json::nlohmann_json Threads::Threads)
 set_target_properties(optimizer_core PROPERTIES POSITION_INDEPENDENT_CODE ON
@@ -67,6 +67,8 @@ if(BUILD_TESTING)
     target_link_libraries(optimizer-workload-bench PRIVATE optimizer_core)
     add_executable(optimizer-tuning-bench tests/TuningBench.cpp)
     target_link_libraries(optimizer-tuning-bench PRIVATE optimizer_core)
+    add_executable(optimizer-multicore-bench tests/MulticoreBench.cpp)
+    target_link_libraries(optimizer-multicore-bench PRIVATE optimizer_core)
     find_package(Python3 3.11 QUIET COMPONENTS Interpreter)
     if(Python3_FOUND)
         add_test(NAME optimizer-benchmark-tools COMMAND "${Python3_EXECUTABLE}"

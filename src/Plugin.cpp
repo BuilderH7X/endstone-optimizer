@@ -3,6 +3,9 @@
 #include "optimizer/Advisor.hpp"
 #include "optimizer/AutotuningEngine.hpp"
 #include "optimizer/CapabilityLayer.hpp"
+#include "optimizer/NativeDiagnostics.hpp"
+#include "optimizer/NativeObserverExtension.hpp"
+#include "optimizer/WorkerPool.hpp"
 #include "optimizer/Pregeneration.hpp"
 #include "optimizer/EntityAnalysis.hpp"
 #include "optimizer/Topology.hpp"
@@ -88,6 +91,9 @@ public:
         apply_governor_config(config_);
         autotuning_.register_policies(addon_engine_.policies());
         apply_autotuning_config(config_);
+        native_diagnostics_.register_policies(addon_engine_.policies());
+        apply_stage5_config(config_);
+        native_observer_mark_enable();
         try {
             if (std::filesystem::is_regular_file("server.properties")) {
                 (void)autotuning_.verify_pending_after_restart(read_bounded("server.properties", 1024 * 1024));
@@ -117,6 +123,8 @@ public:
         reload_task_.reset();
         if (pending_config_.valid()) pending_config_.wait();
         poll_fingerprint(true);
+        worker_pool_.shutdown(true);
+        extensions_.shutdown_all();
         addon_engine_.profiler().commit_history(elapsed_uptime_s());
         addon_engine_.clear_caches();
         if (benchmark_.stop()) getLogger().info("[BENCHMARK-004] Active recording canceled during shutdown");
@@ -135,7 +143,7 @@ public:
         const bool admin = action == "benchmark" || action == "debug" || action == "report" || action == "reload" ||
                            action == "profile" || action == "spikes" || action == "addons" || action == "hotspots" ||
                            action == "optimize" || action == "entities" || action == "advisor" || action == "tune" ||
-                           action == "pregenerate" || action == "governor";
+                           action == "pregenerate" || action == "governor" || action == "diagnostics" || action == "workers";
         if (!allowed(admin, sender.hasPermission(admin_permission))) {
             send("You do not have permission to run this action.");
             return true;
@@ -265,6 +273,10 @@ public:
             }
         } else if (action == "governor") {
             handle_governor_command(sender, args);
+        } else if (action == "diagnostics") {
+            handle_diagnostics_command(sender, args);
+        } else if (action == "workers") {
+            handle_workers_command(sender, args);
         } else if (action == "optimize") {
             const auto state = optimization_report();
             if (args[1] == "modules") {
@@ -408,8 +420,9 @@ private:
         result["evidence"] = {{"schema_version", 1}, {"measurement_category", "sampled_runtime_monitoring"},
                               {"runtime_build_id", nullptr}, {"stock_engine_workers_observed", nullptr}};
         if (host_fingerprint_) {
+            const auto mask = extensions_.active_capabilities();
             result["capability_layer"] = capability_layer_json(
-                *host_fingerprint_, evaluate_capabilities(*host_fingerprint_, 0), 0);
+                *host_fingerprint_, evaluate_capabilities(*host_fingerprint_, mask), mask);
         } else {
             RuntimeFingerprint pending;
             pending.endstone_version = endstone_;
@@ -624,7 +637,91 @@ private:
         apply_addon_engine_config(config);
         apply_governor_config(config);
         apply_autotuning_config(config);
+        apply_stage5_config(config);
         next_addon_sample_ = 0;
+    }
+
+    void apply_stage5_config(const Config &config) {
+        NativeDiagnosticsConfig nd;
+        nd.enabled = config.enabled && config.native_diagnostics.enabled;
+        nd.interval_seconds = config.native_diagnostics.interval_seconds;
+        nd.experimental_observer = config.native_diagnostics.experimental_observer;
+        nd.max_history = static_cast<std::size_t>(std::clamp(config.native_diagnostics.max_history, 8, 240));
+        native_diagnostics_.apply_config(nd, &addon_engine_.policies());
+
+        const std::size_t budget = config.workers.max_workers > 0
+            ? static_cast<std::size_t>(std::min(config.workers.max_workers, 8))
+            : recommended_worker_count(topology_);
+        const bool pool_on = config.enabled && config.workers.enabled && budget > 0;
+        worker_pool_.start(budget, static_cast<std::size_t>(std::clamp(config.workers.max_queue, 8, 512)), pool_on);
+        addon_engine_.policies().set_policy_mode("optimizer-internal-workers",
+                                                   pool_on ? PolicyMode::Enabled : PolicyMode::Disabled);
+        addon_engine_.policies().set_runtime_active("optimizer-internal-workers", pool_on,
+                                                    pool_on ? "enabled_active" : "disabled_sync_fallback");
+    }
+
+    void handle_diagnostics_command(endstone::CommandSender &sender, const std::vector<std::string> &args) {
+        auto send = [&sender](std::string_view message) { sender.sendMessage("{}", message); };
+        if (args.size() == 1 || args[1] == "process") {
+            const auto p = native_diagnostics_.process_json();
+            if (!p.value("available", false)) {
+                send("Native process diagnostics snapshot not yet collected.");
+                return;
+            }
+            send(std::format("Process: threads={} ({}) | cpu_s={} ({}) | rss={} B ({}) | self={:.1f} us",
+                             p["thread_count"].dump(), p["thread_source"].get<std::string>(),
+                             p["cpu_time_s"].dump(), p["cpu_source"].get<std::string>(),
+                             p["rss_bytes"].dump(), p["memory_source"].get<std::string>(),
+                             p["collection_us"].get<double>()));
+            return;
+        }
+        if (args[1] == "hardware") {
+            send(hardware_profile().dump());
+            return;
+        }
+        if (args[1] == "capabilities") {
+            const auto fp = host_fingerprint_.value_or(RuntimeFingerprint{"", std::nullopt, "", std::nullopt,
+                                                                          endstone_, bedrock_, api_, windows_x64, false, "", ""});
+            const auto mask = extensions_.active_capabilities();
+            for (const auto &c : evaluate_capabilities(fp, mask)) {
+                send(std::format("{} [{}] impl={} sup={} en={} | fallback={}",
+                                 c.id, name(c.state), c.implemented ? "y" : "n",
+                                 c.supported ? "y" : "n", c.enabled ? "y" : "n", c.fallback_behavior));
+            }
+            return;
+        }
+        if (args[1] == "native") {
+            send(native_observer_status_json().dump());
+            return;
+        }
+        if (args[1] == "incidents") {
+            const auto incs = native_diagnostics_.incidents_json();
+            if (incs.empty()) send("No native diagnostic incidents recorded.");
+            else for (const auto &inc : incs)
+                send(std::format("[{}] {} ({}) | {}",
+                                 inc["state"].get<std::string>(), inc["id"].get<std::string>(),
+                                 inc["severity"].get<std::string>(), inc["explanation"].get<std::string>()));
+        }
+    }
+
+    void handle_workers_command(endstone::CommandSender &sender, const std::vector<std::string> &args) {
+        auto send = [&sender](std::string_view message) { sender.sendMessage("{}", message); };
+        if (args.size() == 3 && args[1] == "mode") {
+            config_.workers.enabled = (args[2] == "on");
+            apply_stage5_config(config_);
+            send(std::format("Optimizer internal workers {} (NOT Bedrock engine threads).",
+                             config_.workers.enabled ? "enabled" : "disabled (synchronous fallback)"));
+            return;
+        }
+        const auto st = worker_pool_.stats();
+        if (args.size() == 2 && args[1] == "budget") {
+            send(std::format("Recommended worker budget={} | active={} | hard_max={} (reserves cores for BDS/OS)",
+                             recommended_worker_count(topology_), st.worker_count, WorkerPool::kHardMaxWorkers));
+            return;
+        }
+        send(std::format("Workers (Optimizer-only): running={} count={} queue={}/{} peak={} | done={} fail={} cancel={} rej={} sync_fb={}",
+                         st.running ? "yes" : "no", st.worker_count, st.queue_depth, st.max_queue_size,
+                         st.peak_queue_depth, st.completed, st.failed, st.cancelled, st.rejected, st.sync_fallbacks));
     }
 
     void apply_autotuning_config(const Config &config) {
@@ -1097,6 +1194,30 @@ private:
         poll_fingerprint(false);
         saved.diagnostics_us = elapsed_us(diagnostics);
         saved.callback_us = elapsed_us(begin);
+        if (native_diagnostics_.should_collect(s.uptime_s)) {
+            const auto wst = worker_pool_.stats();
+            (void)native_diagnostics_.collect(s.uptime_s, &wst);
+        }
+        if (extensions_.has_active()) {
+            const auto obs_t0 = Clock::now();
+            try {
+                auto *level = getServer().getLevel();
+                if (level) {
+                    const bool refresh = native_observer_should_refresh_chunks();
+                    std::vector<DimensionSnapshot> dims;
+                    for (auto *d : level->getDimensions()) {
+                        if (!d) continue;
+                        DimensionSnapshot ds;
+                        ds.name = d->getName();
+                        if (refresh) ds.loaded_chunks = d->getLoadedChunks().size();
+                        dims.push_back(std::move(ds));
+                    }
+                    native_observer_record_sample(dims, elapsed_us(obs_t0), refresh, s.uptime_s);
+                }
+            } catch (const std::exception &) {
+                native_observer_record_failure(false);
+            }
+        }
         addon_engine_.profiler().record("EndstoneOptimizer", "telemetry_sample", saved.callback_us, true, false);
         observe_addon_pressure(s);
         benchmark_.append(saved);
@@ -1128,7 +1249,12 @@ private:
                  {"optimization", optimization_report()}, {"entity_observations", entity_history_},
                  {"addon_intelligence", addon_engine_.summary_json(elapsed_uptime_s(), api_)},
                  {"workload_intelligence", entity_governor_.export_json()},
-                 {"autotuning", autotuning_.export_json()}};
+                 {"autotuning", autotuning_.export_json()},
+                 {"native_diagnostics", {{"status", native_diagnostics_.status_json()},
+                                         {"process", native_diagnostics_.process_json()},
+                                         {"incidents", native_diagnostics_.incidents_json()},
+                                         {"observer", native_observer_status_json()}}},
+                 {"workers", worker_pool_.status_json()}};
             if (std::string_view(kind) == "advisor") {
                 metadata["advisor"] = advice(samples);
                 metadata["tuning"] = make_tuning_plan();
@@ -1151,6 +1277,11 @@ private:
             if (!wait) {
                 getLogger().info("[RUNTIME-003] Host fingerprint ready (pinned match: {})",
                                  host_fingerprint_->pinned_match ? "yes" : "no");
+                if (config_.native_diagnostics.experimental_observer && host_fingerprint_->pinned_match && !extensions_.has_active()) {
+                    const auto *desc = native_observer_extension_descriptor(*host_fingerprint_);
+                    const auto rr = extensions_.try_register(desc, *host_fingerprint_, true);
+                    getLogger().info("[OBSERVER-001] eo_native_boundary_observer registration: {}", name(rr));
+                }
             }
         } catch (const std::exception &) {
             getLogger().warning("[RUNTIME-003] Host fingerprint check failed; native extensions remain closed");
@@ -1193,6 +1324,9 @@ private:
     AddonEngine addon_engine_;
     EntityGovernor entity_governor_;
     AutotuningEngine autotuning_;
+    ExtensionRegistry extensions_;
+    WorkerPool worker_pool_;
+    NativeDiagnostics native_diagnostics_;
     double next_addon_sample_{};
 };
 } // namespace

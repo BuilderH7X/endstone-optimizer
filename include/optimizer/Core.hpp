@@ -80,6 +80,20 @@ struct Config {
         int max_history = 32;
     } autotuning;
 
+    // Optional Stage 5 native diagnostics & Optimizer-internal multicore config (schema v3 additive).
+    struct NativeDiagConfig {
+        bool enabled = true;
+        int interval_seconds = 10;
+        bool experimental_observer = false;
+        int max_history = 60;
+    } native_diagnostics;
+
+    struct WorkersConfig {
+        bool enabled = true;
+        int max_workers = 0; // 0 = conservative hardware-aware default
+        int max_queue = 64;
+    } workers;
+
     static Config parse(const nlohmann::json &document);
     static Config load(const std::filesystem::path &file);
     static nlohmann::json defaults();

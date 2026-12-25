@@ -63,10 +63,15 @@ struct RuntimeFingerprint {
 
 struct CapabilityEntry {
     std::string id;
+    std::string category = "core";
+    std::string detection_method = "public_api";
+    std::string fallback_behavior = "disable_dependent_feature";
     CapabilityState state = CapabilityState::Unavailable;
     bool detected = false;
     bool supported = false;
+    bool implemented = false;
     bool tested = false;
+    bool validated = false;
     bool enabled = false;
     bool requires_extension = false;
     std::string reason;
