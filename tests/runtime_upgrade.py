@@ -1,4 +1,4 @@
-"""Verify a packaged 0.9.0 -> 1.0.0 -> 0.9.0 transition in a disposable world."""
+"""Verify a packaged 1.0.0 -> 1.1.0 -> 1.0.0 transition in a disposable world."""
 import argparse
 import json
 import os
@@ -13,10 +13,10 @@ from integration_smoke import PINNED_BDS, generate, sha256, stage, start, wait_f
 from release_package import PLATFORMS, verify
 
 PREVIOUS = {
-    "windows-x64": ("endstone-optimizer-v0.9.0-windows-x64.zip",
-                    "e0a111ad5efcaa1008490b794048e9f703beb3dd633874c5713e940f594a0544"),
-    "linux-x86-64": ("endstone-optimizer-v0.9.0-linux-x86-64-ci.zip",
-                     "9b9ba2ae233738d295dc46c06d1888cc530c83845eb4e174e6fc78b56478d62c"),
+    "windows-x64": ("endstone-optimizer-v1.0.0-windows-x64.zip",
+                    "c8032ea0929241ce39c71424131c1998c17c99c47aac2ce728fc2349f5607571"),
+    "linux-x86-64": ("endstone-optimizer-v1.0.0-linux-x86-64.zip",
+                     "956186aae8f10e84893715bd85334be06746fc644b86a26f8c0652aaf4ecbc53"),
 }
 
 
@@ -39,7 +39,7 @@ def main():
     verify(args.archive, platform, candidate)
     name, previous_digest = PREVIOUS[platform]
     old_zip = directory / name
-    url = f"https://github.com/BuilderH7X/endstone-optimizer/releases/download/v0.9.0/{name}"
+    url = f"https://github.com/BuilderH7X/endstone-optimizer/releases/download/v1.0.0/{name}"
     with urlopen(url, timeout=45) as source:
         data = source.read(32 * 1024 * 1024 + 1)
     if len(data) > 32 * 1024 * 1024:
@@ -47,7 +47,7 @@ def main():
     old_zip.write_bytes(data)
     actual_digest = sha256(old_zip)
     if actual_digest != previous_digest:
-        raise RuntimeError(f"Unverified v0.9.0 package ({len(data)} bytes, SHA-256 {actual_digest})")
+        raise RuntimeError(f"Unverified v1.0.0 package ({len(data)} bytes, SHA-256 {actual_digest})")
     old_plugin = directory / payload
     with ZipFile(old_zip) as previous:
         old_plugin.write_bytes(previous.read(payload))
@@ -65,10 +65,10 @@ def main():
     config = folder / "plugins/optimizer/config.json"
     config.unlink()
 
-    for version, binary, label in (("1.0.0", candidate / payload, "clean"),
-                                   ("0.9.0", old_plugin, "previous"),
-                                   ("1.0.0", candidate / payload, "upgrade"),
-                                   ("0.9.0", old_plugin, "rollback")):
+    for version, binary, label in (("1.1.0", candidate / payload, "clean"),
+                                   ("1.0.0", old_plugin, "previous"),
+                                   ("1.1.0", candidate / payload, "upgrade"),
+                                   ("1.0.0", old_plugin, "rollback")):
         shutil.copy2(binary, folder / "plugins" / payload)
         if label == "previous":
             config.write_text('{"schema_version":2,"telemetry":{"history_capacity":320}}\n', encoding="utf-8")
