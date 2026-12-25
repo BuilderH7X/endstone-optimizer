@@ -2,6 +2,7 @@
 #include "optimizer/Analysis.hpp"
 #include "optimizer/Advisor.hpp"
 #include "optimizer/AutotuningEngine.hpp"
+#include "optimizer/ManagerIpc.hpp"
 #include "optimizer/NativeDiagnostics.hpp"
 #include "optimizer/NativeObserverExtension.hpp"
 #include "optimizer/WorkerPool.hpp"
@@ -24,6 +25,20 @@
 #include <stdexcept>
 #include <thread>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#endif
 
 void check(bool ok, const char *message) {
     if (!ok) throw std::runtime_error(message);
@@ -1508,6 +1523,199 @@ int main() try {
             check(one_snap.summaries.size() == 1 && one_snap.summaries[0].executions == 1,
                   "Single-sample AddonProfiler reports valid summary without NaN");
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Stage 8: Secured Local ManagerIpc Protocol & Loopback Tests
+    // ------------------------------------------------------------------
+    {
+        // RFC 4231 Test Case 2 (HMAC-SHA256)
+        check(eo::ipc::hmac_sha256_hex("Jefe", "what do ya want for nothing?") ==
+              "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+              "HMAC-SHA256 matches RFC 4231 Test Case 2 vector");
+
+        // Endpoint & hex validation (reject traversal & uppercase)
+        check(eo::ipc::is_valid_endpoint("eo-test_123456"), "Valid IPC endpoint accepted");
+        check(!eo::ipc::is_valid_endpoint("../evil"), "Path traversal endpoint rejected");
+        check(!eo::ipc::is_valid_endpoint("a/b/c/d/e"), "Slash endpoint rejected");
+        check(!eo::ipc::is_valid_endpoint("short"), "Short endpoint rejected");
+        check(eo::ipc::is_lower_hex(std::string(64, 'a'), 64, 64) &&
+              !eo::ipc::is_lower_hex(std::string(64, 'A'), 64, 64),
+              "Lower-hex validator enforced");
+        check(eo::ipc::constant_time_equal_hex(std::string(64, 'f'), std::string(64, 'f')) &&
+              !eo::ipc::constant_time_equal_hex(std::string(64, 'f'), std::string(64, 'e')),
+              "Constant-time proof compare accurate");
+
+        // FrameDecoder fragmented, zero-length, and oversized rejection
+        eo::ipc::FrameDecoder dec;
+        const auto f1 = eo::ipc::encode_frame(R"({"type":"ping"})");
+        std::string got;
+        check(dec.push(std::string_view(f1).substr(0, 3), [&](std::string_view) { return false; }),
+              "Partial header waits without error");
+        check(dec.push(std::string_view(f1).substr(3), [&](std::string_view msg) { got = std::string(msg); return true; }),
+              "Complete fragmented frame decoded");
+        check(got == R"({"type":"ping"})", "Decoded payload exact");
+        const std::string zero_hdr(4, '\0');
+        check(!dec.push(zero_hdr, [&](std::string_view) { return true; }), "Zero-length frame rejected");
+        dec.reset();
+        const std::string huge_hdr = {'\x01', '\x00', '\x00', '\x00'};
+        check(!dec.push(huge_hdr, [&](std::string_view) { return true; }), "Oversized frame rejected");
+        check(eo::ipc::encode_frame(std::string(eo::ipc::kMaxMessageBytes + 1, 'x')).empty(),
+              "encode_frame rejects oversized payload");
+
+        // Real OS loopback IPC test (Named Pipe on Windows, AF_UNIX on Linux)
+        eo::ipc::Config cfg;
+        cfg.endpoint = "eo_stage8_test_" + eo::ipc::random_hex_nonce(16).substr(0, 12);
+        cfg.secret_hex = eo::ipc::random_hex_nonce(32);
+        cfg.session_id = eo::ipc::random_hex_nonce(16);
+        cfg.server_id = "deadbeef01020304";
+        cfg.optimizer_version = "1.2.0";
+        eo::ipc::ManagerIpcServer srv;
+        check(srv.start(cfg, [] { return nlohmann::json{{"gate_a", "unsupported"}, {"gate_b", "open"}}; }),
+              "ManagerIpcServer started on OS local transport");
+
+        const auto ep_path = eo::ipc::platform_endpoint_path(cfg.endpoint);
+        auto connect_client = [&](auto fn) {
+#ifdef _WIN32
+            HANDLE h = INVALID_HANDLE_VALUE;
+            for (int i = 0; i < 50 && h == INVALID_HANDLE_VALUE; ++i) {
+                h = CreateFileA(ep_path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+                if (h == INVALID_HANDLE_VALUE) std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            }
+            check(h != INVALID_HANDLE_VALUE, "IPC test client connected to named pipe");
+            auto send_all = [&](const std::string &s) {
+                DWORD written = 0;
+                return WriteFile(h, s.data(), static_cast<DWORD>(s.size()), &written, nullptr) && written == s.size();
+            };
+            auto recv_frame = [&]() -> nlohmann::json {
+                unsigned char hdr[4]{};
+                DWORD got_h = 0, total = 0;
+                while (total < 4) {
+                    if (!ReadFile(h, hdr + total, 4 - total, &got_h, nullptr) || got_h == 0) return {};
+                    total += got_h;
+                }
+                const std::uint32_t len = (hdr[0] << 24) | (hdr[1] << 16) | (hdr[2] << 8) | hdr[3];
+                std::string body(len, '\0');
+                total = 0;
+                while (total < len) {
+                    if (!ReadFile(h, body.data() + total, len - total, &got_h, nullptr) || got_h == 0) return {};
+                    total += got_h;
+                }
+                return nlohmann::json::parse(body);
+            };
+            fn(send_all, recv_frame);
+            CloseHandle(h);
+#else
+            int fd = -1;
+            for (int i = 0; i < 50 && fd < 0; ++i) {
+                fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+                struct sockaddr_un addr{};
+                addr.sun_family = AF_UNIX;
+                std::memcpy(addr.sun_path, ep_path.c_str(), ep_path.size() + 1);
+                if (::connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != 0) {
+                    ::close(fd);
+                    fd = -1;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+                }
+            }
+            check(fd >= 0, "IPC test client connected to unix socket");
+            auto send_all = [&](const std::string &s) {
+                std::size_t off = 0;
+                while (off < s.size()) {
+                    const ssize_t n = ::send(fd, s.data() + off, s.size() - off, 0);
+                    if (n <= 0) return false;
+                    off += static_cast<std::size_t>(n);
+                }
+                return true;
+            };
+            auto recv_frame = [&]() -> nlohmann::json {
+                unsigned char hdr[4]{};
+                std::size_t off = 0;
+                while (off < 4) {
+                    const ssize_t n = ::recv(fd, hdr + off, 4 - off, 0);
+                    if (n <= 0) return {};
+                    off += static_cast<std::size_t>(n);
+                }
+                const std::uint32_t len = (hdr[0] << 24) | (hdr[1] << 16) | (hdr[2] << 8) | hdr[3];
+                std::string body(len, '\0');
+                off = 0;
+                while (off < len) {
+                    const ssize_t n = ::recv(fd, body.data() + off, len - off, 0);
+                    if (n <= 0) return {};
+                    off += static_cast<std::size_t>(n);
+                }
+                return nlohmann::json::parse(body);
+            };
+            fn(send_all, recv_frame);
+            ::close(fd);
+#endif
+        };
+
+        // 1. Incompatible protocol version rejected.
+        connect_client([&](auto send_all, auto recv_frame) {
+            check(send_all(eo::ipc::encode_frame(nlohmann::json{
+                {"type", "hello"}, {"v", 99}, {"client_nonce", eo::ipc::random_hex_nonce(32)}}.dump())),
+                "Send bad protocol hello");
+            const auto reply = recv_frame();
+            check(reply.value("code", "") == "incompatible_protocol", "Incompatible protocol rejected");
+        });
+
+        // 2. Wrong HMAC proof rejected.
+        connect_client([&](auto send_all, auto recv_frame) {
+            const auto cn = eo::ipc::random_hex_nonce(32);
+            check(send_all(eo::ipc::encode_frame(nlohmann::json{
+                {"type", "hello"}, {"v", 1}, {"client_nonce", cn}}.dump())), "Send hello");
+            const auto ch = recv_frame();
+            check(ch.value("type", "") == "challenge", "Received challenge");
+            check(send_all(eo::ipc::encode_frame(nlohmann::json{
+                {"type", "auth"}, {"server", cfg.server_id}, {"session", cfg.session_id},
+                {"proof", std::string(64, '0')}}.dump())), "Send bad auth");
+            const auto reply = recv_frame();
+            check(reply.value("code", "") == "auth_failed", "Wrong HMAC proof rejected");
+        });
+
+        // 3. Full mutual HMAC auth + request/response round-trip + drain on primary thread.
+        std::atomic<bool> drain_stop{false};
+        std::thread drainer([&] {
+            while (!drain_stop.load()) {
+                (void)srv.drain_requests([](const eo::ipc::Request &req) {
+                    return eo::ipc::Response{req.id, true, "ok", {{"echo", req.action}, {"ver", "1.2.0"}}};
+                });
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        });
+        connect_client([&](auto send_all, auto recv_frame) {
+            const auto cn = eo::ipc::random_hex_nonce(32);
+            check(send_all(eo::ipc::encode_frame(nlohmann::json{
+                {"type", "hello"}, {"v", 1}, {"client_nonce", cn}}.dump())), "Send valid hello");
+            const auto ch = recv_frame();
+            const auto sn = ch.at("server_nonce").template get<std::string>();
+            const auto key_raw = eo::ipc::hex_decode(cfg.secret_hex);
+            const auto exp_srv = eo::ipc::hmac_sha256_hex(
+                key_raw, eo::ipc::auth_transcript("server", cfg.server_id, cfg.session_id, cn, sn));
+            check(eo::ipc::constant_time_equal_hex(ch.at("proof").template get<std::string>(), exp_srv),
+                  "Server HMAC proof verified");
+            const auto cli_proof = eo::ipc::hmac_sha256_hex(
+                key_raw, eo::ipc::auth_transcript("client", cfg.server_id, cfg.session_id, cn, sn));
+            check(send_all(eo::ipc::encode_frame(nlohmann::json{
+                {"type", "auth"}, {"server", cfg.server_id}, {"session", cfg.session_id},
+                {"proof", cli_proof}}.dump())), "Send valid auth");
+            const auto ready = recv_frame();
+            check(ready.value("type", "") == "ready" && ready.value("optimizer_version", "") == "1.2.0",
+                  "Received ready handshake");
+            check(send_all(eo::ipc::encode_frame(nlohmann::json{
+                {"type", "request"}, {"id", 7}, {"action", "ping"}, {"params", nlohmann::json::object()}}.dump())),
+                "Send ping request");
+            const auto resp = recv_frame();
+            check(resp.value("type", "") == "response" && resp.value("id", 0) == 7 && resp.value("ok", false) &&
+                  resp.at("payload").value("echo", "") == "ping",
+                  "Request/response round-trip verified over local OS transport");
+        });
+        drain_stop.store(true);
+        drainer.join();
+        srv.stop();
+        check(!srv.is_running() && srv.stats().auth_failures == 2 && srv.stats().connections == 1,
+              "ManagerIpcServer stopped cleanly with accurate security counters");
     }
 
     return 0;

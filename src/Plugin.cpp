@@ -3,6 +3,7 @@
 #include "optimizer/Advisor.hpp"
 #include "optimizer/AutotuningEngine.hpp"
 #include "optimizer/CapabilityLayer.hpp"
+#include "optimizer/ManagerIpc.hpp"
 #include "optimizer/NativeDiagnostics.hpp"
 #include "optimizer/NativeObserverExtension.hpp"
 #include "optimizer/WorkerPool.hpp"
@@ -120,11 +121,28 @@ public:
         } catch (const std::exception &) {
             getLogger().error("[TELEMETRY-005] Scheduler initialization failed");
         }
+        try {
+            if (ipc_server_.start_from_env(OPTIMIZER_VERSION, [this] { return ipc_ready_info(); })) {
+                ipc_task_ = server.getScheduler().runTaskTimer(*this, [this] {
+                    (void)ipc_server_.drain_requests([this](const ipc::Request &req) {
+                        return handle_ipc_request(req);
+                    });
+                }, 4, 4);
+                getLogger().info("[IPC-001] Manager local IPC listener active (protocol v{})", ipc::kProtocolVersion);
+            }
+        } catch (const std::exception &err) {
+            getLogger().warning("[IPC-002] Manager IPC initialization failed: {}", err.what());
+        }
         getLogger().info("[CORE-001] Endstone Optimizer enabled");
         getLogger().info("========================================");
     }
 
     void onDisable() override {
+        if (ipc_task_) {
+            ipc_task_->cancel();
+            ipc_task_.reset();
+        }
+        ipc_server_.stop();
         if (world_prep_task_) {
             world_prep_task_->cancel();
             world_prep_task_.reset();
@@ -1407,6 +1425,9 @@ private:
         addon_engine_.profiler().record("EndstoneOptimizer", "telemetry_sample", saved.callback_us, true, false);
         observe_addon_pressure(s);
         benchmark_.append(saved);
+        if (ipc_server_.is_client_connected()) {
+            ipc_server_.publish_event("snapshot", ipc_snapshot_json());
+        }
     }
 
     void show_performance(endstone::CommandSender &sender) {
@@ -1492,7 +1513,300 @@ private:
     unsigned reports_{};
     RateLimit limiter_;
     History history_{16};
+    nlohmann::json ipc_ready_info() const {
+        return {
+            {"optimizer_version", OPTIMIZER_VERSION},
+            {"protocol_version", ipc::kProtocolVersion},
+            {"endstone", endstone_},
+            {"bedrock", bedrock_},
+            {"api", api_},
+            {"os", os_name},
+            {"arch", architecture},
+            {"support", name(support_)},
+            {"gate_a_status", "unsupported"},
+            {"gate_b_status", "open"},
+            {"bedrock_engine_multithreading", false},
+            {"durable_generation_verified", nullptr},
+            {"capabilities", nlohmann::json::array({
+                "snapshot", "addons", "workload", "autotune", "diagnostics",
+                "workers", "worldprep", "reports", "config"
+            })},
+        };
+    }
+
+    nlohmann::json ipc_snapshot_json() const {
+        const auto *s = history_.last();
+        const auto fp = host_fingerprint_.value_or(RuntimeFingerprint{
+            "", std::nullopt, "", std::nullopt, endstone_, bedrock_, api_, windows_x64, false, "", ""});
+        const auto caps = evaluate_capabilities(fp, extensions_.active_capabilities());
+        nlohmann::json tel = {
+            {"available", s != nullptr},
+            {"tps", (s && s->tps) ? nlohmann::json(*s->tps) : nlohmann::json(nullptr)},
+            {"average_tps", (s && s->average_tps) ? nlohmann::json(*s->average_tps) : nlohmann::json(nullptr)},
+            {"mspt", (s && s->mspt) ? nlohmann::json(*s->mspt) : nlohmann::json(nullptr)},
+            {"average_mspt", (s && s->average_mspt) ? nlohmann::json(*s->average_mspt) : nlohmann::json(nullptr)},
+            {"players", s ? nlohmann::json(s->players) : nlohmann::json(nullptr)},
+            {"uptime_s", s ? nlohmann::json(s->uptime_s) : nlohmann::json(elapsed_uptime_s())},
+            {"cpu_pct_one_core", (s && s->cpu_pct_one_core) ? nlohmann::json(*s->cpu_pct_one_core) : nlohmann::json(nullptr)},
+            {"resident_bytes", (s && s->resident_bytes) ? nlohmann::json(*s->resident_bytes) : nlohmann::json(nullptr)},
+            {"history_samples", history_.size()},
+            {"history_dropped", history_.dropped()},
+        };
+        const auto *lvl = getServer().getLevel();
+        return {
+            {"schema_version", 1},
+            {"optimizer_version", OPTIMIZER_VERSION},
+            {"runtime", {
+                {"endstone", endstone_},
+                {"bedrock", bedrock_},
+                {"api", api_},
+                {"os", os_name},
+                {"arch", architecture},
+                {"support", name(support_)},
+                {"world", lvl ? nlohmann::json(lvl->getName()) : nlohmann::json(nullptr)},
+                {"pinned_match", fp.pinned_match},
+                {"executable_sha256", fp.executable_sha256 ? nlohmann::json(*fp.executable_sha256) : nlohmann::json(nullptr)},
+            }},
+            {"telemetry", std::move(tel)},
+            {"policies", addon_engine_.policies().status_json()},
+            {"addons", addon_engine_.summary_json(elapsed_uptime_s(), api_)},
+            {"workload", entity_governor_.status_json()},
+            {"autotuning", autotuning_.status_json()},
+            {"native_diagnostics", {
+                {"status", native_diagnostics_.status_json()},
+                {"process", native_diagnostics_.process_json()},
+                {"incidents", native_diagnostics_.incidents_json()},
+                {"observer", native_observer_status_json()},
+            }},
+            {"workers", worker_pool_.status_json()},
+            {"world_preparation", world_prep_.status_json()},
+            {"capabilities", capability_layer_json(fp, caps, extensions_.active_capabilities())},
+            {"gate_a_status", "unsupported"},
+            {"gate_b_status", "open"},
+            {"bedrock_engine_multithreading", false},
+            {"durable_generation_verified", nullptr},
+            {"ipc", ipc_server_.status_json()},
+        };
+    }
+
+    ipc::Response handle_ipc_request(const ipc::Request &req) {
+        ipc::Response res;
+        res.id = req.id;
+        const auto &a = req.action;
+        const auto &p = req.params;
+        auto ok = [&](nlohmann::json payload, std::string code = "ok") {
+            res.ok = true;
+            res.code = std::move(code);
+            res.payload = std::move(payload);
+            return res;
+        };
+        auto fail = [&](std::string code, std::string message) {
+            res.ok = false;
+            res.code = std::move(code);
+            res.payload = {{"error", std::move(message)}};
+            return res;
+        };
+        if (a == "ping") return ok({{"pong", true}, {"optimizer_version", OPTIMIZER_VERSION}});
+        if (a == "snapshot.get") return ok(ipc_snapshot_json());
+
+        // Stage 2: Add-on Performance Engine
+        if (a == "addons.set_mode") {
+            const auto mode_str = p.value("mode", std::string{});
+            const auto m = parse_profiling_mode(mode_str);
+            if (!m) return fail("invalid_param", "Invalid profiling mode (off, basic, detailed, adaptive)");
+            addon_engine_.profiler().set_mode(*m);
+            config_.addon_engine.profiling_mode = std::string(name(*m));
+            return ok({{"profiling_mode", name(*m)}});
+        }
+        if (a == "addons.audit") return ok(addon_engine_.audit_current(api_));
+        if (a == "addons.hotspots") return ok(hotspots_json(detect_hotspots(addon_engine_.profiler().snapshot(elapsed_uptime_s()))));
+        if (a == "addons.history") {
+            nlohmann::json items = nlohmann::json::array();
+            for (const auto &h : addon_engine_.profiler().history()) items.push_back(profiler_snapshot_json(h));
+            return ok({{"entries", std::move(items)}});
+        }
+        if (a == "addons.policies") return ok(addon_engine_.policies().status_json());
+        if (a == "addons.set_policy") {
+            const auto id = p.value("id", std::string{});
+            const auto mode_str = p.value("mode", std::string{});
+            const auto m = parse_policy_mode(mode_str);
+            if (id.empty() || !m) return fail("invalid_param", "Requires valid policy id and mode");
+            if (!addon_engine_.policies().set_policy_mode(id, *m)) return fail("not_found", "Unknown policy id");
+            return ok({{"id", id}, {"mode", name(*m)}});
+        }
+
+        // Stage 3: Workload & Entities
+        if (a == "workload.status") return ok(entity_governor_.status_json());
+        if (a == "workload.set_mode") {
+            const auto m = parse_governor_mode(p.value("mode", std::string{}));
+            if (!m) return fail("invalid_param", "Invalid governor mode");
+            entity_governor_.set_mode(*m, &addon_engine_.policies());
+            config_.entity_governor.mode = std::string(name(*m));
+            return ok({{"mode", name(*m)}});
+        }
+        if (a == "workload.assess") return ok(entity_governor_.export_json());
+        if (a == "workload.hotspots") return ok({{"hotspots", entity_governor_.hotspots_json()}});
+        if (a == "workload.history") return ok({{"entries", entity_governor_.history_json()}});
+        if (a == "workload.incidents") return ok({{"incidents", entity_governor_.incidents_json()}});
+
+        // Stage 4: Autotuning
+        if (a == "autotune.status") return ok(autotuning_.status_json());
+        if (a == "autotune.hardware") return ok(hardware_profile());
+        if (a == "autotune.properties") return ok(autotuning_.export_json());
+        if (a == "autotune.set_profile") {
+            const auto prof = parse_tuning_profile(p.value("profile", std::string{}));
+            if (!prof) return fail("invalid_param", "Invalid tuning profile");
+            autotuning_.set_profile(*prof, &addon_engine_.policies());
+            config_.autotuning.profile = std::string(name(*prof));
+            return ok({{"profile", name(*prof)}});
+        }
+        if (a == "autotune.set_mode") {
+            const auto m = parse_autotuning_mode(p.value("mode", std::string{}));
+            if (!m) return fail("invalid_param", "Invalid autotuning mode");
+            std::string msg;
+            if (!autotuning_.set_mode(*m, msg, &addon_engine_.policies())) return fail("rejected", msg);
+            config_.autotuning.mode = std::string(name(*m));
+            return ok({{"mode", name(*m)}, {"message", msg}});
+        }
+        if (a == "autotune.plan") {
+            const auto text = read_bounded("server.properties", 1024 * 1024);
+            const auto fp = host_fingerprint_.value_or(RuntimeFingerprint{
+                "", std::nullopt, "", std::nullopt, endstone_, bedrock_, api_, windows_x64, false, "", ""});
+            const auto plan = autotuning_.generate_plan(text, hardware_profile(), fp, current_workload_context());
+            return ok(autotuning_.preview_plan(plan));
+        }
+        if (a == "autotune.preview") {
+            if (!autotuning_.last_plan()) return fail("no_plan", "Generate a plan first");
+            return ok(autotuning_.preview_plan(*autotuning_.last_plan()));
+        }
+        if (a == "autotune.apply") {
+            if (!p.value("confirm", false)) return fail("confirmation_required", "Explicit confirm:true required");
+            if (!autotuning_.last_plan()) return fail("no_plan", "Generate a plan first");
+            const bool approved = (autotuning_.mode() == AutotuningMode::Assisted);
+            const auto r = autotuning_.apply_plan(*autotuning_.last_plan(), "server.properties",
+                                                  getDataFolder() / "tuning-backups",
+                                                  approved, config_.autotuning.allow_gameplay_changes);
+            return ok({{"status", name(r.status)}, {"message", r.message}, {"backup_path", r.backup_path}});
+        }
+        if (a == "autotune.rollback") {
+            const auto r = autotuning_.rollback_last("server.properties");
+            return ok({{"status", name(r.status)}, {"message", r.message}});
+        }
+        if (a == "autotune.history") return ok({{"entries", autotuning_.history_json()}});
+
+        // Stage 5: Native Diagnostics & Workers
+        if (a == "diagnostics.process") return ok(native_diagnostics_.process_json());
+        if (a == "diagnostics.hardware") return ok(hardware_profile());
+        if (a == "diagnostics.capabilities") {
+            const auto fp = host_fingerprint_.value_or(RuntimeFingerprint{
+                "", std::nullopt, "", std::nullopt, endstone_, bedrock_, api_, windows_x64, false, "", ""});
+            return ok(capability_layer_json(fp, evaluate_capabilities(fp, extensions_.active_capabilities()),
+                                            extensions_.active_capabilities()));
+        }
+        if (a == "diagnostics.native") return ok(native_observer_status_json());
+        if (a == "diagnostics.incidents") return ok({{"incidents", native_diagnostics_.incidents_json()}});
+        if (a == "workers.status") return ok(worker_pool_.status_json());
+        if (a == "workers.set_enabled") {
+            const bool en = p.value("enabled", true);
+            config_.workers.enabled = en;
+            apply_stage5_config(config_);
+            return ok(worker_pool_.status_json());
+        }
+
+        // Stage 6/7: World Preparation
+        if (a == "worldprep.status") return ok(world_prep_.status_json());
+        if (a == "worldprep.progress") return ok(world_prep_.progress_json());
+        if (a == "worldprep.areas") return ok(world_prep_.areas_json());
+        if (a == "worldprep.retries") return ok(world_prep_.retries_json());
+        if (a == "worldprep.history") return ok(world_prep_.history_json());
+        if (a == "worldprep.about") return ok(WorldPreparationManager::about_json());
+        if (a == "worldprep.recovery") {
+            const auto *lvl = getServer().getLevel();
+            const bool runtime_ok = x64 && (support_ == Support::Supported || support_ == Support::Partial);
+            return ok(world_prep_.recovery_json(lvl ? lvl->getName() : std::string{}, lvl ? lvl->getSeed() : 0, runtime_ok));
+        }
+        if (a == "worldprep.recovery_clear") {
+            if (!p.value("confirm", false)) return fail("confirmation_required", "Explicit confirm:true required");
+            world_prep_.clear_recovery();
+            clear_world_prep_marker();
+            return ok({{"recovery_cleared", true}});
+        }
+        if (a == "worldprep.plan") {
+            const auto doc = p.contains("plan") && p["plan"].is_object()
+                ? p["plan"]
+                : nlohmann::json::parse(read_bounded(getDataFolder() / "pregeneration.json", 65536));
+            const auto plan = world_prep_.plan_operation(parse_world_prep_plan_spec(doc));
+            return ok(plan.preview_json());
+        }
+        if (a == "worldprep.save_plan") {
+            if (!p.contains("plan") || !p["plan"].is_object())
+                return fail("invalid_param", "Requires plan JSON object");
+            const auto spec = parse_world_prep_plan_spec(p["plan"]);
+            const auto plan = build_world_prep_plan(spec);
+            std::filesystem::create_directories(getDataFolder());
+            const auto target = getDataFolder() / "pregeneration.json";
+            const auto tmp = getDataFolder() / "pregeneration.json.eo.tmp";
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            out.exceptions(std::ios::failbit | std::ios::badbit);
+            out << p["plan"].dump(2) << '\n';
+            out.close();
+            std::filesystem::rename(tmp, target);
+            return ok(plan.preview_json());
+        }
+        if (a == "worldprep.start") {
+            if (!p.value("confirm", false)) return fail("confirmation_required", "Explicit confirm:true required");
+            const auto out = world_prep_command({"pregenerate", "start", "confirm"});
+            if (out.starts_with("World preparation ")) return fail("rejected", out);
+            return ok(nlohmann::json::parse(out));
+        }
+        if (a == "worldprep.pause") return ok(nlohmann::json::parse(world_prep_command({"pregenerate", "pause"})));
+        if (a == "worldprep.resume") return ok(nlohmann::json::parse(world_prep_command({"pregenerate", "resume"})));
+        if (a == "worldprep.cancel") return ok(nlohmann::json::parse(world_prep_command({"pregenerate", "cancel"})));
+
+        // Reports & Config
+        if (a == "reports.export") {
+            const auto kind = p.value("kind", std::string("advisor"));
+            if (kind != "advisor" && kind != "optimization" && kind != "workload" && kind != "history")
+                return fail("invalid_param", "Unsupported report kind");
+            const bool html = (kind == "history" || kind == "optimization");
+            const auto msg = queue_report(history_, kind.c_str(), html);
+            return ok({{"message", msg}});
+        }
+        if (a == "config.get") {
+            const auto cfg_path = getDataFolder() / "config.json";
+            if (!std::filesystem::exists(cfg_path)) return ok(Config::defaults());
+            return ok(nlohmann::json::parse(read_bounded(cfg_path, 1024 * 1024), nullptr, false));
+        }
+        if (a == "config.validate") {
+            if (!p.contains("config") || !p["config"].is_object())
+                return fail("invalid_param", "Requires config object");
+            (void)Config::parse(p["config"]);
+            return ok({{"valid", true}});
+        }
+        if (a == "config.apply") {
+            if (!p.value("confirm", false)) return fail("confirmation_required", "Explicit confirm:true required");
+            if (!p.contains("config") || !p["config"].is_object())
+                return fail("invalid_param", "Requires config object");
+            auto next_cfg = Config::parse(p["config"]);
+            const auto cfg_path = getDataFolder() / "config.json";
+            const auto tmp = getDataFolder() / "config.json.eo.tmp";
+            std::filesystem::create_directories(getDataFolder());
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            out.exceptions(std::ios::failbit | std::ios::badbit);
+            out << p["config"].dump(2) << '\n';
+            out.close();
+            std::filesystem::rename(tmp, cfg_path);
+            configure_sampler(next_cfg);
+            config_ = std::move(next_cfg);
+            return ok({{"applied", true}});
+        }
+
+        return fail("unknown_action", "Unsupported IPC action: " + a);
+    }
+
     DiagnosticBudget budget_;
+    ipc::ManagerIpcServer ipc_server_;
+    std::shared_ptr<endstone::Task> ipc_task_;
     WorldPreparationManager world_prep_;
     std::shared_ptr<endstone::Task> world_prep_task_;
     std::filesystem::path world_prep_volume_;

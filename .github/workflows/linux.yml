@@ -52,7 +52,7 @@ jobs:
       - name: Sanitizer tests (ASan + UBSan)
         run: |
           mkdir -p build/san
-          CORE_SRCS="src/Core.cpp src/Analysis.cpp src/EntityAnalysis.cpp src/Topology.cpp src/Advisor.cpp src/CapabilityLayer.cpp src/ChunkPlan.cpp src/AddonEngine.cpp src/WorkloadGovernor.cpp src/AutotuningEngine.cpp src/NativeObserverExtension.cpp src/WorkerPool.cpp src/NativeDiagnostics.cpp src/WorldPreparation.cpp"
+          CORE_SRCS="src/Core.cpp src/Analysis.cpp src/EntityAnalysis.cpp src/Topology.cpp src/Advisor.cpp src/CapabilityLayer.cpp src/ChunkPlan.cpp src/AddonEngine.cpp src/WorkloadGovernor.cpp src/AutotuningEngine.cpp src/NativeObserverExtension.cpp src/WorkerPool.cpp src/NativeDiagnostics.cpp src/WorldPreparation.cpp src/ManagerIpc.cpp"
           echo "$CORE_SRCS" | tr ' ' '\n' | xargs -P4 -I{} bash -c '
             obj="build/san/$(basename "{}" .cpp).o"
             clang++-18 -std=c++20 -stdlib=libc++ -O1 -g -fno-omit-frame-pointer \
