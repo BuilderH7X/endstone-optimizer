@@ -10,17 +10,21 @@
 #include "optimizer/AddonEngine.hpp"
 #include "optimizer/Core.hpp"
 
+#include <array>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -305,10 +309,45 @@ public:
     RecoveryAssessment evaluate_recovery(std::string_view active_world,
                                          std::int64_t active_seed,
                                          bool runtime_capable,
-                                         std::string_view expected_plan_hash = {}) const;
+                                         std::string_view expected_plan_hash = {},
+                                         std::optional<PrepDimension> expected_dimension = std::nullopt) const;
 
 private:
     std::filesystem::path path_;
+};
+
+// Single-threaded coalescing async progress writer (zero Endstone pointers).
+// Guarantees monotonic snapshot ordering so older writes never overwrite newer state.
+class AsyncProgressWriter {
+public:
+    AsyncProgressWriter() = default;
+    AsyncProgressWriter(const AsyncProgressWriter &) = delete;
+    AsyncProgressWriter &operator=(const AsyncProgressWriter &) = delete;
+    ~AsyncProgressWriter();
+
+    void set_path(const std::filesystem::path &path);
+    void enqueue(ProgressRecord record);
+    void flush();
+    void stop();
+    std::string last_error() const;
+    std::uint64_t written_count() const;
+
+private:
+    void ensure_started_locked();
+    void loop();
+
+    mutable std::mutex mutex_;
+    std::condition_variable cv_;
+    std::condition_variable done_cv_;
+    std::thread thread_;
+    std::filesystem::path path_;
+    std::optional<ProgressRecord> pending_;
+    std::uint64_t latest_seq_ = 0;
+    std::uint64_t written_seq_ = 0;
+    std::uint64_t written_count_ = 0;
+    bool stopping_ = false;
+    bool started_ = false;
+    std::string last_error_;
 };
 
 struct ActiveSlot {
@@ -364,9 +403,13 @@ public:
     static constexpr std::size_t kDefaultMaxHistory = 16;
 
     WorldPreparationManager();
+    ~WorldPreparationManager();
 
     void apply_config(const Config::WorldPrepConfig &cfg);
     void set_storage_folder(const std::filesystem::path &folder);
+    void set_async_persistence(bool enabled);
+    bool async_persistence() const { return async_persistence_; }
+    void flush_persistence();
     void register_policies(OptimizationPolicyEngine &engine);
     void set_policy_engine(OptimizationPolicyEngine *engine) { policies_ = engine; }
 
@@ -422,12 +465,13 @@ public:
     static nlohmann::json about_json();
 
 private:
-    std::string allocate_slot_name(int &out_slot_index) const;
+    std::string allocate_slot_name(int &out_slot_index,
+                                   const std::array<bool, kMaxHardwareSlots> &blocked = {}) const;
     bool remove_all_slots(const CommandDispatcher &dispatch, bool throw_on_error);
     void release_save_hold_if_owned(const CommandDispatcher &dispatch);
     void enter_pause(PauseReason reason, bool user_initiated, const CommandDispatcher &dispatch, std::string_view note);
     void finish_operation(PrepState final_state, const CommandDispatcher &dispatch, std::string_view note);
-    void persist_progress();
+    void persist_progress(bool force_sync = false);
     void push_history(PrepState final_state, std::string_view note);
     void sync_policy_state();
     std::uint64_t remaining_chunks() const;
@@ -435,6 +479,8 @@ private:
     Config::WorldPrepConfig config_;
     std::filesystem::path storage_folder_;
     AtomicProgressStore progress_store_;
+    AsyncProgressWriter async_writer_;
+    bool async_persistence_ = true;
     OptimizationPolicyEngine *policies_ = nullptr;
 
     std::optional<WorldPrepPlan> plan_;

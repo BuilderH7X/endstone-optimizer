@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -26,6 +27,9 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
 namespace eo {
@@ -134,6 +138,12 @@ void atomic_replace_file(const fs::path &tmp, const fs::path &target) {
         throw std::runtime_error(std::format("Atomic progress replace failed (Win32 error {})", err));
     }
 #else
+    // Best-effort fsync of temp file prior to rename improves crash atomicity
+    // (does NOT claim power-loss durability / Gate B closure).
+    if (const int fd = ::open(tmp.c_str(), O_RDONLY); fd >= 0) {
+        (void)::fsync(fd);
+        (void)::close(fd);
+    }
     std::error_code ec;
     fs::rename(tmp, target, ec);
     if (ec) {
@@ -141,7 +151,23 @@ void atomic_replace_file(const fs::path &tmp, const fs::path &target) {
         fs::remove(tmp, ignored);
         throw std::runtime_error("Atomic progress replace failed: " + ec.message());
     }
+    if (const auto parent = target.parent_path(); !parent.empty()) {
+        if (const int dir_fd = ::open(parent.c_str(), O_RDONLY); dir_fd >= 0) {
+            (void)::fsync(dir_fd);
+            (void)::close(dir_fd);
+        }
+    }
 #endif
+}
+
+std::uint64_t parse_strict_u64_key(std::string_view s) {
+    if (s.empty()) throw std::runtime_error("Progress retry_counts contains empty key");
+    std::uint64_t value = 0;
+    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), value);
+    if (ec != std::errc{} || ptr != s.data() + s.size()) {
+        throw std::runtime_error("Progress retry_counts contains invalid unsigned integer key");
+    }
+    return value;
 }
 
 std::string compute_plan_hash(const WorldPrepPlanSpec &spec, int effective_cell_chunks,
@@ -778,7 +804,9 @@ ProgressRecord ProgressRecord::from_json(const json &doc) {
     r.schema_version = read_bounded_int(doc, "schema_version", 1, kSchemaVersion, 0);
     if (r.schema_version != kSchemaVersion) throw std::runtime_error("Unsupported progress schema_version");
     r.plan_hash = doc.at("plan_hash").get<std::string>();
+    if (r.plan_hash.size() != 64) throw std::runtime_error("Progress file contains invalid plan_hash length");
     r.world = doc.at("world").get<std::string>();
+    if (r.world.empty()) throw std::runtime_error("Progress file contains empty world name");
     r.seed = read_bounded_i64(doc, "seed", std::numeric_limits<std::int64_t>::min(),
                               std::numeric_limits<std::int64_t>::max());
     const auto dim = parse_prep_dimension(doc.at("dimension").get<std::string>());
@@ -796,6 +824,9 @@ ProgressRecord ProgressRecord::from_json(const json &doc) {
     r.completed_cells = doc.at("completed_cells").get<std::uint64_t>();
     r.completed_chunks = doc.at("completed_chunks").get<std::uint64_t>();
     r.total_chunks = doc.at("total_chunks").get<std::uint64_t>();
+    if (r.completed_cells > r.total_cells || r.completed_chunks > r.total_chunks || r.watermark_index > r.total_cells) {
+        throw std::runtime_error("Progress file contains inconsistent cell/chunk bounds");
+    }
     if (doc.contains("skipped_cells")) {
         for (const auto &v : doc.at("skipped_cells")) {
             r.skipped_cells.push_back(v.get<std::uint64_t>());
@@ -803,7 +834,9 @@ ProgressRecord ProgressRecord::from_json(const json &doc) {
     }
     if (doc.contains("retry_counts") && doc.at("retry_counts").is_object()) {
         for (const auto &[k, v] : doc.at("retry_counts").items()) {
-            r.retry_counts[std::stoull(k)] = v.get<int>();
+            const auto idx = parse_strict_u64_key(k);
+            if (!v.is_number_integer()) throw std::runtime_error("Progress retry_counts value must be integer");
+            r.retry_counts[idx] = v.get<int>();
         }
     }
     r.updated_epoch_ms = doc.value("updated_epoch_ms", std::int64_t{0});
@@ -871,7 +904,8 @@ void AtomicProgressStore::remove() const {
 RecoveryAssessment AtomicProgressStore::evaluate_recovery(std::string_view active_world,
                                                           std::int64_t active_seed,
                                                           bool runtime_capable,
-                                                          std::string_view expected_plan_hash) const {
+                                                          std::string_view expected_plan_hash,
+                                                          std::optional<PrepDimension> expected_dimension) const {
     RecoveryAssessment res;
     if (path_.empty()) return res;
     std::error_code ec;
@@ -889,6 +923,9 @@ RecoveryAssessment AtomicProgressStore::evaluate_recovery(std::string_view activ
         } else if (rec->world != active_world || rec->seed != active_seed) {
             res.state = RecoveryState::BlockedWorldMismatch;
             res.reason = "Persisted progress world name or seed differs from the active world.";
+        } else if (expected_dimension && rec->dimension != *expected_dimension) {
+            res.state = RecoveryState::BlockedWorldMismatch;
+            res.reason = "Persisted progress dimension differs from the requested plan dimension.";
         } else if (!runtime_capable) {
             res.state = RecoveryState::BlockedCapability;
             res.reason = "Current runtime does not satisfy required capability gates for resumption.";
@@ -906,8 +943,115 @@ RecoveryAssessment AtomicProgressStore::evaluate_recovery(std::string_view activ
     return res;
 }
 
+AsyncProgressWriter::~AsyncProgressWriter() {
+    stop();
+}
+
+void AsyncProgressWriter::set_path(const fs::path &path) {
+    flush();
+    std::lock_guard lock(mutex_);
+    path_ = path;
+}
+
+void AsyncProgressWriter::ensure_started_locked() {
+    if (started_) return;
+    stopping_ = false;
+    started_ = true;
+    thread_ = std::thread([this] { loop(); });
+}
+
+void AsyncProgressWriter::enqueue(ProgressRecord record) {
+    {
+        std::lock_guard lock(mutex_);
+        if (path_.empty()) return;
+        ensure_started_locked();
+        pending_ = std::move(record);
+        ++latest_seq_;
+    }
+    cv_.notify_one();
+}
+
+void AsyncProgressWriter::flush() {
+    std::unique_lock lock(mutex_);
+    if (!started_) return;
+    const auto target = latest_seq_;
+    done_cv_.wait(lock, [this, target] { return !pending_.has_value() && written_seq_ >= target; });
+}
+
+void AsyncProgressWriter::stop() {
+    std::thread to_join;
+    {
+        std::lock_guard lock(mutex_);
+        if (!started_) return;
+        stopping_ = true;
+        to_join = std::move(thread_);
+        started_ = false;
+    }
+    cv_.notify_all();
+    if (to_join.joinable()) to_join.join();
+}
+
+std::string AsyncProgressWriter::last_error() const {
+    std::lock_guard lock(mutex_);
+    return last_error_;
+}
+
+std::uint64_t AsyncProgressWriter::written_count() const {
+    std::lock_guard lock(mutex_);
+    return written_count_;
+}
+
+void AsyncProgressWriter::loop() {
+    for (;;) {
+        ProgressRecord snap;
+        std::uint64_t seq = 0;
+        fs::path path;
+        {
+            std::unique_lock lock(mutex_);
+            cv_.wait(lock, [this] { return stopping_ || pending_.has_value(); });
+            if (!pending_.has_value() && stopping_) return;
+            snap = std::move(*pending_);
+            pending_.reset();
+            seq = latest_seq_;
+            path = path_;
+        }
+        std::string err;
+        try {
+            AtomicProgressStore store(path);
+            store.save(snap);
+        } catch (const std::exception &e) {
+            err = e.what();
+        }
+        {
+            std::lock_guard lock(mutex_);
+            written_seq_ = seq;
+            if (err.empty()) {
+                ++written_count_;
+            } else {
+                last_error_ = std::move(err);
+            }
+            if (!pending_.has_value() && written_seq_ >= latest_seq_) {
+                done_cv_.notify_all();
+            }
+        }
+    }
+}
+
 WorldPreparationManager::WorldPreparationManager()
     : rate_tracker_(120.0) {}
+
+WorldPreparationManager::~WorldPreparationManager() {
+    async_writer_.stop();
+}
+
+void WorldPreparationManager::set_async_persistence(bool enabled) {
+    if (!enabled) flush_persistence();
+    async_persistence_ = enabled;
+}
+
+void WorldPreparationManager::flush_persistence() {
+    async_writer_.flush();
+}
 
 void WorldPreparationManager::apply_config(const Config::WorldPrepConfig &cfg) {
     config_ = cfg;
@@ -918,8 +1062,11 @@ void WorldPreparationManager::apply_config(const Config::WorldPrepConfig &cfg) {
 }
 
 void WorldPreparationManager::set_storage_folder(const fs::path &folder) {
+    flush_persistence();
     storage_folder_ = folder;
-    progress_store_.set_path(folder.empty() ? fs::path{} : (folder / "world-preparation-progress.json"));
+    const auto p = folder.empty() ? fs::path{} : (folder / "world-preparation-progress.json");
+    progress_store_.set_path(p);
+    async_writer_.set_path(p);
 }
 
 void WorldPreparationManager::register_policies(OptimizationPolicyEngine &engine) {
@@ -1039,8 +1186,10 @@ bool WorldPreparationManager::on_chunk_load(std::string_view dimension_name, std
     return matched;
 }
 
-std::string WorldPreparationManager::allocate_slot_name(int &out_slot_index) const {
-    std::array<bool, kMaxHardwareSlots> used{};
+std::string WorldPreparationManager::allocate_slot_name(
+    int &out_slot_index,
+    const std::array<bool, kMaxHardwareSlots> &blocked) const {
+    std::array<bool, kMaxHardwareSlots> used = blocked;
     for (const auto &s : slots_) {
         if (s.slot_index >= 0 && s.slot_index < kMaxHardwareSlots) used[static_cast<std::size_t>(s.slot_index)] = true;
     }
@@ -1082,13 +1231,22 @@ void WorldPreparationManager::release_save_hold_if_owned(const CommandDispatcher
 void WorldPreparationManager::enter_pause(PauseReason reason, bool user_initiated,
                                           const CommandDispatcher &dispatch, std::string_view note) {
     if (!active_) return;
+    // Preserve interrupted in-flight cells at the front of retry_queue_ so pause/resume
+    // never drops cells or stalls watermark_index_.
+    for (auto it = slots_.rbegin(); it != slots_.rend(); ++it) {
+        const auto cell_idx = it->cell_index;
+        if (!completed_cell_set_.contains(cell_idx) &&
+            std::find(retry_queue_.begin(), retry_queue_.end(), cell_idx) == retry_queue_.end()) {
+            retry_queue_.push_front(cell_idx);
+        }
+    }
     (void)remove_all_slots(dispatch, false);
     release_save_hold_if_owned(dispatch);
     if (user_initiated) user_paused_ = true;
     pause_reason_ = reason;
     state_ = PrepState::Paused;
     last_note_ = std::string(note);
-    persist_progress();
+    persist_progress(true);
     sync_policy_state();
 }
 
@@ -1128,7 +1286,7 @@ void WorldPreparationManager::finish_operation(PrepState final_state, const Comm
     }
     last_note_ = std::string(note);
     push_history(final_state, note);
-    persist_progress();
+    persist_progress(true);
     sync_policy_state();
 }
 
@@ -1233,6 +1391,9 @@ void WorldPreparationManager::tick(const WorldPrepTickInput &input, const Comman
     // 7. Advance active slots (LoadedObserved -> Settling -> SaveRequested -> remove slot).
     bool progress_changed = false;
     bool any_settling = false;
+    // BDS defers tickingarea name reclamation until the following tick; avoid
+    // reusing a slot name removed during this same tick (HIGH #6 live BDS fix).
+    std::array<bool, kMaxHardwareSlots> removed_this_tick{};
     for (auto it = slots_.begin(); it != slots_.end();) {
         auto &slot = *it;
         if (slot.loaded_chunks.size() >= slot.expected_chunks && !slot.all_loaded_at) {
@@ -1257,6 +1418,9 @@ void WorldPreparationManager::tick(const WorldPrepTickInput &input, const Comman
                 finish_operation(PrepState::Failed, dispatch, last_error_);
                 return;
             }
+            if (slot.slot_index >= 0 && slot.slot_index < kMaxHardwareSlots) {
+                removed_this_tick[static_cast<std::size_t>(slot.slot_index)] = true;
+            }
             completed_cell_set_.insert(slot.cell_index);
             ++completed_cells_;
             completed_chunks_ += slot.expected_chunks;
@@ -1273,6 +1437,9 @@ void WorldPreparationManager::tick(const WorldPrepTickInput &input, const Comman
         if (age_s >= static_cast<double>(plan_->spec.cell_timeout_seconds)) {
             const auto rm_cmd = build_remove_tickingarea_command(plan_->spec.dimension, slot.slot_name);
             if (dispatch) (void)dispatch(rm_cmd);
+            if (slot.slot_index >= 0 && slot.slot_index < kMaxHardwareSlots) {
+                removed_this_tick[static_cast<std::size_t>(slot.slot_index)] = true;
+            }
             const auto cell_idx = slot.cell_index;
             const int retries = ++retry_counts_[cell_idx];
             it = slots_.erase(it);
@@ -1308,7 +1475,7 @@ void WorldPreparationManager::tick(const WorldPrepTickInput &input, const Comman
         if (!next_idx) break;
 
         int slot_num = -1;
-        const std::string slot_name = allocate_slot_name(slot_num);
+        const std::string slot_name = allocate_slot_name(slot_num, removed_this_tick);
         if (slot_num < 0) break;
 
         const auto &cell = plan_->cells[static_cast<std::size_t>(*next_idx)];
@@ -1357,14 +1524,16 @@ RecoveryAssessment WorldPreparationManager::inspect_recovery(std::string_view ac
                                                              std::int64_t active_seed,
                                                              bool runtime_capable) const {
     const std::string expected_hash = plan_ ? plan_->plan_hash : std::string{};
-    return progress_store_.evaluate_recovery(active_world, active_seed, runtime_capable, expected_hash);
+    const std::optional<PrepDimension> expected_dim = plan_ ? std::optional<PrepDimension>(plan_->spec.dimension) : std::nullopt;
+    return progress_store_.evaluate_recovery(active_world, active_seed, runtime_capable, expected_hash, expected_dim);
 }
 
 void WorldPreparationManager::clear_recovery() {
+    flush_persistence();
     progress_store_.remove();
 }
 
-void WorldPreparationManager::persist_progress() {
+void WorldPreparationManager::persist_progress(bool force_sync) {
     if (storage_folder_.empty() || !plan_) return;
     ProgressRecord rec;
     rec.plan_hash = plan_->plan_hash;
@@ -1383,6 +1552,18 @@ void WorldPreparationManager::persist_progress() {
     rec.skipped_cells = skipped_cells_;
     rec.retry_counts = retry_counts_;
     rec.updated_epoch_ms = epoch_ms_now();
+    if (async_persistence_ && !force_sync) {
+        async_writer_.enqueue(std::move(rec));
+        return;
+    }
+    if (async_persistence_ && force_sync) {
+        async_writer_.enqueue(std::move(rec));
+        async_writer_.flush();
+        if (const auto err = async_writer_.last_error(); !err.empty()) {
+            last_error_ = "Progress save failed (previous file preserved): " + err;
+        }
+        return;
+    }
     try {
         progress_store_.save(rec);
     } catch (const std::exception &e) {
@@ -1441,6 +1622,11 @@ json WorldPreparationManager::status_json(Clock::time_point now) const {
         {"governor", governor_.status_json()},
         {"last_note", last_note_},
         {"last_error", last_error_.empty() ? json(nullptr) : json(last_error_)},
+        {"last_async_error", [&]() {
+            const auto err = async_writer_.last_error();
+            return err.empty() ? json(nullptr) : json(err);
+        }()},
+        {"async_persistence", async_persistence_},
         {"gate_b_status", "open"},
         {"durable_generation_verified", nullptr},
     };

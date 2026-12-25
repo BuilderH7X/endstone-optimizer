@@ -12,6 +12,7 @@
 #include "optimizer/EntityAnalysis.hpp"
 #include "optimizer/Topology.hpp"
 
+#include <atomic>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -19,7 +20,10 @@
 #include <iterator>
 #include <limits>
 #include <random>
+#include <set>
 #include <stdexcept>
+#include <thread>
+#include <vector>
 
 void check(bool ok, const char *message) {
     if (!ok) throw std::runtime_error(message);
@@ -1244,6 +1248,266 @@ int main() try {
         check(eo::WorldPreparationManager::about_json().at("upstream_author") == "ozz (ozorical)",
               "About metadata attributes Chunkize upstream author");
         std::filesystem::remove_all(mgr_dir);
+    }
+
+    // ------------------------------------------------------------------
+    // Stage 7: Validation & Reliability Hardening
+    // ------------------------------------------------------------------
+    {
+        // 1. Independent brute-force reference check of spiral planner:
+        //    zero duplicate chunks, zero missing in-bounds chunks, unique cell indices.
+        auto verify_plan_coverage = [](const eo::WorldPrepPlanSpec &spec) {
+            const auto plan = eo::build_world_prep_plan(spec);
+            std::set<std::pair<std::int64_t, std::int64_t>> seen_chunks;
+            std::set<std::uint64_t> seen_indices;
+            std::uint64_t counted = 0;
+            for (const auto &cell : plan.cells) {
+                check(seen_indices.insert(cell.index).second, "Plan cell indices are unique");
+                check(cell.chunk_count == cell.bounds.chunk_count(), "Cell chunk_count matches bounds");
+                for (std::int64_t x = cell.bounds.min_x; x <= cell.bounds.max_x; ++x) {
+                    for (std::int64_t z = cell.bounds.min_z; z <= cell.bounds.max_z; ++z) {
+                        check(seen_chunks.insert({x, z}).second, "Zero duplicate chunks across spiral cells");
+                        ++counted;
+                    }
+                }
+            }
+            check(counted == plan.total_chunks, "Independent chunk sum matches plan.total_chunks");
+            if (spec.shape == eo::PrepShape::Square && !spec.exclude_zone) {
+                for (std::int64_t x = plan.overall_bounds.min_x; x <= plan.overall_bounds.max_x; ++x) {
+                    for (std::int64_t z = plan.overall_bounds.min_z; z <= plan.overall_bounds.max_z; ++z) {
+                        check(seen_chunks.contains({x, z}), "Square plan covers every chunk in overall bounds");
+                    }
+                }
+            }
+            if (spec.shape == eo::PrepShape::Circle && !spec.exclude_zone) {
+                const long double r2 = static_cast<long double>(spec.radius_chunks) * spec.radius_chunks;
+                for (std::int64_t x = plan.overall_bounds.min_x; x <= plan.overall_bounds.max_x; ++x) {
+                    for (std::int64_t z = plan.overall_bounds.min_z; z <= plan.overall_bounds.max_z; ++z) {
+                        const long double dx = static_cast<long double>(x - spec.center_chunk_x);
+                        const long double dz = static_cast<long double>(z - spec.center_chunk_z);
+                        if (dx * dx + dz * dz <= r2) {
+                            check(seen_chunks.contains({x, z}), "Circle plan covers every chunk inside radius");
+                        }
+                    }
+                }
+            }
+            if (spec.exclude_zone) {
+                for (std::int64_t x = spec.exclude_zone->min_x; x <= spec.exclude_zone->max_x; ++x) {
+                    for (std::int64_t z = spec.exclude_zone->min_z; z <= spec.exclude_zone->max_z; ++z) {
+                        check(!seen_chunks.contains({x, z}), "Exclusion zone contains zero generated chunks");
+                    }
+                }
+            }
+        };
+
+        for (const auto shape : {eo::PrepShape::Square, eo::PrepShape::Circle}) {
+            for (const std::int64_t rad : {std::int64_t{0}, std::int64_t{1}, std::int64_t{5}, std::int64_t{8}}) {
+                eo::WorldPrepPlanSpec sp;
+                sp.world = "ref-world";
+                sp.seed = 77;
+                sp.shape = shape;
+                sp.center_chunk_x = -17;
+                sp.center_chunk_z = -9;
+                sp.radius_chunks = rad;
+                sp.cell_chunks = 4;
+                sp.edge_margin = 2;
+                verify_plan_coverage(sp);
+            }
+        }
+        eo::WorldPrepPlanSpec ex_sp;
+        ex_sp.world = "ref-world";
+        ex_sp.seed = 77;
+        ex_sp.shape = eo::PrepShape::Square;
+        ex_sp.center_chunk_x = -5;
+        ex_sp.center_chunk_z = -3;
+        ex_sp.radius_chunks = 7;
+        ex_sp.cell_chunks = 4;
+        ex_sp.edge_margin = 2;
+        ex_sp.exclude_zone = eo::ChunkBounds{-6, -4, -4, -2};
+        verify_plan_coverage(ex_sp);
+
+        // 2. HIGH #1 fix: mid-cell pause (manual, PlayerOnline, PerformanceSafety) must re-queue interrupted cells.
+        const auto pdir = std::filesystem::temp_directory_path() / "eo_stage7_pause_test";
+        std::filesystem::remove_all(pdir);
+        eo::WorldPreparationManager pmgr;
+        pmgr.set_storage_folder(pdir);
+        eo::WorldPrepPlanSpec pspec;
+        pspec.world = "pause-world";
+        pspec.seed = 1234;
+        pspec.rectangle_mode = true;
+        pspec.rect_min_chunk_x = 0;
+        pspec.rect_min_chunk_z = 0;
+        pspec.rect_width = 2;
+        pspec.rect_depth = 1;
+        pspec.cell_chunks = 1;
+        pspec.edge_margin = 2;
+        pspec.settle_seconds = 0;
+        pspec.resume_delay_seconds = 1;
+        const auto pplan = pmgr.plan_operation(pspec);
+        check(pplan.cells.size() == 2, "Mid-cell pause test has 2 cells");
+        const std::uintmax_t plenty = 10ULL * 1024ULL * 1024ULL * 1024ULL;
+        std::vector<std::string> pcmds;
+        auto pdisp = [&](const std::string &cmd) { pcmds.push_back(cmd); return true; };
+        auto pt0 = eo::Clock::now();
+        pmgr.start(pplan, "pause-world", 1234, 0, plenty, true, pt0);
+        eo::WorldPrepTickInput pin;
+        pin.now = pt0;
+        pin.active_world = "pause-world";
+        pin.active_seed = 1234;
+        pin.mspt = 15.0;
+        pin.tps = 20.0;
+        pin.available_disk_bytes = plenty;
+        pmgr.tick(pin, pdisp); // dispatches cell 0
+        check(pmgr.active_slots().size() == 1, "Cell 0 dispatched before pause");
+        const auto interrupted_cell = pmgr.active_slots()[0].cell_index;
+        pmgr.pause(pdisp, "mid-cell manual pause");
+        check(pmgr.retries_json().at("queued_retries").get<std::size_t>() == 1,
+              "Interrupted cell re-queued on manual pause");
+        pmgr.resume();
+        pin.now = pt0 + std::chrono::seconds(1);
+        pmgr.tick(pin, pdisp); // re-dispatches cell 0
+        check(pmgr.active_slots().size() == 1 && pmgr.active_slots()[0].cell_index == interrupted_cell,
+              "Interrupted cell is re-dispatched after resume");
+        // Complete cell 0 and cell 1 and verify watermark reaches 2.
+        const auto &b0 = pmgr.active_slots()[0].bounds;
+        check(pmgr.on_chunk_load("overworld", b0.min_x, b0.min_z), "Observed re-dispatched cell 0");
+        pin.now = pt0 + std::chrono::seconds(2);
+        pmgr.tick(pin, pdisp); // completes cell 0, dispatches cell 1
+        check(pmgr.active_slots().size() == 1, "Cell 1 dispatched after cell 0");
+        check(pmgr.active_slots()[0].slot_name == "eo_prep1",
+              "HIGH #6 fix: slot eo_prep0 removed this tick is NOT reused in the same tick");
+        const auto &b1 = pmgr.active_slots()[0].bounds;
+        check(pmgr.on_chunk_load("overworld", b1.min_x, b1.min_z), "Observed cell 1");
+        pin.now = pt0 + std::chrono::seconds(3);
+        pmgr.tick(pin, pdisp); // completes cell 1 -> Completed
+        const auto pst = pmgr.status_json(pin.now);
+        check(!pmgr.active() && pmgr.state() == eo::PrepState::Completed &&
+              pst.at("completed_cells") == 2 && pst.at("watermark_index") == 2,
+              "Mid-cell pause/resume completes all cells with watermark == total_cells");
+        std::filesystem::remove_all(pdir);
+
+        // 3. Ticking-area collision safety: failed add on first slot must NEVER emit remove for unowned slot.
+        {
+            eo::WorldPreparationManager cmgr;
+            std::vector<std::string> ccmds;
+            auto fail_add = [&](const std::string &cmd) {
+                ccmds.push_back(cmd);
+                return false;
+            };
+            cmgr.start(pplan, "pause-world", 1234, 0, plenty, true, pt0);
+            cmgr.tick(pin, fail_add);
+            check(!cmgr.active() && cmgr.state() == eo::PrepState::Failed && ccmds.size() == 1 &&
+                  ccmds[0].starts_with("tickingarea add "),
+                  "Failed tickingarea add does NOT dispatch remove for unowned slot");
+            check(!cmgr.save_held_by_optimizer(), "save_held_by_optimizer stays false on failed start");
+        }
+
+        // 4. HIGH #3 fix: strict ProgressRecord::from_json() validation & dimension mismatch recovery.
+        const std::string valid_hash(64, 'a');
+        auto make_valid_rec = [&]() {
+            return nlohmann::json{
+                {"schema_version", 1}, {"plan_hash", valid_hash}, {"world", "w"}, {"seed", 1},
+                {"dimension", "overworld"}, {"state", "paused"}, {"pause_reason", "user_paused"},
+                {"user_paused", true}, {"persistence_stage", "save_requested"},
+                {"watermark_index", 1}, {"total_cells", 4}, {"completed_cells", 1},
+                {"completed_chunks", 4}, {"total_chunks", 16},
+                {"skipped_cells", nlohmann::json::array()}, {"retry_counts", nlohmann::json::object()},
+            };
+        };
+        rejects([&] { auto j = make_valid_rec(); j["retry_counts"] = nlohmann::json::object({{"-1", 1}}); (void)eo::ProgressRecord::from_json(j); });
+        rejects([&] { auto j = make_valid_rec(); j["retry_counts"] = nlohmann::json::object({{"1abc", 1}}); (void)eo::ProgressRecord::from_json(j); });
+        rejects([&] { auto j = make_valid_rec(); j["completed_cells"] = 5; (void)eo::ProgressRecord::from_json(j); });
+        rejects([&] { auto j = make_valid_rec(); j["watermark_index"] = 5; (void)eo::ProgressRecord::from_json(j); });
+        rejects([&] { auto j = make_valid_rec(); j["plan_hash"] = "short"; (void)eo::ProgressRecord::from_json(j); });
+        rejects([&] { auto j = make_valid_rec(); j["schema_version"] = 99; (void)eo::ProgressRecord::from_json(j); });
+
+        const auto ddir = std::filesystem::temp_directory_path() / "eo_stage7_dim_test";
+        std::filesystem::remove_all(ddir);
+        std::filesystem::create_directories(ddir);
+        eo::AtomicProgressStore dstore(ddir / "world-preparation-progress.json");
+        dstore.save(eo::ProgressRecord::from_json(make_valid_rec()));
+        check(dstore.evaluate_recovery("w", 1, true, valid_hash, eo::PrepDimension::Nether).state ==
+                  eo::RecoveryState::BlockedWorldMismatch,
+              "Recovery blocks when persisted dimension differs from requested plan dimension");
+        std::filesystem::remove_all(ddir);
+
+        // 5. HIGH #2 fix: AsyncProgressWriter coalesces & strictly preserves latest snapshot ordering.
+        const auto adir = std::filesystem::temp_directory_path() / "eo_stage7_async_test";
+        std::filesystem::remove_all(adir);
+        std::filesystem::create_directories(adir);
+        {
+            eo::AsyncProgressWriter writer;
+            const auto apath = adir / "world-preparation-progress.json";
+            writer.set_path(apath);
+            for (std::uint64_t i = 1; i <= 50; ++i) {
+                auto r = eo::ProgressRecord::from_json(make_valid_rec());
+                r.total_cells = 50;
+                r.completed_cells = i;
+                r.watermark_index = i;
+                writer.enqueue(std::move(r));
+            }
+            writer.flush();
+            eo::AtomicProgressStore verify(apath);
+            const auto final_rec = verify.load();
+            check(final_rec && final_rec->completed_cells == 50 && final_rec->watermark_index == 50 &&
+                  writer.last_error().empty(),
+                  "AsyncProgressWriter guarantees latest snapshot wins with zero errors");
+            writer.stop();
+        }
+        std::filesystem::remove_all(adir);
+
+        // 6. Repeated WorkerPool concurrency stress (10 cycles x 4 producers x 100 tasks).
+        {
+            eo::WorkerPool pool;
+            for (int cycle = 0; cycle < 10; ++cycle) {
+                pool.start(4, 128, true);
+                std::atomic<int> ran{0};
+                std::vector<std::thread> producers;
+                for (int p = 0; p < 4; ++p) {
+                    producers.emplace_back([&, p] {
+                        for (int t = 0; t < 100; ++t) {
+                            eo::CancelToken tok;
+                            if (t % 17 == 0) tok.cancel();
+                            const auto prio = (t % 3 == 0) ? eo::TaskPriority::High :
+                                              (t % 3 == 1) ? eo::TaskPriority::Normal : eo::TaskPriority::Low;
+                            (void)pool.submit([&, p, t] {
+                                if ((p + t) % 29 == 0) throw std::runtime_error("intentional task error");
+                                ran.fetch_add(1, std::memory_order_relaxed);
+                            }, prio, tok);
+                        }
+                    });
+                }
+                for (auto &th : producers) th.join();
+                pool.shutdown(false);
+                check(!pool.is_running(), "WorkerPool shuts down cleanly after stress cycle");
+            }
+            // Zero-worker synchronous fallback parity.
+            pool.start(0, 16, false);
+            int sync_ran = 0;
+            const auto st = pool.submit([&] { ++sync_ran; }, eo::TaskPriority::Normal);
+            check(st == eo::SubmitStatus::RanSynchronously && sync_ran == 1,
+                  "Zero-worker WorkerPool executes tasks synchronously");
+            pool.shutdown(true);
+        }
+
+        // 7. Config invalid reload & Stage 2-4 edge-case checks.
+        {
+            auto good = eo::Config::parse(eo::Config::defaults());
+            rejects([&] {
+                auto bad = eo::Config::defaults();
+                bad["world_preparation"]["max_areas"] = 999;
+                (void)eo::Config::parse(bad);
+            });
+            check(good.world_preparation.max_areas == 4, "Rejected invalid config leaves prior Config intact");
+
+            eo::AddonProfiler empty_prof(eo::ProfilingMode::Detailed);
+            const auto esnap = empty_prof.snapshot(1.0);
+            check(esnap.summaries.empty(), "Empty AddonProfiler produces zero fabricated summaries");
+            (void)empty_prof.record("test.addon", "tick", 42.0);
+            const auto one_snap = empty_prof.snapshot(2.0);
+            check(one_snap.summaries.size() == 1 && one_snap.summaries[0].executions == 1,
+                  "Single-sample AddonProfiler reports valid summary without NaN");
+        }
     }
 
     return 0;

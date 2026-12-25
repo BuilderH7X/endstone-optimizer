@@ -130,8 +130,10 @@ public:
             world_prep_task_.reset();
         }
         try {
-            world_prep_.cancel(make_world_prep_dispatcher(), "Server shutdown");
-            clear_world_prep_marker();
+            if (world_prep_.active()) {
+                world_prep_.cancel(make_world_prep_dispatcher(), "Server shutdown");
+                clear_world_prep_marker();
+            }
         } catch (const std::exception &error) {
             getLogger().warning("[PREGEN-001] {}", error.what());
         }
@@ -495,6 +497,10 @@ private:
                 const auto avail = std::filesystem::space(volume, ec);
                 const auto avail_bytes = ec ? std::uintmax_t(-1) : avail.available;
                 const auto marker = getDataFolder() / "pregeneration-active";
+                if (std::filesystem::exists(marker, ec) && !ec) {
+                    return "World preparation operation rejected: an interrupted pregeneration-active marker exists. "
+                           "Inspect /eo pregenerate recovery and clear with /eo pregenerate recovery clear.";
+                }
                 world_prep_.start(plan, active_world, active_seed, server.getOnlinePlayers().size(),
                                   avail_bytes, runtime_ok, Clock::now());
                 world_prep_volume_ = volume;
@@ -796,8 +802,10 @@ private:
             world_prep_task_.reset();
         }
         try {
-            world_prep_.cancel(make_world_prep_dispatcher(), "Configuration reload");
-            clear_world_prep_marker();
+            if (world_prep_.active()) {
+                world_prep_.cancel(make_world_prep_dispatcher(), "Configuration reload");
+                clear_world_prep_marker();
+            }
         } catch (const std::exception &error) {
             getLogger().warning("[PREGEN-001] {}", error.what());
         }

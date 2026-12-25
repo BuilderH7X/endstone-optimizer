@@ -97,6 +97,8 @@ int main() {
 
     // 4. Scheduler tick overhead (4 active slots, steady state, no I/O).
     eo::WorldPreparationManager mgr;
+    mgr.set_storage_folder(dir);
+    mgr.set_async_persistence(true);
     auto fast_spec = spec;
     fast_spec.radius_chunks = 16;
     const auto fast_plan = mgr.plan_operation(fast_spec);
@@ -126,6 +128,22 @@ int main() {
         tick_us.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
     }
     mgr.cancel(noop, "bench done");
+
+    // 5. Async progress enqueue overhead on main thread (vs sync ~6.7 ms save).
+    eo::AsyncProgressWriter async_writer;
+    async_writer.set_path(dir / "world-preparation-progress.json");
+    std::vector<double> async_enqueue_us;
+    async_enqueue_us.reserve(kTrials);
+    for (int i = 0; i < kTrials; ++i) {
+        rec.completed_cells = static_cast<std::uint64_t>(i);
+        rec.completed_chunks = static_cast<std::uint64_t>(i) * 36;
+        const auto t0 = Clock::now();
+        async_writer.enqueue(rec);
+        const auto t1 = Clock::now();
+        async_enqueue_us.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+    }
+    async_writer.flush();
+    async_writer.stop();
     std::filesystem::remove_all(dir);
 
     nlohmann::json out = {
@@ -136,7 +154,8 @@ int main() {
         {"active_slots_during_tick_bench", 4},
         {"sink", static_cast<int>(sink)},
         {"plan_generation", summarize(std::move(plan_us))},
-        {"atomic_progress_save", summarize(std::move(save_us))},
+        {"atomic_progress_save_sync", summarize(std::move(save_us))},
+        {"async_progress_enqueue_main_thread", summarize(std::move(async_enqueue_us))},
         {"governor_eval_per_call", summarize(std::move(gov_us))},
         {"scheduler_tick", summarize(std::move(tick_us))},
     };
