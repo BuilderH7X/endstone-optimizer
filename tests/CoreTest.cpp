@@ -1,6 +1,7 @@
 #include "optimizer/AddonEngine.hpp"
 #include "optimizer/Analysis.hpp"
 #include "optimizer/Advisor.hpp"
+#include "optimizer/WorkloadGovernor.hpp"
 #include "optimizer/CapabilityLayer.hpp"
 #include "optimizer/ChunkPlan.hpp"
 #include "optimizer/EntityAnalysis.hpp"
@@ -626,6 +627,122 @@ int main() try {
         }
         check(rolled_back && pol_json["overrides"][0]["state"] == "inactive_override",
               "Policy engine confirms rollback state and tags unloaded overrides inactive");
+    }
+
+    // Stage 3: Entity classification, spatial bucketing, hotspots, correlation, assessment, governor & incidents
+    {
+        check(classify_entity("minecraft:player", true, false, false).category == EntityCategory::Player &&
+              classify_entity("minecraft:player", true, false, false).source == ClassificationSource::EndstoneSdk,
+              "Classify player via SDK");
+        check(classify_entity("minecraft:item", false, true, false).category == EntityCategory::Item,
+              "Classify item via SDK");
+        check(classify_entity("minecraft:zombie", false, false, true).category == EntityCategory::Monster &&
+              classify_entity("minecraft:cow", false, false, true).category == EntityCategory::Animal &&
+              classify_entity("minecraft:villager_v2", false, false, true).category == EntityCategory::Villager &&
+              classify_entity("minecraft:arrow", false, false, false).category == EntityCategory::Projectile &&
+              classify_entity("minecraft:minecart", false, false, false).category == EntityCategory::Vehicle,
+              "Classify known vanilla entity categories");
+        const auto custom_cls = classify_entity("myaddon:custom_boss", false, false, true);
+        check(custom_cls.category == EntityCategory::Custom &&
+              custom_cls.source == ClassificationSource::CustomNamespace,
+              "Preserve custom entity namespace");
+        check(classify_entity("minecraft:unknown_future_mob", false, false, true).category == EntityCategory::MobOther,
+              "Fallback unknown mob to MobOther");
+
+        // Negative floor-division region bucketing (4 chunks = 64 blocks)
+        check(region_coord(0.0, 4) == 0 && region_coord(63.9, 4) == 0 && region_coord(64.0, 4) == 1 &&
+              region_coord(-0.1, 4) == -1 && region_coord(-64.0, 4) == -1 && region_coord(-64.1, 4) == -2,
+              "Negative floor division for spatial region coords");
+
+        // Config & command validation for entity_governor
+        auto eg_doc = Config::defaults();
+        eg_doc["entity_governor"]["mode"] = "adaptive";
+        eg_doc["entity_governor"]["region_size_chunks"] = 8;
+        const auto eg_cfg = Config::parse(eg_doc);
+        check(eg_cfg.entity_governor.mode == "adaptive" && eg_cfg.entity_governor.region_size_chunks == 8,
+              "Stage 3 entity_governor config parsing");
+        eg_doc["entity_governor"]["mode"] = "auto_delete";
+        rejects([&] { (void)Config::parse(eg_doc); });
+        check(valid_command({"governor"}) && valid_command({"governor", "status"}) &&
+              valid_command({"governor", "policies"}) && valid_command({"governor", "incidents"}) &&
+              valid_command({"governor", "assess"}) && valid_command({"governor", "mode", "adaptive"}) &&
+              valid_command({"entities", "history"}) && valid_command({"entities", "export"}) &&
+              !valid_command({"governor", "mode", "purge"}),
+              "Stage 3 /eo governor command validation");
+
+        // Shared policy engine registration & rollback
+        OptimizationPolicyEngine shared_pol;
+        EntityGovernor gov;
+        gov.register_policies(shared_pol);
+        EntityGovernorConfig gc;
+        gc.mode = GovernorMode::Adaptive;
+        gc.entity_warning_threshold = 100;
+        gc.region_density_threshold = 20;
+        gc.region_size_chunks = 4;
+        gc.max_tracked_regions = 16;
+        gc.max_history = 12;
+        gc.recovery_seconds = 10;
+        gc.slow_mspt_threshold = 40.0;
+        gov.apply_config(gc, &shared_pol);
+        check(shared_pol.policy_mode("adaptive-entity-sampling") == PolicyMode::Enabled,
+              "EntityGovernor registers into shared Stage 2 policy engine");
+
+        // Deduplication, invalid skip, moving count, region tracking, multi-window hotspot & incident lifecycle
+        std::vector<ActorSample> actors;
+        for (int i = 0; i < 25; ++i) {
+            actors.push_back({static_cast<std::uint64_t>(i + 1), "minecraft:cow", "overworld",
+                              -10.0, -10.0, (i < 5 ? 1.0 : 0.0), false, false, true, true});
+        }
+        actors.push_back({1, "minecraft:cow", "overworld", -10.0, -10.0, 0.0, false, false, true, true}); // duplicate
+        actors.push_back({999, "minecraft:cow", "overworld", 0.0, 0.0, 0.0, false, false, true, false});  // invalid
+
+        Sample s;
+        s.uptime_s = 1.0; s.mspt = 50.0; s.tps = 19.0; s.players = 1;
+        const auto snap1 = gov.observe(actors, actors.size(), s, 0, 50.0, &shared_pol);
+        check(snap1.observed_count == 25 && snap1.duplicates_skipped == 1 && snap1.invalid_skipped == 1 &&
+              snap1.moving_count == 5 && snap1.peak_region_x == -1 && snap1.peak_region_z == -1 && snap1.complete,
+              "EntitySnapshot deduplicates, skips invalid, tracks moving count & negative regions");
+
+        // Feed 2 more high-pressure windows -> hotspot escalates (>=3 windows), stride doubles (3 checks), incident activates
+        s.uptime_s = 5.0; s.mspt = 55.0;
+        gov.observe(actors, actors.size(), s, 2, 50.0, &shared_pol);
+        s.uptime_s = 10.0; s.mspt = 60.0;
+        gov.observe(actors, actors.size(), s, 4, 50.0, &shared_pol);
+        check(gov.sampling_stride() == 2, "Adaptive EntityGovernor doubles stride after 3 pressure checks");
+        check(!gov.hotspots_json().empty() && gov.hotspots_json()[0]["state"] == "active",
+              "Multi-window spatial hotspot detected");
+        check(!gov.incidents_json().empty() && gov.incidents_json()[0]["state"] == "active",
+              "Incident transitions from detected to active across windows");
+
+        // Dismiss hotspot keeps underlying evidence
+        const std::string hid = gov.hotspots_json()[0]["hotspot_id"].get<std::string>();
+        check(gov.dismiss_hotspot(hid) && gov.hotspots_json()[0]["state"] == "dismissed",
+              "Hotspot dismissal retains history entry");
+
+        // Recovery hysteresis + cooldown restores stride to 1x and resolves incident
+        std::vector<ActorSample> calm = {{100, "minecraft:pig", "nether", 10.0, 10.0, 0.0, false, false, true, true}};
+        for (int i = 0; i < 6; ++i) {
+            s.uptime_s = 25.0 + i * 5.0; s.mspt = 15.0; s.tps = 20.0;
+            gov.observe(calm, calm.size(), s, 0, 20.0, &shared_pol);
+        }
+        check(gov.sampling_stride() == 1, "Adaptive EntityGovernor restores stride after cooldown and headroom");
+        check(gov.incidents_json()[0]["state"] == "resolved", "Incident resolves cleanly after recovery windows");
+
+        // Correlation & multi-factor assessment honesty
+        const auto corr = gov.correlate();
+        check(corr["proves_causation"] == false && corr["pearson_r"]["entities_vs_mspt"].is_number(),
+              "Governor correlation computes Pearson r and never claims causation");
+        const auto assess = gov.assess_workload();
+        check(assess["proves_causation"] == false && assess.contains("classification") && assess.contains("confidence"),
+              "Workload assessment returns classification, confidence, and proves_causation=false");
+
+        // Disabled mode drops observations cleanly & rolls policy back
+        gov.set_mode(GovernorMode::Disabled, &shared_pol);
+        check(shared_pol.policy_mode("entity-workload-monitoring") == PolicyMode::Disabled,
+              "Disabling governor updates shared policy engine");
+        (void)gov.observe(calm, calm.size(), s, 0, 10.0, &shared_pol);
+        check(gov.status_json()["dropped_observations"].get<std::uint64_t>() == 1,
+              "Disabled governor skips ingestion and counts dropped observation");
     }
 
     return 0;

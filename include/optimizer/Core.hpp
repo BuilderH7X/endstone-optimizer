@@ -59,6 +59,19 @@ struct Config {
         std::map<std::string, AddonOverrideConfig, std::less<>> overrides;
     } addon_engine;
 
+    // Optional Stage 3 entity workload & governor configuration (schema v3 additive).
+    struct EntityGovConfig {
+        std::string mode = "monitoring";
+        int entity_warning_threshold = 500;
+        int region_density_threshold = 64;
+        int region_size_chunks = 4;
+        int max_tracked_regions = 256;
+        int max_history = 60;
+        int spatial_interval_seconds = 30;
+        double collection_budget_us = 2500.0;
+        int recovery_seconds = 30;
+    } entity_governor;
+
     static Config parse(const nlohmann::json &document);
     static Config load(const std::filesystem::path &file);
     static nlohmann::json defaults();

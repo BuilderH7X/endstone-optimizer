@@ -69,7 +69,12 @@ json Config::defaults() {
         {"addon_engine", {{"enabled", true}, {"profiling_mode", "basic"}, {"metadata_cache", true},
                           {"dependency_cache", true}, {"adaptive_backoff", false},
                           {"sample_interval_ticks", 40}, {"max_history_snapshots", 32},
-                          {"overhead_budget_us", 500.0}, {"overrides", json::object()}}}};
+                          {"overhead_budget_us", 500.0}, {"overrides", json::object()}}},
+        {"entity_governor", {{"mode", "monitoring"}, {"entity_warning_threshold", 500},
+                             {"region_density_threshold", 64}, {"region_size_chunks", 4},
+                             {"max_tracked_regions", 256}, {"max_history", 60},
+                             {"spatial_interval_seconds", 30}, {"collection_budget_us", 2500.0},
+                             {"recovery_seconds", 30}}}};
 }
 
 Config Config::parse(const json &root) {
@@ -152,6 +157,29 @@ Config Config::parse(const json &root) {
                     c.addon_engine.overrides.emplace(k, std::move(ov));
                 }
             }
+        }
+        if (root.contains("entity_governor")) {
+            const auto &eg = section(root, "entity_governor");
+            c.entity_governor.mode = value(eg, "mode", c.entity_governor.mode);
+            if (c.entity_governor.mode != "disabled" && c.entity_governor.mode != "monitoring" &&
+                c.entity_governor.mode != "advisory" && c.entity_governor.mode != "adaptive")
+                throw std::runtime_error("entity_governor.mode must be disabled, monitoring, advisory or adaptive");
+            c.entity_governor.entity_warning_threshold = value(eg, "entity_warning_threshold", c.entity_governor.entity_warning_threshold);
+            c.entity_governor.region_density_threshold = value(eg, "region_density_threshold", c.entity_governor.region_density_threshold);
+            c.entity_governor.region_size_chunks = value(eg, "region_size_chunks", c.entity_governor.region_size_chunks);
+            c.entity_governor.max_tracked_regions = value(eg, "max_tracked_regions", c.entity_governor.max_tracked_regions);
+            c.entity_governor.max_history = value(eg, "max_history", c.entity_governor.max_history);
+            c.entity_governor.spatial_interval_seconds = value(eg, "spatial_interval_seconds", c.entity_governor.spatial_interval_seconds);
+            c.entity_governor.collection_budget_us = value(eg, "collection_budget_us", c.entity_governor.collection_budget_us);
+            c.entity_governor.recovery_seconds = value(eg, "recovery_seconds", c.entity_governor.recovery_seconds);
+            range(c.entity_governor.entity_warning_threshold, 100, 50000, "entity_governor.entity_warning_threshold");
+            range(c.entity_governor.region_density_threshold, 16, 4096, "entity_governor.region_density_threshold");
+            range(c.entity_governor.region_size_chunks, 1, 16, "entity_governor.region_size_chunks");
+            range(c.entity_governor.max_tracked_regions, 16, 1024, "entity_governor.max_tracked_regions");
+            range(c.entity_governor.max_history, 8, 240, "entity_governor.max_history");
+            range(c.entity_governor.spatial_interval_seconds, 5, 3600, "entity_governor.spatial_interval_seconds");
+            range(c.entity_governor.collection_budget_us, 100, 20000, "entity_governor.collection_budget_us");
+            range(c.entity_governor.recovery_seconds, 5, 600, "entity_governor.recovery_seconds");
         }
     }
     range(c.interval, 1, 1200, "sample_interval_ticks");
@@ -241,8 +269,12 @@ bool valid_command(const std::vector<std::string> &args) {
                (args[0] == "addons" && args[1] == "profile" &&
                 (args[2] == "basic" || args[2] == "detailed" || args[2] == "adaptive" ||
                  args[2] == "off" || args[2] == "status")) ||
-               (args[0] == "addons" && args[1] == "policy" && !args[2].empty() && args[2].size() <= 64);
+               (args[0] == "addons" && args[1] == "policy" && !args[2].empty() && args[2].size() <= 64) ||
+               (args[0] == "governor" && args[1] == "mode" &&
+                (args[2] == "disabled" || args[2] == "monitoring" || args[2] == "advisory" || args[2] == "adaptive"));
     if (args.size() == 2) {
+        if (args[0] == "governor")
+            return args[1] == "status" || args[1] == "policies" || args[1] == "incidents" || args[1] == "assess";
         if (args[0] == "addons")
             return args[1] == "list" || args[1] == "audit" || args[1] == "hotspots" ||
                    args[1] == "policies" || args[1] == "history" || args[1] == "export";
@@ -256,7 +288,8 @@ bool valid_command(const std::vector<std::string> &args) {
         if (args[0] == "report") return args[1] == "html" || args[1] == "optimization";
         if (args[0] == "entities")
             return args[1] == "stats" || args[1] == "types" || args[1] == "dimensions" ||
-                   args[1] == "density" || args[1] == "queries" || args[1] == "hotspots";
+                   args[1] == "density" || args[1] == "queries" || args[1] == "hotspots" ||
+                   args[1] == "history" || args[1] == "export";
         if (args[0] == "optimize")
             return args[1] == "status" || args[1] == "modules" || args[1] == "conflicts" ||
                    args[1] == "validation" || args[1] == "diagnostics";
@@ -267,7 +300,7 @@ bool valid_command(const std::vector<std::string> &args) {
         return false;
     }
     if (args.size() != 1) return false;
-    for (const auto action : {"help", "status", "version", "tps", "stats", "modules", "compatibility", "report", "reload", "ticks", "spikes", "memory", "addons", "threads", "hotspots", "hardware"})
+    for (const auto action : {"help", "status", "version", "tps", "stats", "modules", "compatibility", "report", "reload", "ticks", "spikes", "memory", "addons", "threads", "hotspots", "hardware", "governor"})
         if (args[0] == action) return true;
     return false;
 }

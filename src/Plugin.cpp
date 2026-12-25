@@ -5,6 +5,7 @@
 #include "optimizer/Pregeneration.hpp"
 #include "optimizer/EntityAnalysis.hpp"
 #include "optimizer/Topology.hpp"
+#include "optimizer/WorkloadGovernor.hpp"
 
 #include <endstone/event/server/plugin_disable_event.h>
 #include <endstone/event/server/plugin_enable_event.h>
@@ -82,6 +83,8 @@ public:
             getLogger().warning("[ADDON-001] Plugin lifecycle event hooks unavailable; cache uses generation fallback");
         }
         apply_addon_engine_config(config_);
+        entity_governor_.register_policies(addon_engine_.policies());
+        apply_governor_config(config_);
         capture_plugin_snapshots();
         try {
             configure_sampler(config_);
@@ -124,7 +127,7 @@ public:
         const bool admin = action == "benchmark" || action == "debug" || action == "report" || action == "reload" ||
                            action == "profile" || action == "spikes" || action == "addons" || action == "hotspots" ||
                            action == "optimize" || action == "entities" || action == "advisor" || action == "tune" ||
-                           action == "pregenerate";
+                           action == "pregenerate" || action == "governor";
         if (!allowed(admin, sender.hasPermission(admin_permission))) {
             send("You do not have permission to run this action.");
             return true;
@@ -229,8 +232,22 @@ public:
         } else if (action == "addons") {
             handle_addons_command(sender, args);
         } else if (action == "entities") {
-            if (args[1] == "hotspots" || args[1] == "queries") {
+            if (args[1] == "queries") {
                 send("Use the isolated benchmark runner for query counters and the offline profile analyzer for hotspots.");
+            } else if (args[1] == "hotspots") {
+                const auto hs = entity_governor_.hotspots_json();
+                if (hs.empty()) send("No multi-window spatial hotspots detected.");
+                else for (const auto &h : hs)
+                    send(std::format("[{}] {} ({},{}) | {} entities | {}",
+                                     h["severity"].get<std::string>(), h["dimension"].get<std::string>(),
+                                     h["region_x"].get<int>(), h["region_z"].get<int>(),
+                                     h["entity_count"].get<std::size_t>(), h["state"].get<std::string>()));
+            } else if (args[1] == "history") {
+                const auto h = entity_governor_.history_json();
+                send(std::format("Entity workload snapshots retained: {} | governor mode: {}",
+                                 h.size(), name(entity_governor_.mode())));
+            } else if (args[1] == "export") {
+                send(queue_report(history_, "workload", false));
             } else if (entity_history_.empty()) {
                 send("Entity observations unavailable. Enable entity_analysis.enabled and reload.");
             } else {
@@ -241,6 +258,8 @@ public:
                 const auto prefix = entry.value("complete", false) ? "Sampled loaded actors" : "Partial actor observation";
                 send(std::format("{} | {} | {}", prefix, field, line.substr(0, 360)));
             }
+        } else if (action == "governor") {
+            handle_governor_command(sender, args);
         } else if (action == "optimize") {
             const auto state = optimization_report();
             if (args[1] == "modules") {
@@ -435,6 +454,9 @@ private:
             std::unordered_map<CellKey, std::size_t, CellHash> cells;
             cells.reserve(actor_limit / 4 + 1);
             std::unordered_map<const endstone::Dimension *, std::string> dimension_names;
+            std::vector<ActorSample> actor_samples;
+            const bool feed_governor = entity_governor_.should_sample(sample.uptime_s, config_.entity_governor.spatial_interval_seconds);
+            if (feed_governor) actor_samples.reserve(actor_limit);
             std::size_t custom = 0, vanilla = 0, omitted = 0, peak_cell = 0;
             for (std::size_t i = 0; i < actor_limit; ++i) {
                 const auto *actor = actors[i];
@@ -455,8 +477,31 @@ private:
                                          static_cast<int>(std::floor(z / 16))};
                     peak_cell = std::max(peak_cell, ++cells[bucket]);
                 }
+                if (feed_governor) {
+                    const auto vel = actor->getVelocity();
+                    const double vx = vel.getX(), vy = vel.getY(), vz = vel.getZ();
+                    ActorSample as;
+                    as.runtime_id = actor->getRuntimeId();
+                    as.type = type;
+                    as.dimension = it->second;
+                    as.x = x;
+                    as.z = z;
+                    as.speed_sq = vx * vx + vy * vy + vz * vz;
+                    as.is_player = (type == "minecraft:player");
+                    as.is_item = (actor->asItem() != nullptr);
+                    as.is_mob = (actor->asMob() != nullptr);
+                    as.valid = actor->isValid() && !actor->isDead();
+                    actor_samples.push_back(std::move(as));
+                }
             }
             const auto grouped_us = elapsed_us(begin);
+            if (feed_governor) {
+                std::uint64_t pending_tasks = 0;
+                const auto psnap = addon_engine_.profiler().snapshot(sample.uptime_s);
+                for (const auto &sp : psnap.scheduler_pressure) pending_tasks += sp.sync_pending + sp.async_pending;
+                entity_governor_.observe(actor_samples, actors.size(), sample, pending_tasks, grouped_us, &addon_engine_.policies());
+                addon_engine_.profiler().record("EndstoneOptimizer", "entity_governor_observe", elapsed_us(begin) - grouped_us, true, false);
+            }
             Number reference_us, single_scan_us;
             if (config_.entity_shadow && actor_limit == actors.size()) {
                 const auto dimensions_in_world = level->getDimensions();
@@ -572,7 +617,71 @@ private:
         skipped_scans_ = 0;
         incidents_ = IncidentDetector(config.spike_mspt, config.slow_mspt, config.consecutive_slow, config.incident_cooldown);
         apply_addon_engine_config(config);
+        apply_governor_config(config);
         next_addon_sample_ = 0;
+    }
+
+    void apply_governor_config(const Config &config) {
+        EntityGovernorConfig gc;
+        gc.mode = parse_governor_mode(config.entity_governor.mode).value_or(GovernorMode::Monitoring);
+        gc.entity_warning_threshold = static_cast<std::size_t>(std::max(100, config.entity_governor.entity_warning_threshold));
+        gc.region_density_threshold = static_cast<std::size_t>(std::max(16, config.entity_governor.region_density_threshold));
+        gc.region_size_chunks = config.entity_governor.region_size_chunks;
+        gc.max_tracked_regions = static_cast<std::size_t>(std::max(16, config.entity_governor.max_tracked_regions));
+        gc.max_history = static_cast<std::size_t>(std::max(8, config.entity_governor.max_history));
+        gc.spatial_interval_seconds = config.entity_governor.spatial_interval_seconds;
+        gc.collection_budget_us = config.entity_governor.collection_budget_us;
+        gc.recovery_seconds = config.entity_governor.recovery_seconds;
+        gc.slow_mspt_threshold = config.slow_mspt;
+        entity_governor_.apply_config(gc, &addon_engine_.policies());
+    }
+
+    void handle_governor_command(endstone::CommandSender &sender, const std::vector<std::string> &args) {
+        auto send = [&sender](std::string_view message) { sender.sendMessage("{}", message); };
+        if (args.size() == 1 || args[1] == "status") {
+            const auto st = entity_governor_.status_json();
+            send(std::format("Governor mode={} | stride={}x{} | observed={}/{} | hotspots={} | incidents={}",
+                             st["mode"].get<std::string>(), st["sampling_stride"].get<std::uint32_t>(),
+                             st["degraded_sampling"].get<bool>() ? " (degraded)" : "",
+                             st["observed_entities"].get<std::size_t>(), st["total_in_level"].get<std::size_t>(),
+                             st["active_hotspots"].get<std::size_t>(), st["active_incidents"].get<std::size_t>()));
+            return;
+        }
+        if (args[1] == "mode" && args.size() == 3) {
+            if (const auto m = parse_governor_mode(args[2])) {
+                entity_governor_.set_mode(*m, &addon_engine_.policies());
+                config_.entity_governor.mode = args[2];
+                send(std::format("Entity governor mode set to {} (gameplay/entities untouched).", args[2]));
+            }
+            return;
+        }
+        if (args[1] == "assess") {
+            const auto a = entity_governor_.assess_workload();
+            send(std::format("[{}] {} | {} (confidence: {}, causation: false)",
+                             a["severity"].get<std::string>(), a["classification"].get<std::string>(),
+                             a["explanation"].get<std::string>(), a["confidence"].get<std::string>()));
+            return;
+        }
+        if (args[1] == "policies") {
+            for (const auto &p : addon_engine_.policies().status_json()["policies"]) {
+                const auto id = p["id"].get<std::string>();
+                if (id.find("entity") != std::string::npos || id.find("spatial") != std::string::npos) {
+                    send(std::format("{} | cfg={} | runtime={} | active={}",
+                                     id, p["configured_mode"].get<std::string>(),
+                                     p["runtime_state"].get<std::string>(), p["active"].get<bool>() ? "yes" : "no"));
+                }
+            }
+            return;
+        }
+        if (args[1] == "incidents") {
+            const auto incs = entity_governor_.incidents_json();
+            if (incs.empty()) send("No entity workload incidents recorded.");
+            else for (const auto &inc : incs)
+                send(std::format("#{} [{}] {} @ {} ({})",
+                                 inc["incident_id"].get<std::uint64_t>(), inc["state"].get<std::string>(),
+                                 inc["trigger"].get<std::string>(), inc["location"].get<std::string>(),
+                                 inc["severity"].get<std::string>()));
+        }
     }
 
     double elapsed_uptime_s() const {
@@ -865,7 +974,8 @@ private:
                  {"interval_ticks", config_.interval}, {"profile", config_.profile}, {"native_hooks", false},
                  {"analysis_schema_version", 2}, {"incidents", incidents_.records()},
                  {"optimization", optimization_report()}, {"entity_observations", entity_history_},
-                 {"addon_intelligence", addon_engine_.summary_json(elapsed_uptime_s(), api_)}};
+                 {"addon_intelligence", addon_engine_.summary_json(elapsed_uptime_s(), api_)},
+                 {"workload_intelligence", entity_governor_.export_json()}};
             if (std::string_view(kind) == "advisor") {
                 metadata["advisor"] = advice(samples);
                 metadata["tuning"] = make_tuning_plan();
@@ -928,6 +1038,7 @@ private:
     std::future<RuntimeFingerprint> pending_fingerprint_;
     std::optional<RuntimeFingerprint> host_fingerprint_;
     AddonEngine addon_engine_;
+    EntityGovernor entity_governor_;
     double next_addon_sample_{};
 };
 } // namespace

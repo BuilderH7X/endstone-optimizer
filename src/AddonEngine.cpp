@@ -1086,6 +1086,16 @@ void OptimizationPolicyEngine::apply_config(const AddonEngineConfig &cfg) {
                        adapt_on ? "enabled_active" : "opt_in_inactive");
 }
 
+void OptimizationPolicyEngine::register_policy(OptimizationPolicyEntry entry) {
+    for (auto &e : entries_) {
+        if (e.id == entry.id) {
+            e = std::move(entry);
+            return;
+        }
+    }
+    entries_.push_back(std::move(entry));
+}
+
 void OptimizationPolicyEngine::set_runtime_active(std::string_view id, bool active, std::string_view runtime_state) {
     for (auto &e : entries_) {
         if (e.id == id) {

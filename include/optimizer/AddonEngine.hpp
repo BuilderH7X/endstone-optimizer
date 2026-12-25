@@ -349,6 +349,7 @@ public:
     OptimizationPolicyEngine();
 
     void apply_config(const AddonEngineConfig &cfg);
+    void register_policy(OptimizationPolicyEntry entry);
     void set_runtime_active(std::string_view id, bool active, std::string_view runtime_state);
     bool set_policy_mode(std::string_view id, PolicyMode mode);
     std::optional<PolicyMode> policy_mode(std::string_view id) const;
