@@ -31,7 +31,7 @@ set(JSON_BuildTests OFF CACHE INTERNAL "")
 FetchContent_MakeAvailable(endstone json)
 find_package(Threads REQUIRED)
 
-add_library(optimizer_core OBJECT src/Core.cpp src/Analysis.cpp src/EntityAnalysis.cpp src/Topology.cpp src/Advisor.cpp src/CapabilityLayer.cpp src/ChunkPlan.cpp src/AddonEngine.cpp src/WorkloadGovernor.cpp src/AutotuningEngine.cpp src/NativeObserverExtension.cpp src/WorkerPool.cpp src/NativeDiagnostics.cpp)
+add_library(optimizer_core OBJECT src/Core.cpp src/Analysis.cpp src/EntityAnalysis.cpp src/Topology.cpp src/Advisor.cpp src/CapabilityLayer.cpp src/ChunkPlan.cpp src/AddonEngine.cpp src/WorkloadGovernor.cpp src/AutotuningEngine.cpp src/NativeObserverExtension.cpp src/WorkerPool.cpp src/NativeDiagnostics.cpp src/WorldPreparation.cpp)
 target_include_directories(optimizer_core PUBLIC include)
 target_link_libraries(optimizer_core PUBLIC nlohmann_json::nlohmann_json Threads::Threads)
 set_target_properties(optimizer_core PROPERTIES POSITION_INDEPENDENT_CODE ON
@@ -44,7 +44,7 @@ else()
     target_link_options(optimizer_core PUBLIC -stdlib=libc++)
 endif()
 
-endstone_add_plugin(optimizer src/Plugin.cpp src/Pregeneration.cpp)
+endstone_add_plugin(optimizer src/Plugin.cpp)
 target_link_libraries(optimizer PRIVATE optimizer_core)
 target_compile_definitions(optimizer PRIVATE OPTIMIZER_VERSION="${PROJECT_VERSION}")
 
@@ -69,6 +69,8 @@ if(BUILD_TESTING)
     target_link_libraries(optimizer-tuning-bench PRIVATE optimizer_core)
     add_executable(optimizer-multicore-bench tests/MulticoreBench.cpp)
     target_link_libraries(optimizer-multicore-bench PRIVATE optimizer_core)
+    add_executable(optimizer-worldprep-bench tests/WorldPrepBench.cpp)
+    target_link_libraries(optimizer-worldprep-bench PRIVATE optimizer_core)
     find_package(Python3 3.11 QUIET COMPONENTS Interpreter)
     if(Python3_FOUND)
         add_test(NAME optimizer-benchmark-tools COMMAND "${Python3_EXECUTABLE}"

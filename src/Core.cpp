@@ -79,7 +79,14 @@ json Config::defaults() {
                         {"allow_gameplay_changes", false}, {"max_history", 32}}},
         {"native_diagnostics", {{"enabled", true}, {"interval_seconds", 10},
                                 {"experimental_observer", false}, {"max_history", 60}}},
-        {"workers", {{"enabled", true}, {"max_workers", 0}, {"max_queue", 64}}}};
+        {"workers", {{"enabled", true}, {"max_workers", 0}, {"max_queue", 64}}},
+        {"world_preparation", {{"enabled", true}, {"auto_start", false}, {"max_areas", 4},
+                               {"target_mspt", 35.0}, {"max_mspt", 45.0}, {"min_tps", 19.0},
+                               {"cpu_limit_pct", 500.0}, {"disk_budget_mib", 512},
+                               {"cell_chunks", 6}, {"edge_margin", 2}, {"settle_seconds", 3},
+                               {"cell_timeout_seconds", 45}, {"max_retries", 2},
+                               {"pause_on_players", true}, {"resume_delay_seconds", 10},
+                               {"max_history", 16}}}};
 }
 
 Config Config::parse(const json &root) {
@@ -217,6 +224,38 @@ Config Config::parse(const json &root) {
             range(c.workers.max_workers, 0, 8, "workers.max_workers");
             range(c.workers.max_queue, 8, 512, "workers.max_queue");
         }
+        if (root.contains("world_preparation")) {
+            const auto &wp = section(root, "world_preparation");
+            c.world_preparation.enabled = value(wp, "enabled", c.world_preparation.enabled);
+            c.world_preparation.auto_start = value(wp, "auto_start", c.world_preparation.auto_start);
+            c.world_preparation.max_areas = value(wp, "max_areas", c.world_preparation.max_areas);
+            c.world_preparation.target_mspt = value(wp, "target_mspt", c.world_preparation.target_mspt);
+            c.world_preparation.max_mspt = value(wp, "max_mspt", c.world_preparation.max_mspt);
+            c.world_preparation.min_tps = value(wp, "min_tps", c.world_preparation.min_tps);
+            c.world_preparation.cpu_limit_pct = value(wp, "cpu_limit_pct", c.world_preparation.cpu_limit_pct);
+            c.world_preparation.disk_budget_mib = value(wp, "disk_budget_mib", c.world_preparation.disk_budget_mib);
+            c.world_preparation.cell_chunks = value(wp, "cell_chunks", c.world_preparation.cell_chunks);
+            c.world_preparation.edge_margin = value(wp, "edge_margin", c.world_preparation.edge_margin);
+            c.world_preparation.settle_seconds = value(wp, "settle_seconds", c.world_preparation.settle_seconds);
+            c.world_preparation.cell_timeout_seconds = value(wp, "cell_timeout_seconds", c.world_preparation.cell_timeout_seconds);
+            c.world_preparation.max_retries = value(wp, "max_retries", c.world_preparation.max_retries);
+            c.world_preparation.pause_on_players = value(wp, "pause_on_players", c.world_preparation.pause_on_players);
+            c.world_preparation.resume_delay_seconds = value(wp, "resume_delay_seconds", c.world_preparation.resume_delay_seconds);
+            c.world_preparation.max_history = value(wp, "max_history", c.world_preparation.max_history);
+            range(c.world_preparation.max_areas, 1, 10, "world_preparation.max_areas");
+            range(c.world_preparation.target_mspt, 10, 48, "world_preparation.target_mspt");
+            range(c.world_preparation.max_mspt, 10, 49, "world_preparation.max_mspt");
+            range(c.world_preparation.min_tps, 15, 20, "world_preparation.min_tps");
+            range(c.world_preparation.cpu_limit_pct, 25, 6400, "world_preparation.cpu_limit_pct");
+            range(c.world_preparation.disk_budget_mib, 16, 65536, "world_preparation.disk_budget_mib");
+            range(c.world_preparation.cell_chunks, 1, 10, "world_preparation.cell_chunks");
+            range(c.world_preparation.edge_margin, 0, 4, "world_preparation.edge_margin");
+            range(c.world_preparation.settle_seconds, 0, 30, "world_preparation.settle_seconds");
+            range(c.world_preparation.cell_timeout_seconds, 10, 300, "world_preparation.cell_timeout_seconds");
+            range(c.world_preparation.max_retries, 0, 5, "world_preparation.max_retries");
+            range(c.world_preparation.resume_delay_seconds, 0, 300, "world_preparation.resume_delay_seconds");
+            range(c.world_preparation.max_history, 4, 64, "world_preparation.max_history");
+        }
     }
     range(c.interval, 1, 1200, "sample_interval_ticks");
     range(c.capacity, 16, 36000, "history_capacity");
@@ -301,7 +340,9 @@ bool valid_command(const std::vector<std::string> &args) {
     if (args.empty()) return true;
     if (args.size() == 3)
         return (args[0] == "optimize" && (args[1] == "info" || args[1] == "enable" || args[1] == "disable")) ||
-               (args[0] == "pregenerate" && args[1] == "start" && args[2] == "confirm") ||
+               (args[0] == "pregenerate" &&
+                ((args[1] == "start" && args[2] == "confirm") ||
+                 (args[1] == "recovery" && (args[2] == "clear" || args[2] == "confirm")))) ||
                (args[0] == "addons" && args[1] == "profile" &&
                 (args[2] == "basic" || args[2] == "detailed" || args[2] == "adaptive" ||
                  args[2] == "off" || args[2] == "status")) ||
@@ -326,8 +367,10 @@ bool valid_command(const std::vector<std::string> &args) {
             return args[1] == "list" || args[1] == "audit" || args[1] == "hotspots" ||
                    args[1] == "policies" || args[1] == "history" || args[1] == "export";
         if (args[0] == "advisor") return args[1] == "analyze" || args[1] == "export" || args[1] == "status";
-        if (args[0] == "pregenerate") return args[1] == "status" || args[1] == "pause" ||
-                                               args[1] == "resume" || args[1] == "cancel";
+        if (args[0] == "pregenerate")
+            return args[1] == "status" || args[1] == "pause" || args[1] == "resume" || args[1] == "cancel" ||
+                   args[1] == "plan" || args[1] == "preview" || args[1] == "progress" || args[1] == "areas" ||
+                   args[1] == "retries" || args[1] == "recovery" || args[1] == "history" || args[1] == "about";
         if (args[0] == "tune")
             return args[1] == "recommend" || args[1] == "status" || args[1] == "hardware" ||
                    args[1] == "properties" || args[1] == "profiles" || args[1] == "plan" ||

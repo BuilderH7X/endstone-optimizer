@@ -5,6 +5,7 @@
 #include "optimizer/NativeDiagnostics.hpp"
 #include "optimizer/NativeObserverExtension.hpp"
 #include "optimizer/WorkerPool.hpp"
+#include "optimizer/WorldPreparation.hpp"
 #include "optimizer/WorkloadGovernor.hpp"
 #include "optimizer/CapabilityLayer.hpp"
 #include "optimizer/ChunkPlan.hpp"
@@ -981,6 +982,268 @@ int main() try {
               a_seq.regions == a_par.regions,
               "parallel_analyze_actor_snapshot matches sequential aggregation verbatim");
         par_pool.shutdown(false);
+    }
+
+    // ------------------------------------------------------------------
+    // Stage 6: Chunkize-derived World Preparation & Recovery
+    // ------------------------------------------------------------------
+    {
+        // Floor division & checked arithmetic.
+        check(eo::floor_div(-1, 16) == -1 && eo::floor_div(-16, 16) == -1 &&
+              eo::floor_div(-17, 16) == -2 && eo::floor_div(15, 16) == 0,
+              "floor_div matches mathematical floor semantics");
+        rejects([] { (void)eo::checked_add(std::numeric_limits<std::int64_t>::max(), 1, "test"); });
+        rejects([] { (void)eo::checked_mul(std::numeric_limits<std::int64_t>::max(), 2, "test"); });
+
+        // Outward spiral square, circle, negative coordinates, exclusion zone & legacy rectangle.
+        eo::WorldPrepPlanSpec sq;
+        sq.world = "test-world";
+        sq.seed = 42;
+        sq.dimension = eo::PrepDimension::Overworld;
+        sq.shape = eo::PrepShape::Square;
+        sq.center_chunk_x = -8;
+        sq.center_chunk_z = -4;
+        sq.radius_chunks = 6;
+        sq.cell_chunks = 4;
+        sq.edge_margin = 2;
+        sq.exclude_zone = eo::ChunkBounds{-9, -5, -7, -3};
+        const auto sq_plan = eo::build_world_prep_plan(sq);
+        check(!sq_plan.cells.empty() && sq_plan.total_chunks > 0 && sq_plan.excluded_chunks_skipped > 0 &&
+              sq_plan.effective_cell_chunks == 4 && sq_plan.plan_hash.size() == 64,
+              "Spiral square plan with negative center and exclusion zone builds cleanly");
+        check(sq_plan.preview_json().at("durable_generation_verified").is_null(),
+              "Plan preview reports durable_generation_verified as null (Gate B open)");
+
+        auto sq_copy = eo::build_world_prep_plan(sq);
+        check(sq_copy.plan_hash == sq_plan.plan_hash, "Plan hash is deterministic");
+
+        eo::WorldPrepPlanSpec ci = sq;
+        ci.shape = eo::PrepShape::Circle;
+        ci.exclude_zone.reset();
+        const auto ci_plan = eo::build_world_prep_plan(ci);
+        check(ci_plan.total_chunks <= eo::build_world_prep_plan(
+            [&]{ auto s = sq; s.exclude_zone.reset(); return s; }()).total_chunks,
+            "Circle plan never exceeds enclosing square chunk count");
+
+        // Reject invalid dimensions, huge radii, bad slot names, and overflow.
+        rejects([] {
+            eo::parse_world_prep_plan_spec({{"world", "w"}, {"seed", 1}, {"dimension", "custom_dim"},
+                                            {"radius_chunks", 4}});
+        });
+        rejects([] {
+            eo::WorldPrepPlanSpec bad;
+            bad.world = "w";
+            bad.radius_chunks = 200000;
+            (void)eo::build_world_prep_plan(bad);
+        });
+        check(!eo::is_valid_prep_slot_name("eo_prep10") &&
+              !eo::is_valid_prep_slot_name("evil; say hi") &&
+              eo::is_valid_prep_slot_name("eo_prep0") &&
+              eo::is_valid_prep_slot_name("eo_prep9"),
+              "Slot name validator strictly enforces eo_prep0..9");
+        const auto add_ow = eo::build_add_tickingarea_command(eo::PrepDimension::Overworld, {-1, -1, 0, 0}, "eo_prep0");
+        const auto add_ne = eo::build_add_tickingarea_command(eo::PrepDimension::Nether, {0, 0, 1, 1}, "eo_prep1");
+        check(add_ow == "tickingarea add -16 64 -16 15 64 15 eo_prep0 true",
+              "Overworld tickingarea command matches expected syntax");
+        check(add_ne == "execute in nether run tickingarea add 0 64 0 31 64 31 eo_prep1 true",
+              "Nether tickingarea command uses execute-in dimension wrapper");
+        rejects([] {
+            (void)eo::build_add_tickingarea_command(eo::PrepDimension::Overworld, {0, 0, 1, 1}, "bad_slot");
+        });
+
+        // Legacy rectangle JSON parsing.
+        const auto legacy = eo::parse_world_prep_plan_spec({
+            {"world", "eo-bench"}, {"seed", 4310926}, {"dimension", "overworld"},
+            {"chunk_x", 80}, {"chunk_z", 80}, {"width", 2}, {"depth", 2},
+            {"disk_budget_mib", 64}, {"cpu_percent_one_core", 500}, {"mspt_limit", 45}});
+        const auto leg_plan = eo::build_world_prep_plan(legacy);
+        check(legacy.rectangle_mode && leg_plan.total_chunks == 4 && leg_plan.cells.size() == 1,
+              "Legacy rectangle pregeneration.json parses cleanly");
+
+        // Adaptive PrepGovernor hysteresis & area_limit_reached clamp.
+        eo::PrepGovernor gov(1, 6, 35.0, 45.0, 19.0, 500.0);
+        check(gov.evaluate({20.0, 20.0, 100.0, 0.5, false}).target_areas == 1, "Governor waits for headroom hysteresis");
+        (void)gov.evaluate({20.0, 20.0, 100.0, 0.5, false});
+        check(gov.evaluate({20.0, 20.0, 100.0, 0.5, false}).target_areas == 2, "Governor ramps up after 3 headroom ticks");
+        (void)gov.evaluate({20.0, 20.0, 100.0, 0.5, false});
+        (void)gov.evaluate({20.0, 20.0, 100.0, 0.5, false});
+        check(gov.evaluate({20.0, 20.0, 100.0, 0.5, false}).target_areas == 4, "Governor doubles while ramping");
+        // Mild pressure hysteresis.
+        check(gov.evaluate({38.0, 20.0, 100.0, 0.5, false}).target_areas == 4, "Mild pressure waits for hysteresis");
+        check(gov.evaluate({38.0, 20.0, 100.0, 0.5, false}).target_areas == 3, "Mild pressure decrements after 2 ticks");
+        // Severe pressure halves immediately.
+        check(gov.evaluate({48.0, 18.0, 100.0, 0.5, false}).target_areas == 1, "Severe pressure halves target areas");
+        // Low memory triggers pause.
+        check(gov.evaluate({20.0, 20.0, 100.0, 0.05, false}).should_pause, "Low memory triggers safety pause");
+        // Area limit reached clamps ceiling.
+        gov.notify_area_limit_reached(2);
+        check(gov.ceiling() == 2 && gov.target_areas() <= 2, "area_limit_reached clamps ceiling");
+
+        // AtomicProgressStore round-trip, corruption, world mismatch, capability & plan hash mismatch.
+        const auto tmp_dir = std::filesystem::temp_directory_path() / "eo_stage6_wp_test";
+        std::filesystem::remove_all(tmp_dir);
+        std::filesystem::create_directories(tmp_dir);
+        const auto prog_file = tmp_dir / "world-preparation-progress.json";
+        eo::AtomicProgressStore store(prog_file);
+        eo::ProgressRecord rec;
+        rec.plan_hash = leg_plan.plan_hash;
+        rec.world = "eo-bench";
+        rec.seed = 4310926;
+        rec.state = eo::PrepState::Paused;
+        rec.pause_reason = eo::PauseReason::UserPaused;
+        rec.user_paused = true;
+        rec.persistence_stage = eo::PersistenceStage::SaveRequested;
+        rec.total_cells = 4;
+        rec.completed_cells = 1;
+        rec.completed_chunks = 4;
+        rec.total_chunks = 16;
+        rec.skipped_cells = {2};
+        rec.retry_counts = {{2, 3}};
+        store.save(rec);
+        const auto loaded = store.load();
+        check(loaded && loaded->user_paused && loaded->pause_reason == eo::PauseReason::UserPaused &&
+              loaded->skipped_cells.size() == 1 && loaded->retry_counts.at(2) == 3,
+              "AtomicProgressStore round-trips all fields accurately");
+        check(store.evaluate_recovery("eo-bench", 4310926, true, leg_plan.plan_hash).state == eo::RecoveryState::SafeToResume,
+              "Recovery SafeToResume on exact match");
+        check(store.evaluate_recovery("other-world", 4310926, true, leg_plan.plan_hash).state == eo::RecoveryState::BlockedWorldMismatch,
+              "Recovery BlockedWorldMismatch on world mismatch");
+        check(store.evaluate_recovery("eo-bench", 999, true, leg_plan.plan_hash).state == eo::RecoveryState::BlockedWorldMismatch,
+              "Recovery BlockedWorldMismatch on seed mismatch");
+        check(store.evaluate_recovery("eo-bench", 4310926, false, leg_plan.plan_hash).state == eo::RecoveryState::BlockedCapability,
+              "Recovery BlockedCapability when runtime incapable");
+        check(store.evaluate_recovery("eo-bench", 4310926, true, "different_hash").state == eo::RecoveryState::AwaitingConfirmation,
+              "Recovery AwaitingConfirmation on plan hash mismatch");
+        {
+            std::ofstream corrupt(prog_file, std::ios::binary | std::ios::trunc);
+            corrupt << "{truncated json";
+        }
+        check(store.evaluate_recovery("eo-bench", 4310926, true, leg_plan.plan_hash).state == eo::RecoveryState::CorruptedProgress,
+              "Recovery CorruptedProgress on truncated JSON");
+        std::filesystem::remove_all(tmp_dir);
+
+        // Manager lifecycle: manual pause MUST NOT be overridden by player-leave or MSPT recovery.
+        const auto mgr_dir = std::filesystem::temp_directory_path() / "eo_stage6_mgr_test";
+        std::filesystem::remove_all(mgr_dir);
+        eo::OptimizationPolicyEngine policy_engine;
+        eo::WorldPreparationManager mgr;
+        mgr.set_storage_folder(mgr_dir);
+        mgr.register_policies(policy_engine);
+        check(policy_engine.policy_mode("world-prep-scheduler").has_value() &&
+              policy_engine.policy_mode("world-prep-adaptive-governor").has_value(),
+              "Stage 6 policies registered into shared OptimizationPolicyEngine");
+
+        std::vector<std::string> dispatched;
+        auto dispatch = [&](const std::string &cmd) { dispatched.push_back(cmd); return true; };
+
+        auto t0 = eo::Clock::now();
+        eo::WorldPrepPlanSpec mspec;
+        mspec.world = "eo-bench";
+        mspec.seed = 4310926;
+        mspec.rectangle_mode = true;
+        mspec.rect_min_chunk_x = 0;
+        mspec.rect_min_chunk_z = 0;
+        mspec.rect_width = 1;
+        mspec.rect_depth = 1;
+        mspec.settle_seconds = 1;
+        mspec.cell_timeout_seconds = 10;
+        mspec.max_retries = 2;
+        mspec.resume_delay_seconds = 5;
+        const auto mplan = mgr.plan_operation(mspec);
+        const std::uintmax_t plenty_disk = 10ULL * 1024ULL * 1024ULL * 1024ULL;
+        mgr.start(mplan, "eo-bench", 4310926, 0, plenty_disk, true, t0);
+        // Single-operation guard rejects concurrent start.
+        rejects([&] { mgr.start(mplan, "eo-bench", 4310926, 0, plenty_disk, true, t0); });
+
+        // Manual pause must persist across player join/leave and healthy MSPT ticks.
+        mgr.pause(dispatch, "manual hold");
+        check(mgr.user_paused() && mgr.pause_reason() == eo::PauseReason::UserPaused, "Manual pause sets user_paused");
+        eo::WorldPrepTickInput tin;
+        tin.now = t0 + std::chrono::seconds(1);
+        tin.active_world = "eo-bench";
+        tin.active_seed = 4310926;
+        tin.online_players = 1;
+        tin.mspt = 15.0;
+        tin.tps = 20.0;
+        tin.available_disk_bytes = plenty_disk;
+        mgr.tick(tin, dispatch);
+        tin.now = t0 + std::chrono::seconds(30);
+        tin.online_players = 0;
+        mgr.tick(tin, dispatch);
+        check(mgr.state() == eo::PrepState::Paused && mgr.user_paused(),
+              "Auto-recovery NEVER overrides manual user pause");
+
+        // Explicit resume -> dispatch slot -> chunk load -> settle -> complete (SaveRequested, Gate B open).
+        mgr.resume();
+        tin.now = t0 + std::chrono::seconds(31);
+        mgr.tick(tin, dispatch);
+        check(mgr.active_slots().size() == 1 && mgr.active_slots()[0].slot_name == "eo_prep0",
+              "Manager dispatches eo_prep0 slot");
+        check(mgr.on_chunk_load("overworld", 0, 0), "ChunkLoadEvent matches active slot");
+        tin.now = t0 + std::chrono::seconds(32);
+        mgr.tick(tin, dispatch);
+        check(mgr.state() == eo::PrepState::Settling, "Observed chunk transitions to Settling");
+        tin.now = t0 + std::chrono::seconds(34);
+        mgr.tick(tin, dispatch);
+        const auto st = mgr.status_json(tin.now);
+        check(!mgr.active() && mgr.state() == eo::PrepState::Completed &&
+              st.at("persistence_stage") == "save_requested" &&
+              st.at("durable_generation_verified").is_null() &&
+              !mgr.save_held_by_optimizer(),
+              "Completed operation stops cleanly at save_requested with Gate B open");
+
+        // Retry queue + skip after max_retries (2).
+        mgr.start(mplan, "eo-bench", 4310926, 0, plenty_disk, true, t0);
+        tin.now = t0;
+        mgr.tick(tin, dispatch); // attempt 1
+        tin.now = t0 + std::chrono::seconds(11);
+        mgr.tick(tin, dispatch); // timeout -> retry 1
+        tin.now = t0 + std::chrono::seconds(22);
+        mgr.tick(tin, dispatch); // timeout -> retry 2
+        tin.now = t0 + std::chrono::seconds(33);
+        mgr.tick(tin, dispatch); // timeout -> skipped -> complete
+        check(!mgr.active() && mgr.retries_json().at("skipped_cells").size() == 1,
+              "Cell skipped cleanly after exceeding max_retries");
+
+        // Player-online auto-pause & delayed auto-resume.
+        mgr.start(mplan, "eo-bench", 4310926, 0, plenty_disk, true, t0);
+        tin.now = t0 + std::chrono::seconds(1);
+        tin.online_players = 2;
+        mgr.tick(tin, dispatch);
+        check(mgr.state() == eo::PrepState::Paused && mgr.pause_reason() == eo::PauseReason::PlayerOnline && !mgr.user_paused(),
+              "Online players trigger PlayerOnline pause");
+        tin.online_players = 0;
+        tin.now = t0 + std::chrono::seconds(2);
+        mgr.tick(tin, dispatch);
+        check(mgr.state() == eo::PrepState::Paused, "Respects resume_delay_seconds before auto-resume");
+        tin.now = t0 + std::chrono::seconds(8);
+        mgr.tick(tin, dispatch);
+        check(mgr.state() == eo::PrepState::Running, "Auto-resumes PlayerOnline pause after delay");
+        mgr.cancel(dispatch, "test cleanup");
+        check(!mgr.active() && mgr.active_slots().empty() && !mgr.save_held_by_optimizer(),
+              "Cancel clears all slots and save-hold flag");
+
+        // Config schema v3 world_preparation parsing & valid_command.
+        auto wp_cfg_doc = eo::Config::defaults();
+        check(wp_cfg_doc.contains("world_preparation"), "Config defaults contain world_preparation");
+        wp_cfg_doc["world_preparation"]["max_areas"] = 6;
+        wp_cfg_doc["world_preparation"]["auto_start"] = false;
+        const auto parsed_wp = eo::Config::parse(wp_cfg_doc);
+        check(parsed_wp.world_preparation.max_areas == 6 && !parsed_wp.world_preparation.auto_start,
+              "Config parses world_preparation section accurately");
+        check(eo::valid_command({"pregenerate", "plan"}) &&
+              eo::valid_command({"pregenerate", "preview"}) &&
+              eo::valid_command({"pregenerate", "progress"}) &&
+              eo::valid_command({"pregenerate", "areas"}) &&
+              eo::valid_command({"pregenerate", "retries"}) &&
+              eo::valid_command({"pregenerate", "recovery", "clear"}) &&
+              eo::valid_command({"pregenerate", "history"}) &&
+              eo::valid_command({"pregenerate", "about"}) &&
+              !eo::valid_command({"pregenerate", "bogus"}),
+              "valid_command accepts Stage 6 world preparation commands and rejects unknown ones");
+        check(eo::WorldPreparationManager::about_json().at("upstream_author") == "ozz (ozorical)",
+              "About metadata attributes Chunkize upstream author");
+        std::filesystem::remove_all(mgr_dir);
     }
 
     return 0;

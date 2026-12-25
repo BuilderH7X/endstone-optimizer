@@ -6,22 +6,28 @@
 #include "optimizer/NativeDiagnostics.hpp"
 #include "optimizer/NativeObserverExtension.hpp"
 #include "optimizer/WorkerPool.hpp"
-#include "optimizer/Pregeneration.hpp"
+#include "optimizer/WorldPreparation.hpp"
 #include "optimizer/EntityAnalysis.hpp"
 #include "optimizer/Topology.hpp"
 #include "optimizer/WorkloadGovernor.hpp"
 
+#include <endstone/command/console_command_sender.h>
+#include <endstone/event/chunk/chunk_load_event.h>
 #include <endstone/event/server/plugin_disable_event.h>
 #include <endstone/event/server/plugin_enable_event.h>
+#include <endstone/level/chunk.h>
 #include <endstone/level/dimension.h>
+#include <endstone/level/level.h>
 #include <endstone/plugin/plugin.h>
 #include <endstone/plugin/plugin_manager.h>
 #include <endstone/scheduler/scheduler.h>
 #include <endstone/scheduler/task.h>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <deque>
 #include <format>
+#include <fstream>
 #include <unordered_map>
 #include <thread>
 
@@ -86,6 +92,14 @@ public:
         } catch (const std::exception &) {
             getLogger().warning("[ADDON-001] Plugin lifecycle event hooks unavailable; cache uses generation fallback");
         }
+        try {
+            registerEvent(&Optimizer::on_chunk_load, *this);
+        } catch (const std::exception &) {
+            getLogger().warning("[PREGEN-004] ChunkLoadEvent hook unavailable; world preparation relies on loaded-chunk scan fallback");
+        }
+        world_prep_.set_storage_folder(getDataFolder());
+        world_prep_.register_policies(addon_engine_.policies());
+        world_prep_.apply_config(config_.world_preparation);
         apply_addon_engine_config(config_);
         entity_governor_.register_policies(addon_engine_.policies());
         apply_governor_config(config_);
@@ -111,9 +125,13 @@ public:
     }
 
     void onDisable() override {
-        if (pregeneration_task_) pregeneration_task_->cancel();
+        if (world_prep_task_) {
+            world_prep_task_->cancel();
+            world_prep_task_.reset();
+        }
         try {
-            pregeneration_.stop(getServer());
+            world_prep_.cancel(make_world_prep_dispatcher(), "Server shutdown");
+            clear_world_prep_marker();
         } catch (const std::exception &error) {
             getLogger().warning("[PREGEN-001] {}", error.what());
         }
@@ -157,11 +175,11 @@ public:
             if (sender.hasPermission(admin_permission))
                 send("Experimental diagnostics: /eo optimize status|modules|validation|conflicts | entities stats|types|dimensions|density");
             if (sender.hasPermission(admin_permission))
-                send("/eo hardware | advisor status|analyze|export | tune recommend | pregenerate status");
+                send("/eo hardware | advisor status|analyze|export | tune recommend | pregenerate status|plan|preview|start confirm|pause|resume|cancel|progress|areas|retries|recovery|history|about");
         } else if (action == "hardware") {
             send(topology_.dump());
         } else if (action == "pregenerate") {
-            send(pregeneration_command(args[1]));
+            send(world_prep_command(args));
         } else if (action == "advisor") {
             if (args[1] == "export") {
                 send(queue_report(history_, "advisor"));
@@ -324,49 +342,202 @@ public:
     }
 
 private:
-    void finish_pregeneration_tick() {
+    static std::string normalize_dimension_name(std::string_view raw) {
+        std::string lower;
+        lower.reserve(raw.size());
+        for (unsigned char ch : raw) {
+            lower.push_back(static_cast<char>(std::tolower(ch)));
+        }
+        if (lower == "overworld") return "overworld";
+        if (lower == "nether") return "nether";
+        if (lower == "theend" || lower == "the_end" || lower == "the end") return "the_end";
+        return lower;
+    }
+
+    void on_chunk_load(endstone::ChunkLoadEvent &event) {
+        if (!world_prep_.active()) return;
+        const auto &chunk = event.getChunk();
+        world_prep_.on_chunk_load(normalize_dimension_name(chunk.getDimension().getName()),
+                                  chunk.getX(), chunk.getZ());
+    }
+
+    CommandDispatcher make_world_prep_dispatcher() {
+        return [this](const std::string &cmd) -> bool {
+            auto &server = getServer();
+            if (!server.isPrimaryThread()) return false;
+            return server.dispatchCommand(server.getCommandSender(), cmd);
+        };
+    }
+
+    void clear_world_prep_marker() {
+        const auto marker = getDataFolder() / "pregeneration-active";
+        std::error_code ec;
+        std::filesystem::remove(marker / "operation.json", ec);
+        std::filesystem::remove(marker, ec);
+    }
+
+    std::filesystem::path resolve_world_volume(const std::string &world_name) const {
+        const auto directory = std::filesystem::path(std::u8string(world_name.begin(), world_name.end()));
+        if (directory != directory.filename() || directory.empty() || directory == "." || directory == "..")
+            throw std::runtime_error("Expected a world name under the BDS worlds directory");
+        return std::filesystem::canonical(std::filesystem::path("worlds") / directory);
+    }
+
+    void finish_world_prep_tick() {
         try {
-            pregeneration_.tick(getServer());
+            auto &server = getServer();
+            WorldPrepTickInput in;
+            in.now = Clock::now();
+            in.runtime_capable = x64 && (support_ == Support::Supported || support_ == Support::Partial);
+            if (const auto *lvl = server.getLevel()) {
+                in.active_world = lvl->getName();
+                in.active_seed = lvl->getSeed();
+            }
+            in.online_players = server.getOnlinePlayers().size();
+            in.mspt = reading(server.getCurrentMillisecondsPerTick());
+            in.tps = reading(server.getCurrentTicksPerSecond());
+            const auto measured = resources().cpu_time_s;
+            const auto gap = std::chrono::duration<double>(in.now - world_prep_last_sample_).count();
+            if (measured && world_prep_last_cpu_ && *measured >= *world_prep_last_cpu_ && gap > 0 && gap <= 5) {
+                world_prep_cpu_ = 100.0 * (*measured - *world_prep_last_cpu_) / gap;
+            } else {
+                world_prep_cpu_.reset();
+            }
+            world_prep_last_cpu_ = measured;
+            world_prep_last_sample_ = in.now;
+            in.cpu_pct_one_core = world_prep_cpu_;
+
+            const auto mem = system_memory();
+            if (mem.at("available_bytes").is_number() && mem.at("physical_bytes").is_number() &&
+                mem.at("physical_bytes").get<double>() > 0) {
+                in.available_memory_ratio = mem.at("available_bytes").get<double>() /
+                                            mem.at("physical_bytes").get<double>();
+            }
+            if (!world_prep_volume_.empty()) {
+                std::error_code ec;
+                const auto sp = std::filesystem::space(world_prep_volume_, ec);
+                in.available_disk_bytes = ec ? std::uintmax_t(-1) : sp.available;
+            }
+            if (const auto &plan = world_prep_.current_plan(); plan && !world_prep_.active_slots().empty()) {
+                if (auto *lvl = server.getLevel()) {
+                    if (auto *dim = lvl->getDimension(std::string(name(plan->spec.dimension)))) {
+                        const auto loaded = dim->getLoadedChunks();
+                        in.observed_loaded_chunks.reserve(loaded.size());
+                        for (const auto &chunk : loaded) {
+                            if (chunk) in.observed_loaded_chunks.emplace_back(chunk->getX(), chunk->getZ());
+                        }
+                    }
+                }
+            }
+            world_prep_.tick(in, make_world_prep_dispatcher());
         } catch (const std::exception &error) {
             getLogger().warning("[PREGEN-002] {}", error.what());
             try {
-                pregeneration_.stop(getServer());
+                world_prep_.cancel(make_world_prep_dispatcher(), error.what());
             } catch (const std::exception &cleanup) {
                 getLogger().warning("[PREGEN-001] {}", cleanup.what());
             }
         }
-        if (!pregeneration_.active()) {
-            if (pregeneration_task_) {
-                pregeneration_task_->cancel();
-                pregeneration_task_.reset();
+        if (!world_prep_.active()) {
+            if (world_prep_task_) {
+                world_prep_task_->cancel();
+                world_prep_task_.reset();
             }
-            getLogger().info("[PREGEN-003] {}", pregeneration_.status().dump());
+            clear_world_prep_marker();
+            world_prep_last_cpu_.reset();
+            world_prep_cpu_.reset();
+            world_prep_last_sample_ = {};
+            getLogger().info("[PREGEN-003] {}", world_prep_.status_json().dump());
         }
     }
 
-    std::string pregeneration_command(std::string_view action) {
+    std::string world_prep_command(const std::vector<std::string> &args) {
         try {
             auto &server = getServer();
+            const std::string_view action = args.size() >= 2 ? std::string_view(args[1]) : std::string_view("status");
+            const std::string_view sub = args.size() >= 3 ? std::string_view(args[2]) : std::string_view{};
+            const auto *lvl = server.getLevel();
+            const std::string active_world = lvl ? lvl->getName() : std::string{};
+            const std::int64_t active_seed = lvl ? lvl->getSeed() : 0;
+            const bool runtime_ok = x64 && (support_ == Support::Supported || support_ == Support::Partial);
+
+            if (action == "about") return WorldPreparationManager::about_json().dump();
+            if (action == "status") return world_prep_.status_json().dump();
+            if (action == "progress") return world_prep_.progress_json().dump();
+            if (action == "areas") return world_prep_.areas_json().dump();
+            if (action == "retries") return world_prep_.retries_json().dump();
+            if (action == "history") return world_prep_.history_json().dump();
+            if (action == "recovery") {
+                if (sub == "clear") {
+                    world_prep_.clear_recovery();
+                    clear_world_prep_marker();
+                    return nlohmann::json{{"recovery_cleared", true}}.dump();
+                }
+                if (sub == "confirm") {
+                    return world_prep_.recovery_json(active_world, active_seed, runtime_ok).dump();
+                }
+                return world_prep_.recovery_json(active_world, active_seed, runtime_ok).dump();
+            }
+            if (action == "plan" || action == "preview") {
+                const auto doc = nlohmann::json::parse(read_bounded(getDataFolder() / "pregeneration.json", 65536));
+                const auto spec = parse_world_prep_plan_spec(doc);
+                const auto plan = world_prep_.plan_operation(spec);
+                return plan.preview_json().dump();
+            }
             if (action == "start") {
-                if (!x64 || (support_ != Support::Supported && support_ != Support::Partial))
-                    return "Pregeneration requires the verified SDK and loader version.";
-                pregeneration_.start(server, getDataFolder());
+                if (!runtime_ok)
+                    return "World preparation requires the verified SDK and loader version.";
+                const auto doc = nlohmann::json::parse(read_bounded(getDataFolder() / "pregeneration.json", 65536));
+                const auto spec = parse_world_prep_plan_spec(doc);
+                const auto plan = build_world_prep_plan(spec);
+                const auto volume = resolve_world_volume(plan.spec.world);
+                std::error_code ec;
+                const auto avail = std::filesystem::space(volume, ec);
+                const auto avail_bytes = ec ? std::uintmax_t(-1) : avail.available;
+                const auto marker = getDataFolder() / "pregeneration-active";
+                world_prep_.start(plan, active_world, active_seed, server.getOnlinePlayers().size(),
+                                  avail_bytes, runtime_ok, Clock::now());
+                world_prep_volume_ = volume;
+                world_prep_last_cpu_.reset();
+                world_prep_cpu_.reset();
+                world_prep_last_sample_ = {};
+                std::filesystem::create_directory(marker);
                 try {
-                    pregeneration_task_ = server.getScheduler().runTaskTimer(*this, [this] { finish_pregeneration_tick(); }, 20, 20);
+                    std::ofstream out(marker / "operation.json", std::ios::binary | std::ios::trunc);
+                    out.exceptions(std::ios::failbit | std::ios::badbit);
+                    out << nlohmann::json{{"world", plan.spec.world}, {"seed", plan.spec.seed},
+                                          {"dimension", std::string(name(plan.spec.dimension))},
+                                          {"plan_hash", plan.plan_hash}};
+                    out.close();
+                    world_prep_task_ = server.getScheduler().runTaskTimer(
+                        *this, [this] { finish_world_prep_tick(); }, 20, 20);
                 } catch (...) {
-                    pregeneration_.stop(server);
+                    world_prep_.cancel(make_world_prep_dispatcher(), "Scheduler startup failed");
+                    clear_world_prep_marker();
                     throw;
                 }
-            } else if (action == "pause") pregeneration_.pause(server);
-            else if (action == "resume") pregeneration_.resume();
-            else if (action == "cancel") {
-                pregeneration_.stop(server);
-                if (pregeneration_task_) pregeneration_task_->cancel();
-                pregeneration_task_.reset();
+                return world_prep_.status_json().dump();
             }
-            return pregeneration_.status().dump();
+            if (action == "pause") {
+                world_prep_.pause(make_world_prep_dispatcher());
+                return world_prep_.status_json().dump();
+            }
+            if (action == "resume") {
+                world_prep_.resume();
+                return world_prep_.status_json().dump();
+            }
+            if (action == "cancel") {
+                world_prep_.cancel(make_world_prep_dispatcher());
+                if (world_prep_task_) {
+                    world_prep_task_->cancel();
+                    world_prep_task_.reset();
+                }
+                clear_world_prep_marker();
+                return world_prep_.status_json().dump();
+            }
+            return world_prep_.status_json().dump();
         } catch (const std::exception &error) {
-            return std::format("Pregeneration operation rejected: {}", error.what());
+            return std::format("World preparation operation rejected: {}", error.what());
         }
     }
 
@@ -402,7 +573,9 @@ private:
             result["last_entity_observation"] = {{"age_seconds", now - entry.at("uptime_s").get<double>()},
                 {"actors", entry.at("loaded_entities")}, {"complete", entry.at("complete")}};
         }
-        result["pregeneration"] = pregeneration_.status();
+        const auto wp_status = world_prep_.status_json();
+        result["world_preparation"] = wp_status;
+        result["pregeneration"] = wp_status;
         return result;
     }
 
@@ -618,12 +791,17 @@ private:
         if (config.enabled && config.telemetry)
             replacement = getServer().getScheduler().runTaskTimer(*this, [this] { sample(); },
                                                                   config.interval, config.interval);
-        if (pregeneration_task_) pregeneration_task_->cancel();
+        if (world_prep_task_) {
+            world_prep_task_->cancel();
+            world_prep_task_.reset();
+        }
         try {
-            pregeneration_.stop(getServer());
+            world_prep_.cancel(make_world_prep_dispatcher(), "Configuration reload");
+            clear_world_prep_marker();
         } catch (const std::exception &error) {
             getLogger().warning("[PREGEN-001] {}", error.what());
         }
+        world_prep_.apply_config(config.world_preparation);
         if (task_) task_->cancel();
         task_ = std::move(replacement);
         history_ = std::move(next);
@@ -1307,8 +1485,11 @@ private:
     RateLimit limiter_;
     History history_{16};
     DiagnosticBudget budget_;
-    Pregeneration pregeneration_;
-    std::shared_ptr<endstone::Task> pregeneration_task_;
+    WorldPreparationManager world_prep_;
+    std::shared_ptr<endstone::Task> world_prep_task_;
+    std::filesystem::path world_prep_volume_;
+    Number world_prep_last_cpu_, world_prep_cpu_;
+    Clock::time_point world_prep_last_sample_{};
     std::uint64_t skipped_scans_{};
     std::deque<nlohmann::json> entity_history_;
     EntityValidation entity_validation_;

@@ -94,6 +94,26 @@ struct Config {
         int max_queue = 64;
     } workers;
 
+    // Optional Stage 6 Chunkize-derived world preparation configuration (schema v3 additive).
+    struct WorldPrepConfig {
+        bool enabled = true;
+        bool auto_start = false;
+        int max_areas = 4;
+        double target_mspt = 35.0;
+        double max_mspt = 45.0;
+        double min_tps = 19.0;
+        double cpu_limit_pct = 500.0;
+        int disk_budget_mib = 512;
+        int cell_chunks = 6;
+        int edge_margin = 2;
+        int settle_seconds = 3;
+        int cell_timeout_seconds = 45;
+        int max_retries = 2;
+        bool pause_on_players = true;
+        int resume_delay_seconds = 10;
+        int max_history = 16;
+    } world_preparation;
+
     static Config parse(const nlohmann::json &document);
     static Config load(const std::filesystem::path &file);
     static nlohmann::json defaults();
