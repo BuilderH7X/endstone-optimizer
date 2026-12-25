@@ -52,17 +52,26 @@ jobs:
       - name: Sanitizer tests (ASan + UBSan)
         run: |
           mkdir -p build/san
-          CORE_SRCS=$(echo src/Core.cpp src/Analysis.cpp src/EntityAnalysis.cpp src/Topology.cpp src/Advisor.cpp src/CapabilityLayer.cpp src/ChunkPlan.cpp src/AddonEngine.cpp src/WorkloadGovernor.cpp src/AutotuningEngine.cpp src/NativeObserverExtension.cpp src/WorkerPool.cpp src/NativeDiagnostics.cpp src/WorldPreparation.cpp)
+          CORE_SRCS="src/Core.cpp src/Analysis.cpp src/EntityAnalysis.cpp src/Topology.cpp src/Advisor.cpp src/CapabilityLayer.cpp src/ChunkPlan.cpp src/AddonEngine.cpp src/WorkloadGovernor.cpp src/AutotuningEngine.cpp src/NativeObserverExtension.cpp src/WorkerPool.cpp src/NativeDiagnostics.cpp src/WorldPreparation.cpp"
+          echo "$CORE_SRCS" | tr ' ' '\n' | xargs -P4 -I{} bash -c '
+            obj="build/san/$(basename "{}" .cpp).o"
+            clang++-18 -std=c++20 -stdlib=libc++ -O1 -g -fno-omit-frame-pointer \
+              -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+              -Iinclude -Ibuild/linux/_deps/json-src/include -c "{}" -o "$obj"
+          '
           clang++-18 -std=c++20 -stdlib=libc++ -O1 -g -fno-omit-frame-pointer \
             -fsanitize=address,undefined -fno-sanitize-recover=undefined \
             -Iinclude -Ibuild/linux/_deps/json-src/include \
-            $CORE_SRCS tests/CoreTest.cpp -pthread -o build/san/optimizer_tests_san
+            build/san/*.o tests/CoreTest.cpp -pthread -o build/san/optimizer_tests_san
           clang++-18 -std=c++20 -stdlib=libc++ -O1 -g -fno-omit-frame-pointer \
             -fsanitize=address,undefined -fno-sanitize-recover=undefined \
             -Iinclude -Ibuild/linux/_deps/json-src/include \
-            $CORE_SRCS tests/CrashRecoveryTest.cpp -pthread -o build/san/optimizer_crash_san
-          ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 ./build/san/optimizer_tests_san
-          ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 ./build/san/optimizer_crash_san
+            build/san/*.o tests/CrashRecoveryTest.cpp -pthread -o build/san/optimizer_crash_san
+          # Note: Ubuntu 24.04 uninstrumented libc++abi.so.1 triggers a known
+          # alloc-dealloc-mismatch false positive inside std::range_error::~range_error
+          # for std::runtime_error strings allocated by libc++.so.1.
+          ASAN_OPTIONS=detect_leaks=0:alloc_dealloc_mismatch=0 UBSAN_OPTIONS=print_stacktrace=1 ./build/san/optimizer_tests_san
+          ASAN_OPTIONS=detect_leaks=0:alloc_dealloc_mismatch=0 UBSAN_OPTIONS=print_stacktrace=1 ./build/san/optimizer_crash_san
       - name: Optional Linux Endstone runtime smoke
         if: github.event_name == 'workflow_dispatch' && inputs.runtime_smoke
         run: |
