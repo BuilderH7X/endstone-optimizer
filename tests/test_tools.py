@@ -69,3 +69,83 @@ serverWorld.getDimension("overworld");
         refused = subprocess.run([exe, "optimize-packs", properties, root, root / "unexpected"], capture_output=True)
         assert refused.returncode and b"verified Windows BDS" in refused.stderr
         assert not (root / "unexpected").exists()
+
+    # Stage 1: plan-chunks CLI checks
+    plan = json.loads(subprocess.check_output([exe, "plan-chunks", "-1", "0", "exact", "5", "circle"]))
+    assert plan["center_chunk"] == [-1, 0] and plan["requested_count"] == 5 and len(plan["coordinates"]) == 5
+    bad_plan = subprocess.run([exe, "plan-chunks", "0", "0", "radius", "99", "square"], capture_output=True)
+    assert bad_plan.returncode != 0
+
+    # Stage 1: inspect-dependencies CLI checks (duplicate UUID, missing dep, version mismatch, cycle)
+    deps_root = root / "deps"
+    p_a = deps_root / "a"
+    p_b = deps_root / "b"
+    p_dup = deps_root / "dup"
+    p_miss = deps_root / "miss"
+    for d in (p_a, p_b, p_dup, p_miss):
+        d.mkdir(parents=True)
+    (p_a / "manifest.json").write_text(json.dumps({
+        "format_version": 2,
+        "header": {"uuid": "11111111-1111-1111-1111-111111111111", "version": [1, 0, 0]},
+        "dependencies": [{"uuid": "22222222-2222-2222-2222-222222222222", "version": [2, 0, 0]}],
+    }))
+    (p_b / "manifest.json").write_text(json.dumps({
+        "format_version": 2,
+        "header": {"uuid": "22222222-2222-2222-2222-222222222222", "version": [1, 0, 0]},
+        "dependencies": [{"uuid": "11111111-1111-1111-1111-111111111111", "version": [1, 0, 0]}],
+    }))
+    (p_dup / "manifest.json").write_text(json.dumps({
+        "format_version": 2,
+        "header": {"uuid": "11111111-1111-1111-1111-111111111111", "version": [1, 0, 0]},
+    }))
+    (p_miss / "manifest.json").write_text(json.dumps({
+        "format_version": 2,
+        "header": {"uuid": "33333333-3333-3333-3333-333333333333", "version": [1, 0, 0]},
+        "dependencies": [{"uuid": "99999999-9999-9999-9999-999999999999", "version": [1, 0, 0]}],
+    }))
+    dep_report = json.loads(subprocess.check_output([exe, "inspect-dependencies", p_a, p_b, p_dup, p_miss]))
+    assert dep_report["packs"] == 4, dep_report
+    issues = {item["issue"] for item in dep_report["findings"]}
+    assert "duplicate_uuid" in issues, dep_report
+    assert "missing_dependency" in issues, dep_report
+    assert "ambiguous_dependency" in issues, dep_report
+    # Run clean pair without duplicate to check version mismatch + cycle detection directly
+    pair_report = json.loads(subprocess.check_output([exe, "inspect-dependencies", p_a, p_b]))
+    pair_issues = {item["issue"] for item in pair_report["findings"]}
+    assert "declared_version_differs" in pair_issues, pair_report
+    # Fix version on p_a so dependency graph forms a cycle
+    (p_a / "manifest.json").write_text(json.dumps({
+        "format_version": 2,
+        "header": {"uuid": "11111111-1111-1111-1111-111111111111", "version": [1, 0, 0]},
+        "dependencies": [{"uuid": "22222222-2222-2222-2222-222222222222", "version": [1, 0, 0]}],
+    }))
+    cycle_report = json.loads(subprocess.check_output([exe, "inspect-dependencies", p_a, p_b]))
+    cycle_issues = {item["issue"] for item in cycle_report["findings"]}
+    assert "cycle_or_depends_on_cycle" in cycle_issues, cycle_report
+
+    # Stage 2: audit-addons CLI check (valid pack, active world pack, missing dep, invalid manifest)
+    srv = root / "audit-srv"
+    bp = srv / "behavior_packs"
+    world = srv / "worlds" / "w1"
+    (bp / "ok").mkdir(parents=True)
+    (bp / "missing_dep").mkdir(parents=True)
+    (bp / "bad").mkdir(parents=True)
+    world.mkdir(parents=True)
+    (bp / "ok" / "manifest.json").write_text(json.dumps({
+        "format_version": 2,
+        "header": {"name": "OK Pack", "uuid": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "version": [1, 0, 0]},
+    }))
+    (bp / "missing_dep" / "manifest.json").write_text(json.dumps({
+        "format_version": 2,
+        "header": {"name": "Missing Dep", "uuid": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "version": [1, 0, 0]},
+        "dependencies": [{"uuid": "cccccccc-cccc-cccc-cccc-cccccccccccc", "version": [1, 0, 0]}],
+    }))
+    (bp / "bad" / "manifest.json").write_text("{invalid")
+    (world / "world_behavior_packs.json").write_text(json.dumps([
+        {"pack_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "version": [1, 0, 0]},
+    ]))
+    audit = json.loads(subprocess.check_output([exe, "audit-addons", srv, world]))
+    assert audit["compatibility_assessment"] == "inconclusive", audit
+    assert len(audit["packs"]) == 3, audit
+    audit_issues = {f["issue"] for f in audit["findings"]}
+    assert "invalid_manifest" in audit_issues and "missing_dependency" in audit_issues, audit

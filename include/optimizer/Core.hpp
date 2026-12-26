@@ -41,6 +41,79 @@ struct Config {
     int entity_interval_seconds = 30;
     int entity_limit = 2048;
 
+    // Optional Stage 2 add-on performance engine configuration (schema v3 additive).
+    struct AddonOverrideConfig {
+        bool profile_enabled = true;
+        bool exclude_from_profiling = false;
+        std::optional<std::string> policy_mode;
+    };
+    struct AddonConfig {
+        bool enabled = true;
+        std::string profiling_mode = "basic";
+        bool metadata_cache = true;
+        bool dependency_cache = true;
+        bool adaptive_backoff = false;
+        int sample_interval_ticks = 40;
+        int max_history_snapshots = 32;
+        double overhead_budget_us = 500.0;
+        std::map<std::string, AddonOverrideConfig, std::less<>> overrides;
+    } addon_engine;
+
+    // Optional Stage 3 entity workload & governor configuration (schema v3 additive).
+    struct EntityGovConfig {
+        std::string mode = "monitoring";
+        int entity_warning_threshold = 500;
+        int region_density_threshold = 64;
+        int region_size_chunks = 4;
+        int max_tracked_regions = 256;
+        int max_history = 60;
+        int spatial_interval_seconds = 30;
+        double collection_budget_us = 2500.0;
+        int recovery_seconds = 30;
+    } entity_governor;
+
+    // Optional Stage 4 BDS performance autotuning configuration (schema v3 additive).
+    struct AutotuneConfig {
+        std::string mode = "advisory";
+        std::string profile = "conservative";
+        bool allow_gameplay_changes = false;
+        int max_history = 32;
+    } autotuning;
+
+    // Optional Stage 5 native diagnostics & Optimizer-internal multicore config (schema v3 additive).
+    struct NativeDiagConfig {
+        bool enabled = true;
+        int interval_seconds = 10;
+        bool experimental_observer = false;
+        int max_history = 60;
+    } native_diagnostics;
+
+    struct WorkersConfig {
+        bool enabled = true;
+        int max_workers = 0; // 0 = conservative hardware-aware default
+        int max_queue = 64;
+    } workers;
+
+    // Optional Stage 6 Chunkize-derived world preparation configuration (schema v3 additive).
+    struct WorldPrepConfig {
+        bool enabled = true;
+        bool auto_start = false;
+        int max_areas = 4;
+        double target_mspt = 35.0;
+        double max_mspt = 45.0;
+        double min_tps = 19.0;
+        double cpu_limit_pct = 500.0;
+        int disk_budget_mib = 512;
+        int cell_chunks = 6;
+        int edge_margin = 2;
+        int settle_seconds = 3;
+        int cell_timeout_seconds = 45;
+        int max_retries = 2;
+        bool pause_on_players = true;
+        int resume_delay_seconds = 10;
+        int max_history = 16;
+    } world_preparation;
+
     static Config parse(const nlohmann::json &document);
     static Config load(const std::filesystem::path &file);
     static nlohmann::json defaults();

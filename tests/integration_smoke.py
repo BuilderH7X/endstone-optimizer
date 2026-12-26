@@ -303,12 +303,12 @@ def main():
                         "cpu_percent_one_core": 500, "mspt_limit": 45}), encoding="utf-8")
                     server.request("eo pregenerate start confirm", "world name or seed differs")
                     plan.write_text(plan.read_text(encoding="utf-8").replace("4310927", "4310926"), encoding="utf-8")
-                    server.request("eo pregenerate start confirm", "waiting_for_headroom")
+                    server.request("eo pregenerate start confirm", '"state":"queued"')
                     server.request("eo pregenerate pause", '"state":"paused"')
-                    server.request("eo pregenerate resume", "waiting_for_headroom")
+                    server.request("eo pregenerate resume", '"state":"queued"')
                     server.request("eo pregenerate cancel", '"state":"canceled"')
                     checkpoint = server.sequence
-                    server.request("eo pregenerate start confirm", "waiting_for_headroom")
+                    server.request("eo pregenerate start confirm", '"state":"queued"')
                     progress = server.wait(r'PREGEN-003.*"state":"loaded_targets_observed"', checkpoint, timeout=70)
                     print(progress[0], flush=True)
                     if (cfg.parent / "pregeneration-active").exists():
@@ -317,7 +317,7 @@ def main():
                     document_plan.update(chunk_x=112, chunk_z=112, width=16, depth=16)
                     plan.write_text(json.dumps(document_plan), encoding="utf-8")
                     checkpoint = server.sequence
-                    server.request("eo pregenerate start confirm", "waiting_for_headroom")
+                    server.request("eo pregenerate start confirm", '"state":"queued"')
                     server.wait(r"Added ticking area from .* marked for preload", checkpoint, timeout=55)
                     server.request("eo pregenerate cancel", '"state":"canceled"')
                     if (cfg.parent / "pregeneration-active").exists():

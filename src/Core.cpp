@@ -65,7 +65,28 @@ json Config::defaults() {
         {"analysis", {{"extended_resources", false}, {"incidents", false}, {"spike_mspt", 100.0},
                       {"consecutive_slow", 3}, {"incident_cooldown_seconds", 30}}},
         {"entity_analysis", {{"enabled", false}, {"shadow_validation", false}, {"interval_seconds", 30},
-                             {"max_entities", 2048}}}};
+                             {"max_entities", 2048}}},
+        {"addon_engine", {{"enabled", true}, {"profiling_mode", "basic"}, {"metadata_cache", true},
+                          {"dependency_cache", true}, {"adaptive_backoff", false},
+                          {"sample_interval_ticks", 40}, {"max_history_snapshots", 32},
+                          {"overhead_budget_us", 500.0}, {"overrides", json::object()}}},
+        {"entity_governor", {{"mode", "monitoring"}, {"entity_warning_threshold", 500},
+                             {"region_density_threshold", 64}, {"region_size_chunks", 4},
+                             {"max_tracked_regions", 256}, {"max_history", 60},
+                             {"spatial_interval_seconds", 30}, {"collection_budget_us", 2500.0},
+                             {"recovery_seconds", 30}}},
+        {"autotuning", {{"mode", "advisory"}, {"profile", "conservative"},
+                        {"allow_gameplay_changes", false}, {"max_history", 32}}},
+        {"native_diagnostics", {{"enabled", true}, {"interval_seconds", 10},
+                                {"experimental_observer", false}, {"max_history", 60}}},
+        {"workers", {{"enabled", true}, {"max_workers", 0}, {"max_queue", 64}}},
+        {"world_preparation", {{"enabled", true}, {"auto_start", false}, {"max_areas", 4},
+                               {"target_mspt", 35.0}, {"max_mspt", 45.0}, {"min_tps", 19.0},
+                               {"cpu_limit_pct", 500.0}, {"disk_budget_mib", 512},
+                               {"cell_chunks", 6}, {"edge_margin", 2}, {"settle_seconds", 3},
+                               {"cell_timeout_seconds", 45}, {"max_retries", 2},
+                               {"pause_on_players", true}, {"resume_delay_seconds", 10},
+                               {"max_history", 16}}}};
 }
 
 Config Config::parse(const json &root) {
@@ -112,6 +133,129 @@ Config Config::parse(const json &root) {
         c.entity_limit = value(entity, "max_entities", c.entity_limit);
         range(c.entity_interval_seconds, 5, 3600, "entity interval_seconds");
         range(c.entity_limit, 1, 8192, "entity max_entities");
+        if (root.contains("addon_engine")) {
+            const auto &ae = section(root, "addon_engine");
+            c.addon_engine.enabled = value(ae, "enabled", c.addon_engine.enabled);
+            c.addon_engine.profiling_mode = value(ae, "profiling_mode", c.addon_engine.profiling_mode);
+            if (c.addon_engine.profiling_mode != "off" && c.addon_engine.profiling_mode != "basic" &&
+                c.addon_engine.profiling_mode != "detailed" && c.addon_engine.profiling_mode != "adaptive")
+                throw std::runtime_error("addon_engine.profiling_mode must be off, basic, detailed or adaptive");
+            c.addon_engine.metadata_cache = value(ae, "metadata_cache", c.addon_engine.metadata_cache);
+            c.addon_engine.dependency_cache = value(ae, "dependency_cache", c.addon_engine.dependency_cache);
+            c.addon_engine.adaptive_backoff = value(ae, "adaptive_backoff", c.addon_engine.adaptive_backoff);
+            c.addon_engine.sample_interval_ticks = value(ae, "sample_interval_ticks", c.addon_engine.sample_interval_ticks);
+            c.addon_engine.max_history_snapshots = value(ae, "max_history_snapshots", c.addon_engine.max_history_snapshots);
+            c.addon_engine.overhead_budget_us = value(ae, "overhead_budget_us", c.addon_engine.overhead_budget_us);
+            range(c.addon_engine.sample_interval_ticks, 20, 1200, "addon_engine.sample_interval_ticks");
+            range(c.addon_engine.max_history_snapshots, 4, 64, "addon_engine.max_history_snapshots");
+            range(c.addon_engine.overhead_budget_us, 50, 5000, "addon_engine.overhead_budget_us");
+            if (ae.contains("overrides")) {
+                const auto &ov_obj = ae.at("overrides");
+                if (!ov_obj.is_object() || ov_obj.size() > 128)
+                    throw std::runtime_error("addon_engine.overrides must be an object with at most 128 entries");
+                for (const auto &[k, v] : ov_obj.items()) {
+                    if (k.empty() || k.size() > 128 || !v.is_object())
+                        throw std::runtime_error("Invalid addon_engine override entry");
+                    Config::AddonOverrideConfig ov;
+                    ov.profile_enabled = value(v, "profile_enabled", true);
+                    ov.exclude_from_profiling = value(v, "exclude_from_profiling", false);
+                    if (v.contains("policy_mode") && !v.at("policy_mode").is_null()) {
+                        const auto pm = value(v, "policy_mode", std::string{});
+                        if (pm != "disabled" && pm != "monitoring_only" && pm != "recommendations_only" &&
+                            pm != "opt_in" && pm != "enabled")
+                            throw std::runtime_error("Invalid addon_engine override policy_mode");
+                        ov.policy_mode = pm;
+                    }
+                    c.addon_engine.overrides.emplace(k, std::move(ov));
+                }
+            }
+        }
+        if (root.contains("entity_governor")) {
+            const auto &eg = section(root, "entity_governor");
+            c.entity_governor.mode = value(eg, "mode", c.entity_governor.mode);
+            if (c.entity_governor.mode != "disabled" && c.entity_governor.mode != "monitoring" &&
+                c.entity_governor.mode != "advisory" && c.entity_governor.mode != "adaptive")
+                throw std::runtime_error("entity_governor.mode must be disabled, monitoring, advisory or adaptive");
+            c.entity_governor.entity_warning_threshold = value(eg, "entity_warning_threshold", c.entity_governor.entity_warning_threshold);
+            c.entity_governor.region_density_threshold = value(eg, "region_density_threshold", c.entity_governor.region_density_threshold);
+            c.entity_governor.region_size_chunks = value(eg, "region_size_chunks", c.entity_governor.region_size_chunks);
+            c.entity_governor.max_tracked_regions = value(eg, "max_tracked_regions", c.entity_governor.max_tracked_regions);
+            c.entity_governor.max_history = value(eg, "max_history", c.entity_governor.max_history);
+            c.entity_governor.spatial_interval_seconds = value(eg, "spatial_interval_seconds", c.entity_governor.spatial_interval_seconds);
+            c.entity_governor.collection_budget_us = value(eg, "collection_budget_us", c.entity_governor.collection_budget_us);
+            c.entity_governor.recovery_seconds = value(eg, "recovery_seconds", c.entity_governor.recovery_seconds);
+            range(c.entity_governor.entity_warning_threshold, 100, 50000, "entity_governor.entity_warning_threshold");
+            range(c.entity_governor.region_density_threshold, 16, 4096, "entity_governor.region_density_threshold");
+            range(c.entity_governor.region_size_chunks, 1, 16, "entity_governor.region_size_chunks");
+            range(c.entity_governor.max_tracked_regions, 16, 1024, "entity_governor.max_tracked_regions");
+            range(c.entity_governor.max_history, 8, 240, "entity_governor.max_history");
+            range(c.entity_governor.spatial_interval_seconds, 5, 3600, "entity_governor.spatial_interval_seconds");
+            range(c.entity_governor.collection_budget_us, 100, 20000, "entity_governor.collection_budget_us");
+            range(c.entity_governor.recovery_seconds, 5, 600, "entity_governor.recovery_seconds");
+        }
+        if (root.contains("autotuning")) {
+            const auto &at = section(root, "autotuning");
+            c.autotuning.mode = value(at, "mode", c.autotuning.mode);
+            if (c.autotuning.mode != "disabled" && c.autotuning.mode != "monitoring" &&
+                c.autotuning.mode != "advisory" && c.autotuning.mode != "assisted")
+                throw std::runtime_error("autotuning.mode must be disabled, monitoring, advisory or assisted");
+            c.autotuning.profile = value(at, "profile", c.autotuning.profile);
+            if (c.autotuning.profile != "conservative" && c.autotuning.profile != "balanced" &&
+                c.autotuning.profile != "performance" && c.autotuning.profile != "custom")
+                throw std::runtime_error("autotuning.profile must be conservative, balanced, performance or custom");
+            c.autotuning.allow_gameplay_changes = value(at, "allow_gameplay_changes", c.autotuning.allow_gameplay_changes);
+            c.autotuning.max_history = value(at, "max_history", c.autotuning.max_history);
+            range(c.autotuning.max_history, 4, 64, "autotuning.max_history");
+        }
+        if (root.contains("native_diagnostics")) {
+            const auto &nd = section(root, "native_diagnostics");
+            c.native_diagnostics.enabled = value(nd, "enabled", c.native_diagnostics.enabled);
+            c.native_diagnostics.interval_seconds = value(nd, "interval_seconds", c.native_diagnostics.interval_seconds);
+            c.native_diagnostics.experimental_observer = value(nd, "experimental_observer", c.native_diagnostics.experimental_observer);
+            c.native_diagnostics.max_history = value(nd, "max_history", c.native_diagnostics.max_history);
+            range(c.native_diagnostics.interval_seconds, 5, 300, "native_diagnostics.interval_seconds");
+            range(c.native_diagnostics.max_history, 8, 240, "native_diagnostics.max_history");
+        }
+        if (root.contains("workers")) {
+            const auto &wk = section(root, "workers");
+            c.workers.enabled = value(wk, "enabled", c.workers.enabled);
+            c.workers.max_workers = value(wk, "max_workers", c.workers.max_workers);
+            c.workers.max_queue = value(wk, "max_queue", c.workers.max_queue);
+            range(c.workers.max_workers, 0, 8, "workers.max_workers");
+            range(c.workers.max_queue, 8, 512, "workers.max_queue");
+        }
+        if (root.contains("world_preparation")) {
+            const auto &wp = section(root, "world_preparation");
+            c.world_preparation.enabled = value(wp, "enabled", c.world_preparation.enabled);
+            c.world_preparation.auto_start = value(wp, "auto_start", c.world_preparation.auto_start);
+            c.world_preparation.max_areas = value(wp, "max_areas", c.world_preparation.max_areas);
+            c.world_preparation.target_mspt = value(wp, "target_mspt", c.world_preparation.target_mspt);
+            c.world_preparation.max_mspt = value(wp, "max_mspt", c.world_preparation.max_mspt);
+            c.world_preparation.min_tps = value(wp, "min_tps", c.world_preparation.min_tps);
+            c.world_preparation.cpu_limit_pct = value(wp, "cpu_limit_pct", c.world_preparation.cpu_limit_pct);
+            c.world_preparation.disk_budget_mib = value(wp, "disk_budget_mib", c.world_preparation.disk_budget_mib);
+            c.world_preparation.cell_chunks = value(wp, "cell_chunks", c.world_preparation.cell_chunks);
+            c.world_preparation.edge_margin = value(wp, "edge_margin", c.world_preparation.edge_margin);
+            c.world_preparation.settle_seconds = value(wp, "settle_seconds", c.world_preparation.settle_seconds);
+            c.world_preparation.cell_timeout_seconds = value(wp, "cell_timeout_seconds", c.world_preparation.cell_timeout_seconds);
+            c.world_preparation.max_retries = value(wp, "max_retries", c.world_preparation.max_retries);
+            c.world_preparation.pause_on_players = value(wp, "pause_on_players", c.world_preparation.pause_on_players);
+            c.world_preparation.resume_delay_seconds = value(wp, "resume_delay_seconds", c.world_preparation.resume_delay_seconds);
+            c.world_preparation.max_history = value(wp, "max_history", c.world_preparation.max_history);
+            range(c.world_preparation.max_areas, 1, 10, "world_preparation.max_areas");
+            range(c.world_preparation.target_mspt, 10, 48, "world_preparation.target_mspt");
+            range(c.world_preparation.max_mspt, 10, 49, "world_preparation.max_mspt");
+            range(c.world_preparation.min_tps, 15, 20, "world_preparation.min_tps");
+            range(c.world_preparation.cpu_limit_pct, 25, 6400, "world_preparation.cpu_limit_pct");
+            range(c.world_preparation.disk_budget_mib, 16, 65536, "world_preparation.disk_budget_mib");
+            range(c.world_preparation.cell_chunks, 1, 10, "world_preparation.cell_chunks");
+            range(c.world_preparation.edge_margin, 0, 4, "world_preparation.edge_margin");
+            range(c.world_preparation.settle_seconds, 0, 30, "world_preparation.settle_seconds");
+            range(c.world_preparation.cell_timeout_seconds, 10, 300, "world_preparation.cell_timeout_seconds");
+            range(c.world_preparation.max_retries, 0, 5, "world_preparation.max_retries");
+            range(c.world_preparation.resume_delay_seconds, 0, 300, "world_preparation.resume_delay_seconds");
+            range(c.world_preparation.max_history, 4, 64, "world_preparation.max_history");
+        }
     }
     range(c.interval, 1, 1200, "sample_interval_ticks");
     range(c.capacity, 16, 36000, "history_capacity");
@@ -145,8 +289,10 @@ std::string_view name(Support state) {
 
 Support runtime_support(std::string_view endstone, std::string_view bedrock, std::string_view api, bool windows_x64) {
     if (endstone.empty() || bedrock.empty() || api.empty()) return Support::Unknown;
-    if (endstone != "0.11.17" || (bedrock != "26.70" && bedrock != "1.26.70") || api != "0.11")
-        return Support::Unsupported;
+    if (api != "0.11") return Support::Unsupported;
+    const bool match_01117 = endstone == "0.11.17" && (bedrock == "26.70" || bedrock == "1.26.70" || bedrock == "1.26.70.3");
+    const bool match_01118 = endstone == "0.11.18" && (bedrock == "26.71" || bedrock == "1.26.71" || bedrock == "1.26.71.1");
+    if (!match_01117 && !match_01118) return Support::Unsupported;
     return windows_x64 ? Support::Supported : Support::Partial;
 }
 
@@ -196,19 +342,50 @@ bool valid_command(const std::vector<std::string> &args) {
     if (args.empty()) return true;
     if (args.size() == 3)
         return (args[0] == "optimize" && (args[1] == "info" || args[1] == "enable" || args[1] == "disable")) ||
-               (args[0] == "pregenerate" && args[1] == "start" && args[2] == "confirm");
+               (args[0] == "pregenerate" &&
+                ((args[1] == "start" && args[2] == "confirm") ||
+                 (args[1] == "recovery" && (args[2] == "clear" || args[2] == "confirm")))) ||
+               (args[0] == "addons" && args[1] == "profile" &&
+                (args[2] == "basic" || args[2] == "detailed" || args[2] == "adaptive" ||
+                 args[2] == "off" || args[2] == "status")) ||
+               (args[0] == "addons" && args[1] == "policy" && !args[2].empty() && args[2].size() <= 64) ||
+               (args[0] == "governor" && args[1] == "mode" &&
+                (args[2] == "disabled" || args[2] == "monitoring" || args[2] == "advisory" || args[2] == "adaptive")) ||
+               (args[0] == "tune" && args[1] == "profile" &&
+                (args[2] == "conservative" || args[2] == "balanced" || args[2] == "performance" || args[2] == "custom")) ||
+               (args[0] == "tune" && args[1] == "mode" &&
+                (args[2] == "disabled" || args[2] == "monitoring" || args[2] == "advisory" ||
+                 args[2] == "assisted" || args[2] == "automatic")) ||
+               (args[0] == "workers" && args[1] == "mode" && (args[2] == "on" || args[2] == "off"));
     if (args.size() == 2) {
+        if (args[0] == "diagnostics")
+            return args[1] == "hardware" || args[1] == "process" || args[1] == "capabilities" ||
+                   args[1] == "native" || args[1] == "incidents";
+        if (args[0] == "workers")
+            return args[1] == "stats" || args[1] == "budget" || args[1] == "tasks";
+        if (args[0] == "governor")
+            return args[1] == "status" || args[1] == "policies" || args[1] == "incidents" || args[1] == "assess";
+        if (args[0] == "addons")
+            return args[1] == "list" || args[1] == "audit" || args[1] == "hotspots" ||
+                   args[1] == "policies" || args[1] == "history" || args[1] == "export";
         if (args[0] == "advisor") return args[1] == "analyze" || args[1] == "export" || args[1] == "status";
-        if (args[0] == "pregenerate") return args[1] == "status" || args[1] == "pause" ||
-                                               args[1] == "resume" || args[1] == "cancel";
-        if (args[0] == "tune") return args[1] == "recommend";
+        if (args[0] == "pregenerate")
+            return args[1] == "status" || args[1] == "pause" || args[1] == "resume" || args[1] == "cancel" ||
+                   args[1] == "plan" || args[1] == "preview" || args[1] == "progress" || args[1] == "areas" ||
+                   args[1] == "retries" || args[1] == "recovery" || args[1] == "history" || args[1] == "about";
+        if (args[0] == "tune")
+            return args[1] == "recommend" || args[1] == "status" || args[1] == "hardware" ||
+                   args[1] == "properties" || args[1] == "profiles" || args[1] == "plan" ||
+                   args[1] == "preview" || args[1] == "apply" || args[1] == "rollback" ||
+                   args[1] == "history";
         if (args[0] == "benchmark") return args[1] == "start" || args[1] == "stop" || args[1] == "status";
         if (args[0] == "debug") return args[1] == "on" || args[1] == "off";
         if (args[0] == "ticks") return args[1] == "histogram";
         if (args[0] == "report") return args[1] == "html" || args[1] == "optimization";
         if (args[0] == "entities")
             return args[1] == "stats" || args[1] == "types" || args[1] == "dimensions" ||
-                   args[1] == "density" || args[1] == "queries" || args[1] == "hotspots";
+                   args[1] == "density" || args[1] == "queries" || args[1] == "hotspots" ||
+                   args[1] == "history" || args[1] == "export";
         if (args[0] == "optimize")
             return args[1] == "status" || args[1] == "modules" || args[1] == "conflicts" ||
                    args[1] == "validation" || args[1] == "diagnostics";
@@ -219,7 +396,7 @@ bool valid_command(const std::vector<std::string> &args) {
         return false;
     }
     if (args.size() != 1) return false;
-    for (const auto action : {"help", "status", "version", "tps", "stats", "modules", "compatibility", "report", "reload", "ticks", "spikes", "memory", "addons", "threads", "hotspots", "hardware"})
+    for (const auto action : {"help", "status", "version", "tps", "stats", "modules", "compatibility", "report", "reload", "ticks", "spikes", "memory", "addons", "threads", "hotspots", "hardware", "governor", "tune", "diagnostics", "workers"})
         if (args[0] == action) return true;
     return false;
 }
