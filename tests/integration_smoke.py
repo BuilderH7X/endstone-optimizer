@@ -32,7 +32,7 @@ def main():
     parser.add_argument("--port", type=int, default=31800)
     parser.add_argument("--script-profile", action="store_true")
     parser.add_argument("--provision", action="store_true", help="Provision BDS with the pinned official Endstone launcher")
-    parser.add_argument("--version", default="1.2.0")
+    parser.add_argument("--version", default="1.2.1")
     parser.add_argument("--expected-endstone", default="0.11.17", help="Expected loader version in the isolated test")
     parser.add_argument("--spark", type=Path)
     parser.add_argument("--pack-tools", type=Path, help="Exercise the native Phase 8 offline tools")

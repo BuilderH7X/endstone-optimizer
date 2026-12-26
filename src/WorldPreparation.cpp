@@ -1151,6 +1151,7 @@ void WorldPreparationManager::start(const WorldPrepPlan &plan,
     slots_.clear();
     completed_cell_set_.clear();
     players_cleared_at_.reset();
+    last_governor_eval_.reset();
     user_paused_ = false;
     save_held_by_optimizer_ = false;
     last_error_.clear();
@@ -1260,6 +1261,7 @@ void WorldPreparationManager::resume() {
     user_paused_ = false;
     pause_reason_ = PauseReason::None;
     players_cleared_at_.reset();
+    last_governor_eval_.reset();
     state_ = PrepState::Queued;
     last_note_ = "Resumed by operator";
     persist_progress();
@@ -1350,14 +1352,21 @@ void WorldPreparationManager::tick(const WorldPrepTickInput &input, const Comman
         }
     }
 
-    // 5. Evaluate adaptive governor (MSPT/TPS/CPU/memory/Stage 3-5 workload signal).
-    const auto decision = governor_.evaluate(GovernorTelemetry{
-        input.mspt,
-        input.tps,
-        input.cpu_pct_one_core,
-        input.available_memory_ratio,
-        input.workload_severe,
-    });
+    // 5. Evaluate adaptive governor at most once per ~1 s so fast scheduler ticks (e.g. 5 ticks / 250 ms)
+    //    preserve the 1 s hysteresis ramp/clamp timing.
+    const bool eval_governor = !last_governor_eval_ ||
+        std::chrono::duration<double>(input.now - *last_governor_eval_).count() >= 0.95;
+    if (eval_governor) {
+        last_governor_eval_ = input.now;
+        governor_.evaluate(GovernorTelemetry{
+            input.mspt,
+            input.tps,
+            input.cpu_pct_one_core,
+            input.available_memory_ratio,
+            input.workload_severe,
+        });
+    }
+    const auto &decision = governor_.last_decision();
     if (decision.should_pause) {
         enter_pause(PauseReason::PerformanceSafety, false, dispatch,
                     "Paused by performance safety governor: " + decision.reason);

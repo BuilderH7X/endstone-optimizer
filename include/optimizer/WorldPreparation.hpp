@@ -508,6 +508,7 @@ private:
     std::set<std::uint64_t> completed_cell_set_;
 
     std::optional<Clock::time_point> players_cleared_at_;
+    std::optional<Clock::time_point> last_governor_eval_;
     std::deque<PrepHistoryEntry> history_;
     std::size_t max_history_ = kDefaultMaxHistory;
 };

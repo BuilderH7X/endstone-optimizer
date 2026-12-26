@@ -416,39 +416,47 @@ private:
             in.online_players = server.getOnlinePlayers().size();
             in.mspt = reading(server.getCurrentMillisecondsPerTick());
             in.tps = reading(server.getCurrentTicksPerSecond());
-            const auto measured = resources().cpu_time_s;
-            const auto gap = std::chrono::duration<double>(in.now - world_prep_last_sample_).count();
-            if (measured && world_prep_last_cpu_ && *measured >= *world_prep_last_cpu_ && gap > 0 && gap <= 5) {
-                world_prep_cpu_ = 100.0 * (*measured - *world_prep_last_cpu_) / gap;
-            } else {
-                world_prep_cpu_.reset();
-            }
-            world_prep_last_cpu_ = measured;
-            world_prep_last_sample_ = in.now;
-            in.cpu_pct_one_core = world_prep_cpu_;
+            const auto gap = world_prep_last_sample_ == Clock::time_point{}
+                ? 0.0 : std::chrono::duration<double>(in.now - world_prep_last_sample_).count();
+            const bool refresh_heavy = world_prep_last_sample_ == Clock::time_point{} || gap >= 1.0;
+            if (refresh_heavy) {
+                const auto measured = resources().cpu_time_s;
+                if (measured && world_prep_last_cpu_ && *measured >= *world_prep_last_cpu_ && gap > 0 && gap <= 5) {
+                    world_prep_cpu_ = 100.0 * (*measured - *world_prep_last_cpu_) / gap;
+                } else {
+                    world_prep_cpu_.reset();
+                }
+                world_prep_last_cpu_ = measured;
+                world_prep_last_sample_ = in.now;
 
-            const auto mem = system_memory();
-            if (mem.at("available_bytes").is_number() && mem.at("physical_bytes").is_number() &&
-                mem.at("physical_bytes").get<double>() > 0) {
-                in.available_memory_ratio = mem.at("available_bytes").get<double>() /
-                                            mem.at("physical_bytes").get<double>();
-            }
-            if (!world_prep_volume_.empty()) {
-                std::error_code ec;
-                const auto sp = std::filesystem::space(world_prep_volume_, ec);
-                in.available_disk_bytes = ec ? std::uintmax_t(-1) : sp.available;
-            }
-            if (const auto &plan = world_prep_.current_plan(); plan && !world_prep_.active_slots().empty()) {
-                if (auto *lvl = server.getLevel()) {
-                    if (auto *dim = lvl->getDimension(std::string(name(plan->spec.dimension)))) {
-                        const auto loaded = dim->getLoadedChunks();
-                        in.observed_loaded_chunks.reserve(loaded.size());
-                        for (const auto &chunk : loaded) {
-                            if (chunk) in.observed_loaded_chunks.emplace_back(chunk->getX(), chunk->getZ());
+                const auto mem = system_memory();
+                if (mem.at("available_bytes").is_number() && mem.at("physical_bytes").is_number() &&
+                    mem.at("physical_bytes").get<double>() > 0) {
+                    world_prep_cached_mem_ratio_ = mem.at("available_bytes").get<double>() /
+                                                   mem.at("physical_bytes").get<double>();
+                } else {
+                    world_prep_cached_mem_ratio_.reset();
+                }
+                if (!world_prep_volume_.empty()) {
+                    std::error_code ec;
+                    const auto sp = std::filesystem::space(world_prep_volume_, ec);
+                    world_prep_cached_disk_bytes_ = ec ? std::uintmax_t(-1) : sp.available;
+                }
+                if (const auto &plan = world_prep_.current_plan(); plan && !world_prep_.active_slots().empty()) {
+                    if (auto *lvl = server.getLevel()) {
+                        if (auto *dim = lvl->getDimension(std::string(name(plan->spec.dimension)))) {
+                            const auto loaded = dim->getLoadedChunks();
+                            in.observed_loaded_chunks.reserve(loaded.size());
+                            for (const auto &chunk : loaded) {
+                                if (chunk) in.observed_loaded_chunks.emplace_back(chunk->getX(), chunk->getZ());
+                            }
                         }
                     }
                 }
             }
+            in.cpu_pct_one_core = world_prep_cpu_;
+            in.available_memory_ratio = world_prep_cached_mem_ratio_;
+            in.available_disk_bytes = world_prep_cached_disk_bytes_;
             world_prep_.tick(in, make_world_prep_dispatcher());
         } catch (const std::exception &error) {
             getLogger().warning("[PREGEN-002] {}", error.what());
@@ -466,6 +474,8 @@ private:
             clear_world_prep_marker();
             world_prep_last_cpu_.reset();
             world_prep_cpu_.reset();
+            world_prep_cached_mem_ratio_.reset();
+            world_prep_cached_disk_bytes_ = std::uintmax_t(-1);
             world_prep_last_sample_ = {};
             getLogger().info("[PREGEN-003] {}", world_prep_.status_json().dump());
         }
@@ -524,6 +534,8 @@ private:
                 world_prep_volume_ = volume;
                 world_prep_last_cpu_.reset();
                 world_prep_cpu_.reset();
+                world_prep_cached_mem_ratio_.reset();
+                world_prep_cached_disk_bytes_ = avail_bytes;
                 world_prep_last_sample_ = {};
                 std::filesystem::create_directory(marker);
                 try {
@@ -534,7 +546,7 @@ private:
                                           {"plan_hash", plan.plan_hash}};
                     out.close();
                     world_prep_task_ = server.getScheduler().runTaskTimer(
-                        *this, [this] { finish_world_prep_tick(); }, 20, 20);
+                        *this, [this] { finish_world_prep_tick(); }, 5, 5);
                 } catch (...) {
                     world_prep_.cancel(make_world_prep_dispatcher(), "Scheduler startup failed");
                     clear_world_prep_marker();
@@ -1811,6 +1823,8 @@ private:
     std::shared_ptr<endstone::Task> world_prep_task_;
     std::filesystem::path world_prep_volume_;
     Number world_prep_last_cpu_, world_prep_cpu_;
+    Number world_prep_cached_mem_ratio_;
+    std::uintmax_t world_prep_cached_disk_bytes_ = std::uintmax_t(-1);
     Clock::time_point world_prep_last_sample_{};
     std::uint64_t skipped_scans_{};
     std::deque<nlohmann::json> entity_history_;

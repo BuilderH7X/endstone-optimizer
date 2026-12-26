@@ -1,4 +1,4 @@
-"""Verify a packaged 1.1.0 -> 1.2.0 -> 1.1.0 transition in a disposable world."""
+"""Verify a packaged 1.1.0 -> 1.2.1 -> 1.1.0 transition in a disposable world."""
 import argparse
 import json
 import os
@@ -65,9 +65,9 @@ def main():
     config = folder / "plugins/optimizer/config.json"
     config.unlink()
 
-    for version, binary, label in (("1.2.0", candidate / payload, "clean"),
+    for version, binary, label in (("1.2.1", candidate / payload, "clean"),
                                    ("1.1.0", old_plugin, "previous"),
-                                   ("1.2.0", candidate / payload, "upgrade"),
+                                   ("1.2.1", candidate / payload, "upgrade"),
                                    ("1.1.0", old_plugin, "rollback")):
         shutil.copy2(binary, folder / "plugins" / payload)
         if label == "previous":
