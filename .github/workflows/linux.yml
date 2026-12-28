@@ -85,7 +85,7 @@ jobs:
                   exit 1
                 fi
               done
-              chown -R "$HOST_UID:$HOST_GID" build/linux
+              chown -R "$HOST_UID:$HOST_GID" build
             '
       - name: Sanitizer tests (ASan + UBSan)
         run: |
