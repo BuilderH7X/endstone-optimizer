@@ -44,21 +44,24 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang-18 lld-18 libc++-18-dev libc++abi-18-dev
           clang++-18 --version
-      - name: Build and test (Debian 11 / GLIBC 2.31)
+      - name: Build and test (Ubuntu 20.04 / GLIBC 2.31)
         run: |
           HOST_UID="$(id -u)"
           HOST_GID="$(id -g)"
           docker run --rm -e DEBIAN_FRONTEND=noninteractive -e HOST_UID="$HOST_UID" -e HOST_GID="$HOST_GID" \
-            -v "$PWD:/work" -w /work debian:11 bash -euxc '
+            -v "$PWD:/work" -w /work ubuntu:20.04 bash -euxc '
               ldd --version | head -n 1
-              sed -i "/bullseye-security/d;/bullseye-updates/d" /etc/apt/sources.list
-              apt-get -o Acquire::Check-Valid-Until=false update
+              apt-get update
               apt-get install -y --no-install-recommends \
-                ca-certificates curl gnupg git python3 ninja-build binutils make
-              curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
-              echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] http://apt.llvm.org/bullseye/ llvm-toolchain-bullseye-18 main" > /etc/apt/sources.list.d/llvm-18.list
-              apt-get -o Acquire::Check-Valid-Until=false update
-              apt-get install -y --no-install-recommends clang-18 lld-18 libc++-18-dev libc++abi-18-dev
+                ca-certificates curl git python3 ninja-build binutils xz-utils libtinfo5 libxml2
+              mkdir -p /opt/llvm-18
+              curl -fsSL https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/clang+llvm-18.1.8-x86_64-linux-gnu-ubuntu-18.04.tar.xz \
+                | tar -xJ -C /opt/llvm-18 --strip-components=1
+              ln -sf /opt/llvm-18/bin/clang++ /usr/local/bin/clang++-18
+              ln -sf /opt/llvm-18/bin/clang /usr/local/bin/clang-18
+              ln -sf /opt/llvm-18/bin/ld.lld /usr/local/bin/ld.lld
+              echo "/opt/llvm-18/lib/x86_64-unknown-linux-gnu" > /etc/ld.so.conf.d/llvm-18.conf
+              ldconfig
               curl -fsSL https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz \
                 | tar -xz -C /usr/local --strip-components=1
               clang++-18 --version
@@ -68,6 +71,8 @@ jobs:
               cmake --preset linux-clang
               cmake --build build/linux
               ctest --test-dir build/linux --output-on-failure
+              echo "=== NEEDED libraries in endstone_optimizer.so ==="
+              readelf -d build/linux/endstone_optimizer.so | grep NEEDED || true
               for bin in build/linux/endstone_optimizer.so build/linux/optimizer-tools; do
                 echo "=== GLIBC symbols in $bin ==="
                 versions=$(objdump -T "$bin" | grep -oE "GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?" | sort -Vu)
