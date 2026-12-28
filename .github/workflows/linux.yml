@@ -44,11 +44,42 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang-18 lld-18 libc++-18-dev libc++abi-18-dev
           clang++-18 --version
-      - name: Build and test
+      - name: Build and test (Debian 11 / GLIBC 2.31)
         run: |
-          cmake --preset linux-clang
-          cmake --build build/linux
-          ctest --test-dir build/linux --output-on-failure
+          HOST_UID="$(id -u)"
+          HOST_GID="$(id -g)"
+          docker run --rm -e DEBIAN_FRONTEND=noninteractive -e HOST_UID="$HOST_UID" -e HOST_GID="$HOST_GID" \
+            -v "$PWD:/work" -w /work debian:11 bash -euxc '
+              ldd --version | head -n 1
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                ca-certificates curl gnupg git python3 ninja-build binutils make
+              curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+              echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] http://apt.llvm.org/bullseye/ llvm-toolchain-bullseye-18 main" > /etc/apt/sources.list.d/llvm-18.list
+              apt-get update
+              apt-get install -y --no-install-recommends clang-18 lld-18 libc++-18-dev libc++abi-18-dev
+              curl -fsSL https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz \
+                | tar -xz -C /usr/local --strip-components=1
+              clang++-18 --version
+              cmake --version
+              git config --global --add safe.directory /work
+              rm -rf build/linux
+              cmake --preset linux-clang
+              cmake --build build/linux
+              ctest --test-dir build/linux --output-on-failure
+              for bin in build/linux/endstone_optimizer.so build/linux/optimizer-tools; do
+                echo "=== GLIBC symbols in $bin ==="
+                versions=$(objdump -T "$bin" | grep -oE "GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?" | sort -Vu)
+                echo "$versions"
+                bad=$(echo "$versions" | awk -F"[_.]" "\$2 > 2 || (\$2 == 2 && \$3 > 31) { print }")
+                if [ -n "$bad" ]; then
+                  echo "ERROR: $bin requires GLIBC newer than 2.31:"
+                  echo "$bad"
+                  exit 1
+                fi
+              done
+              chown -R "$HOST_UID:$HOST_GID" build/linux
+            '
       - name: Sanitizer tests (ASan + UBSan)
         run: |
           mkdir -p build/san
