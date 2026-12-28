@@ -53,12 +53,13 @@ jobs:
               ldd --version | head -n 1
               apt-get update
               apt-get install -y --no-install-recommends \
-                ca-certificates curl git python3 ninja-build binutils xz-utils libtinfo5 libxml2
+                ca-certificates curl git python3 ninja-build binutils xz-utils libtinfo5 libxml2 g++
               mkdir -p /opt/llvm-18
               curl -fsSL https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/clang+llvm-18.1.8-x86_64-linux-gnu-ubuntu-18.04.tar.xz \
                 | tar -xJ -C /opt/llvm-18 --strip-components=1
-              ln -sf /opt/llvm-18/bin/clang++ /usr/local/bin/clang++-18
-              ln -sf /opt/llvm-18/bin/clang /usr/local/bin/clang-18
+              printf "#!/bin/sh\nexec /opt/llvm-18/bin/clang++ \"\$@\"\n" > /usr/local/bin/clang++-18
+              printf "#!/bin/sh\nexec /opt/llvm-18/bin/clang \"\$@\"\n" > /usr/local/bin/clang-18
+              chmod +x /usr/local/bin/clang++-18 /usr/local/bin/clang-18
               ln -sf /opt/llvm-18/bin/ld.lld /usr/local/bin/ld.lld
               echo "/opt/llvm-18/lib/x86_64-unknown-linux-gnu" > /etc/ld.so.conf.d/llvm-18.conf
               ldconfig
