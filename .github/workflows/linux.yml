@@ -51,12 +51,13 @@ jobs:
           docker run --rm -e DEBIAN_FRONTEND=noninteractive -e HOST_UID="$HOST_UID" -e HOST_GID="$HOST_GID" \
             -v "$PWD:/work" -w /work debian:11 bash -euxc '
               ldd --version | head -n 1
-              apt-get update
+              sed -i "/bullseye-security/d;/bullseye-updates/d" /etc/apt/sources.list
+              apt-get -o Acquire::Check-Valid-Until=false update
               apt-get install -y --no-install-recommends \
                 ca-certificates curl gnupg git python3 ninja-build binutils make
               curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
               echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] http://apt.llvm.org/bullseye/ llvm-toolchain-bullseye-18 main" > /etc/apt/sources.list.d/llvm-18.list
-              apt-get update
+              apt-get -o Acquire::Check-Valid-Until=false update
               apt-get install -y --no-install-recommends clang-18 lld-18 libc++-18-dev libc++abi-18-dev
               curl -fsSL https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz \
                 | tar -xz -C /usr/local --strip-components=1
